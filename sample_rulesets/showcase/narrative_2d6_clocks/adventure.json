@@ -1,0 +1,528 @@
+{
+  "module_id": "clockwork_train_heist",
+  "title": "The Clockwork Train Heist",
+  "subtitle": "Narrative 2d6 Moves, Clocks & Popcorn Spotlight",
+  "ruleset_id": "narrative_2d6_clocks",
+  "opening_briefing": [
+    "Steam pistons thunder beneath Iron-Track Express #19 as midnight rain lashes the trestle bridge.",
+    "Saboteur \"Sparks\" hooks a magnetic line onto the rear caboose railing: one armored Vault Car sits six cars forward, locked behind brass alarms and Clockwork Dragoons.",
+    "Cut the roof dynamo alarm OR seize the Master Coupler Key, build Heist Momentum (`heist_progress >= 3`) without blowing `alert_heat`, and crack the Cipher Vault!"
+  ],
+  "victory_epilogue": [
+    "Brass tumblers cascade open inside the armored safe! You tuck the Guild Cipher Ledger into oilskin right as Sparks fires a green magnesium flare off the roof.",
+    "With magnetic clamps released on the final curve, both boots hit soft river gravel while Express #19 vanishes roaring into the tunnel.",
+    "Score clean. The Clockwork Train Heist succeeds!"
+  ],
+  "defeat_epilogue": [
+    "Klaxon whistles shriek down every carriage as searchlights pin you against the wet ironwork (`alert_heat >= 8`).",
+    "Time to scatter and try the run again (`rewind 0`)."
+  ],
+  "defeat_clock_key": "alert_heat",
+  "defeat_clock_threshold": 8,
+  "start_room_id": "caboose_platform",
+  "starter_item_ids": [
+    "grappling_hook",
+    "lockpick_roll"
+  ],
+  "rooms": [
+    {
+      "room_id": "caboose_platform",
+      "name": "Caboose Coupling Platform",
+      "floor_index": 0,
+      "description": "Soot swirls across swaying brass railings beside an iron ladder up onto the caboose roof and a sliding door north into the passenger sleepers.",
+      "ambient_entry_text": "Rail joints drum a frantic two-four rhythm underfoot.",
+      "exits": {
+        "up": "caboose_roof",
+        "north": "sleeper_car"
+      },
+      "npc_ids": [
+        "comp_sparks"
+      ],
+      "prop_notes": [
+        "signal locker"
+      ],
+      "props": [
+        {
+          "prop_id": "signal_locker",
+          "name": "Brakeman's Signal Locker",
+          "aliases": [
+            "locker",
+            "signal"
+          ],
+          "short_description": "A red-painted sheet-metal cabinet bolted beside the handbrake.",
+          "examine_text": "Extra signal flags and a clipped spare conductor pass hang inside.",
+          "search_text": "You palm an expired Conductor Pass Stub useful for bluffing sleeper-car staff.",
+          "grants_flag": "found_pass_stub",
+          "reveals_item_id": "conductor_pass_stub",
+          "one_time": true
+        }
+      ]
+    },
+    {
+      "room_id": "caboose_roof",
+      "name": "Caboose Wind-Swept Roof",
+      "floor_index": 1,
+      "description": "Wet iron plating trembles in the slipstream, offering a high catwalk north toward the dining car skylights and a riveted vent grate.",
+      "ambient_entry_text": "Cinders blow bright orange past your coat collar.",
+      "exits": {
+        "down": "caboose_platform",
+        "north": "dining_car_roof"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "riveted vent grate"
+      ],
+      "props": [
+        {
+          "prop_id": "vent_grate",
+          "name": "Riveted Roof Vent Grate",
+          "aliases": [
+            "vent",
+            "grate"
+          ],
+          "short_description": "Louvers exhaling warm pipe smoke straight toward the dining car roof line.",
+          "examine_text": "Looking through the slats maps the guard patrol intervals two cars ahead.",
+          "check_action_id": "infiltrate_action",
+          "success_tier_ids": [
+            "crit",
+            "full_success",
+            "mixed_success"
+          ],
+          "success_text": "You time the steam exhaust jets and lash your boot-lines along the forward catwalk!",
+          "failure_text": "A sudden rail lurch scrapes your boot across wet rivets; steady yourself and keep moving.",
+          "grants_flag": "mapped_roof_line",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "sleeper_car",
+      "name": "Velvet Sleeper Carriage",
+      "floor_index": 0,
+      "description": "Dim amber sconces sway over curtained berths while an off-duty Conductor counts brass tickets near the overhead luggage rack.",
+      "ambient_entry_text": "Porcelain teacups clink softly inside locked cabinets.",
+      "exits": {
+        "south": "caboose_platform",
+        "north": "dining_car"
+      },
+      "npc_ids": [
+        "npc_conductor"
+      ],
+      "prop_notes": [
+        "overhead luggage rack"
+      ],
+      "props": [
+        {
+          "prop_id": "luggage_rack",
+          "name": "Brass Luggage Rack",
+          "aliases": [
+            "luggage",
+            "rack",
+            "bag"
+          ],
+          "short_description": "A leather carpetbag strapped tightly beside Berth 4.",
+          "examine_text": "A silver pocket flask glints just beneath folded tweed.",
+          "search_text": "You slip an Amber Cordial Flask free—just the thing to steady frayed nerves under pressure.",
+          "reveals_item_id": "amber_flask",
+          "grants_flag": "found_amber_flask",
+          "one_time": true
+        }
+      ]
+    },
+    {
+      "room_id": "dining_car",
+      "name": "Mahogany Dining Car",
+      "floor_index": 0,
+      "description": "White linen tables frame a brass service hatch (`up` to the roof) while a sharp-eyed Railcar Inspector scans passenger passes.",
+      "ambient_entry_text": "Copper espresso boilers hiss steadily beside the pantry.",
+      "exits": {
+        "south": "sleeper_car",
+        "up": "dining_car_roof",
+        "north": "guard_car"
+      },
+      "npc_ids": [
+        "npc_inspector"
+      ],
+      "prop_notes": [
+        "service pantry",
+        "roof hatch"
+      ],
+      "props": [
+        {
+          "prop_id": "service_pantry",
+          "name": "Steward's Service Pantry",
+          "aliases": [
+            "pantry",
+            "drawer"
+          ],
+          "short_description": "A mahogany galley drawer holding spare coupler tools and passkeys.",
+          "examine_text": "A heavy brass Master Coupler Key hangs behind copper ladles.",
+          "check_action_id": "infiltrate_action",
+          "success_tier_ids": [
+            "crit",
+            "full_success",
+            "mixed_success"
+          ],
+          "success_text": "Between steam puffs from the boiler, you palm the Master Coupler Key cleanly out of the drawer!",
+          "failure_text": "A saucer clatters loudly! The Inspector whips his head around.",
+          "grants_flag": "stole_pantry_key",
+          "reveals_item_id": "master_coupler_key",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "dining_car_roof",
+      "name": "Forward Roofline Skylights",
+      "floor_index": 1,
+      "description": "Rain whips across brass alarm conduits feeding directly into the armored Vault Car's roof hatch.",
+      "ambient_entry_text": "Blue ozone crackles inside the exposed dynamo junction.",
+      "exits": {
+        "south": "caboose_roof",
+        "down": "dining_car",
+        "north": "vault_car"
+      },
+      "exit_gates": {
+        "north": {
+          "required_flag": "alarm_cut",
+          "locked_description": "High-voltage alarm wires bar the Vault Car skylight (`north`)—short-circuit the `dynamo_junction` first!",
+          "unlock_description": "With the alarm circuit dead, you swing down through the silenced skylight directly onto the Vault Car floor!"
+        }
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "dynamo junction"
+      ],
+      "props": [
+        {
+          "prop_id": "dynamo_junction",
+          "name": "Exposed Dynamo Junction",
+          "aliases": [
+            "dynamo",
+            "junction",
+            "wires"
+          ],
+          "short_description": "Copper busbars feeding both the roof alarm bell and skylight magnetic bolts.",
+          "examine_text": "Two insulated leads can be bridged cleanly to silence the vault hatch alarm.",
+          "check_action_id": "infiltrate_action",
+          "success_tier_ids": [
+            "crit",
+            "full_success",
+            "mixed_success"
+          ],
+          "success_text": "Click-hiss! You bridge the copper leads with Spark's clamp—cutting the roof alarm cleanly dead!",
+          "failure_text": "White sparks snap across your wrench as heat climbs along the car!",
+          "grants_flag": "alarm_cut",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "guard_car",
+      "name": "Armored Guard Escort Car",
+      "floor_index": 0,
+      "description": "Rivet-studded bulkheads flank an intimidating Clockwork Dragoon standing watch before the armored Vault Car door.",
+      "ambient_entry_text": "Pressurized brass joints click with mechanical precision.",
+      "exits": {
+        "south": "dining_car",
+        "north": "vault_car"
+      },
+      "exit_gates": {
+        "north": {
+          "required_item_id": "master_coupler_key",
+          "required_flag": "alarm_cut",
+          "required_defeated_npc_id": "npc_dragoon",
+          "locked_description": "The Vault Car bulkhead (`north`) is double-bolted—bring the `master_coupler_key` or outmaneuver the Clockwork Dragoon!",
+          "unlock_description": "You snap open the heavy bulkhead bolts and slip into the Treasury Vault Car!"
+        }
+      },
+      "npc_ids": [
+        "npc_dragoon"
+      ],
+      "prop_notes": [
+        "bulkhead vault door"
+      ],
+      "props": []
+    },
+    {
+      "room_id": "vault_car",
+      "name": "Treasury Vault Car",
+      "floor_index": 0,
+      "description": "Steel floorplates gleam beneath a brass-spoked Cipher Vault Door holding the Guild's secret shipping ledgers.",
+      "ambient_entry_text": "You hear only rushing rails and the ticking precision of the vault dials.",
+      "exits": {
+        "south": "guard_car",
+        "up": "dining_car_roof"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "cipher vault door"
+      ],
+      "props": [
+        {
+          "prop_id": "cipher_vault_door",
+          "name": "Cipher Vault Safe",
+          "aliases": [
+            "vault",
+            "safe",
+            "cipher",
+            "door"
+          ],
+          "short_description": "Three concentric brass dial rings locked over the Guild Cipher Ledger.",
+          "examine_text": "The dials yield cleanly to skilled lockpicking or inside shift codes.",
+          "check_action_id": "infiltrate_action",
+          "success_tier_ids": [
+            "crit",
+            "full_success",
+            "mixed_success",
+            "miss_hard_move"
+          ],
+          "success_text": "Every brass tumbler falls into line! You snatch the Guild Cipher Ledger free from the safe!",
+          "grants_flag": "ledger_stolen",
+          "reveals_item_id": "guild_cipher_ledger",
+          "one_time": true
+        }
+      ]
+    }
+  ],
+  "npcs": [
+    {
+      "entity_id": "comp_sparks",
+      "name": "Sparks",
+      "room_id": "caboose_platform",
+      "role": "companion",
+      "description": "A grin-wearing clockwork saboteur perched effortlessly on the caboose rail with copper alligator clips.",
+      "greeting": "\"Express is doing fifty across the gorge—two ways forward: roof skylight (`up`) or bluff through the sleeper and dining cars (`north`).\"",
+      "stat_offset": 0,
+      "topics": [
+        {
+          "topic_id": "plan",
+          "keywords": [
+            "plan",
+            "vault",
+            "route",
+            "briefing"
+          ],
+          "response": "\"Take this Magnetic Clamp. Climb to the `dining_car_roof` and cut `dynamo_junction`, or snag the `master_coupler_key` inside the dining pantry. Watch `alert_heat` and burn Stress cleanly if things get loud!\"",
+          "grants_flag": "heist_briefed",
+          "gives_item_id": "magnetic_clamp"
+        },
+        {
+          "topic_id": "guards",
+          "keywords": [
+            "guards",
+            "dragoon",
+            "stress",
+            "armor"
+          ],
+          "response": "\"If a guard spots you, use `resist_consequence` to burn Armor instead of soaking full harm, or pop `clear_stress_downtime` when clear.\""
+        }
+      ]
+    },
+    {
+      "entity_id": "npc_conductor",
+      "name": "Off-Duty Conductor",
+      "room_id": "sleeper_car",
+      "role": "neutral",
+      "description": "A yawning conductor loosening his brass-buttoned collar beside a stack of manifest clipboards.",
+      "greeting": "\"Keep voices down—first class paid double for quiet crossing over Devil's Gorge.\"",
+      "stat_offset": 0,
+      "topics": [
+        {
+          "topic_id": "manifest",
+          "keywords": [
+            "manifest",
+            "code",
+            "vault",
+            "shift"
+          ],
+          "response": "\"Watch shift changes every four minutes—two quick knocks on the pantry hatch keeps the stewards calm.\"",
+          "grants_flag": "learned_shift_code"
+        }
+      ]
+    },
+    {
+      "entity_id": "npc_inspector",
+      "name": "Railcar Inspector",
+      "room_id": "dining_car",
+      "role": "hostile",
+      "description": "A sharp-eyed rail marshal tapping a brass pass-punch across his palm.",
+      "greeting": "\"Tickets and guild authorization, please—now!\"",
+      "defeated_description": "The Inspector stands flustered beside spilled coffee saucers, tangled in dining linens.",
+      "stat_offset": -1,
+      "counter_action_id": "resist_consequence",
+      "counter_narrative": "The Inspector blows a warning trill on his brass whistle, forcing quick footwork!",
+      "defeat_clock_key": "heist_progress",
+      "defeat_clock_threshold": 2,
+      "defeat_narrative": "Confused by colliding trays and fast sleight of hand, the Inspector loses track of your trail!",
+      "defeat_grants_flag": "inspector_outplayed"
+    },
+    {
+      "entity_id": "npc_dragoon",
+      "name": "Clockwork Dragoon",
+      "room_id": "guard_car",
+      "role": "boss",
+      "description": "A steam-powered brass sentinel guarding the Treasury Vault door.",
+      "greeting": "Piston vents hiss white across the steel car as the Clockwork Dragoon lowers its stun-lance!",
+      "defeated_description": "Copper gears spin harmlessly while steam bleeds out of the disabled Dragoon's knee valve.",
+      "stat_offset": 0,
+      "counter_action_id": "resist_consequence",
+      "counter_narrative": "The Dragoon sweeps its arc-lance along the narrow aisle!",
+      "defeat_clock_key": "heist_progress",
+      "defeat_clock_threshold": 3,
+      "defeat_narrative": "Momentum swings cleanly in your favor—with a well-placed jam into its governor gear, the Clockwork Dragoon locks solid!",
+      "defeat_grants_flag": "dragoon_disabled",
+      "carried_item_ids": [
+        "master_coupler_key"
+      ]
+    }
+  ],
+  "items": [
+    {
+      "item_id": "grappling_hook",
+      "name": "Rubber-Sheathed Grapple",
+      "description": "Compact iron claw wrapped in thick damping rubber for quiet roof leaps.",
+      "tags": [
+        "loadout",
+        "climbing"
+      ]
+    },
+    {
+      "item_id": "lockpick_roll",
+      "name": "Torsion Pick Set",
+      "description": "Fine steel picks tuned for clockwork wafer safes.",
+      "tags": [
+        "loadout",
+        "burglary"
+      ]
+    },
+    {
+      "item_id": "magnetic_clamp",
+      "name": "Sparks' Magnetic Shunt",
+      "description": "Heavy copper jumper clamp built to bypass alarm dynamos cleanly.",
+      "tags": [
+        "sabotage"
+      ]
+    },
+    {
+      "item_id": "conductor_pass_stub",
+      "name": "Clipped Conductor Stub",
+      "description": "Faded cardstock pass stub from Express #19.",
+      "room_id": "caboose_platform",
+      "hidden": true,
+      "tags": [
+        "disguise_prop"
+      ]
+    },
+    {
+      "item_id": "amber_flask",
+      "name": "Amber Cordial Flask",
+      "description": "Spiced rail-runner tonic that cools trembling nerves.",
+      "room_id": "sleeper_car",
+      "hidden": true,
+      "use_text": "One quick swallow steadies your breathing and melts rising Stress away.",
+      "use_pool_deltas": {
+        "stress": -2
+      },
+      "consumable": true,
+      "tags": [
+        "consumable"
+      ]
+    },
+    {
+      "item_id": "master_coupler_key",
+      "name": "Master Coupler Key",
+      "description": "Brass-spined master passkey fitting Express #19's armored bulkheads.",
+      "room_id": "dining_car",
+      "hidden": true,
+      "dropped_by_npc_id": "npc_dragoon",
+      "tags": [
+        "key"
+      ]
+    },
+    {
+      "item_id": "guild_cipher_ledger",
+      "name": "Guild Cipher Ledger",
+      "description": "Brass-clasped vault ledger containing every black-market rail account.",
+      "room_id": "vault_car",
+      "hidden": true,
+      "tags": [
+        "loot",
+        "quest"
+      ]
+    }
+  ],
+  "quest_stages": [
+    {
+      "stage_id": "2d6_stage_1",
+      "title": "Sync with Sparks on the Caboose",
+      "objective": "Get the briefing & shunt clamp from Sparks (`talk comp_sparks`, `ask comp_sparks about plan`), or move up/north.",
+      "hint": "Run `ask comp_sparks about plan`, then climb `up` to `caboose_roof` or go `north` into `sleeper_car`.",
+      "complete_if_flags": [
+        "heist_briefed"
+      ],
+      "complete_if_visited_rooms": [
+        "sleeper_car",
+        "caboose_roof"
+      ],
+      "completion_narrative": "With the clamp pocketed, the express train stretches ahead under sheets of rain."
+    },
+    {
+      "stage_id": "2d6_stage_2",
+      "title": "Gain Access Past the Vault Bulkhead",
+      "objective": "Cut the roof alarm at `dynamo_junction` (`dining_car_roof`), OR claim `master_coupler_key` in the dining pantry / from the Dragoon.",
+      "hint": "Climb `up` -> `north` to `dining_car_roof` and run `search dynamo_junction`, or steal/claim the key in `dining_car`.",
+      "complete_if_flags": [
+        "alarm_cut"
+      ],
+      "complete_if_items": [
+        "master_coupler_key"
+      ],
+      "completion_narrative": "Bypass secured! Only raw heist momentum separates you from the Treasury safe."
+    },
+    {
+      "stage_id": "2d6_stage_3",
+      "title": "Build Heist Momentum",
+      "objective": "Fill the `heist_progress` clock to 3+ segments via bold `infiltrate_action` moves.",
+      "hint": "Use `search vent_grate`, `search dynamo_junction`, or `use infiltrate_action` (spend `use clear_stress_downtime` if stress rises).",
+      "complete_if_clocks": {
+        "heist_progress": 3
+      },
+      "completion_narrative": "Everything clicks into rhythm—guards look left right as you slip past the threshold!"
+    },
+    {
+      "stage_id": "2d6_stage_4",
+      "title": "Infiltrate the Treasury Vault Car",
+      "objective": "Enter `vault_car` (either `north` from `dining_car_roof` or `north` from `guard_car`).",
+      "hint": "From `dining_car_roof`, head `north` (if alarm cut), or go `north` through `guard_car` with the `master_coupler_key`.",
+      "complete_if_visited_rooms": [
+        "vault_car"
+      ],
+      "completion_narrative": "Steel floorplates and the brass Cipher Vault Door stand squarely in front of you."
+    },
+    {
+      "stage_id": "2d6_stage_5",
+      "title": "Crack the Cipher Vault Safe",
+      "objective": "Open the `cipher_vault_door` in `vault_car` (`search cipher_vault_door`) and escape with the Guild Cipher Ledger!",
+      "hint": "In `vault_car`, run `search cipher_vault_door` to pop the safe!",
+      "complete_if_flags": [
+        "ledger_stolen"
+      ],
+      "completion_narrative": "You lock the Guild Cipher Ledger under your coat—Express #19's secret is yours!"
+    }
+  ],
+  "action_narratives": {
+    "infiltrate_action": {
+      "crit": "Flawless timing! You glide past obstacles without leaving a single boot-print.",
+      "full_success": "Clean execution—momentum surges squarely in your favor.",
+      "mixed_success": "You gain precious ground, though metal clanks and draws nearby eyes!",
+      "miss_hard_move": "A sudden complication jolts your nerve while warning bells begin turning!"
+    },
+    "resist_consequence": {
+      "default": "You roll smoothly with the blow, absorbing the worst of the hazard on your coat plating."
+    },
+    "clear_stress_downtime": {
+      "default": "Two calm breaths behind a darkened alcove settle your pulse."
+    }
+  }
+}

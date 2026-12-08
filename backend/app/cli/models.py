@@ -15,8 +15,44 @@ HeadlessSeatRole = Literal["host", "gm", "co_gm", "host_player", "player", "spec
 SeatStatus = Literal["pending", "approved", "kicked", "revoked"]
 
 
+class ExitGateSpec(BaseModel):
+    """Declarative lock or barrier gating movement along a room exit."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    required_item_id: str | None = None
+    required_flag: str | None = None
+    required_defeated_npc_id: str | None = None
+    required_clock_key: str | None = None
+    required_clock_min: int = Field(default=0, ge=0)
+    locked_description: str = "The way forward is blocked."
+    unlock_description: str = "You clear the way forward."
+
+
+class RoomPropSpec(BaseModel):
+    """Interactive object or landmark in a room supporting examine, search & VM checks."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    prop_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    aliases: tuple[str, ...] = ()
+    short_description: str = Field(min_length=1)
+    examine_text: str = Field(min_length=1)
+    search_text: str = ""
+    check_action_id: str | None = None
+    success_tier_ids: tuple[str, ...] = ()
+    success_text: str = ""
+    failure_text: str = ""
+    grants_flag: str | None = None
+    reveals_item_id: str | None = None
+    required_item_id: str | None = None
+    required_flag: str | None = None
+    one_time: bool = True
+
+
 class RoomNodeSpec(BaseModel):
-    """Lightweight starter exploration room connecting multi-floor Z0 <-> Z-1 navigation."""
+    """Data-driven exploration room with exits, gates, props & atmospheric cues."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -27,6 +63,110 @@ class RoomNodeSpec(BaseModel):
     exits: dict[str, str] = Field(default_factory=dict)
     npc_ids: tuple[str, ...] = ()
     prop_notes: tuple[str, ...] = ()
+    ambient_entry_text: str = ""
+    exit_gates: dict[str, ExitGateSpec] = Field(default_factory=dict)
+    props: tuple[RoomPropSpec, ...] = ()
+    entry_hazard_action_id: str | None = None
+    entry_hazard_flag: str | None = None
+    entry_hazard_text: str = ""
+
+
+class RoomItemSpec(BaseModel):
+    """Declarative portable item specification backing scene pickups & consumables."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    item_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    description: str = Field(min_length=1)
+    room_id: str | None = None
+    hidden: bool = False
+    dropped_by_npc_id: str | None = None
+    use_text: str = ""
+    use_pool_deltas: dict[str, int] = Field(default_factory=dict)
+    use_remove_conditions: tuple[str, ...] = ()
+    use_grants_flag: str | None = None
+    consumable: bool = False
+    tags: tuple[str, ...] = ()
+
+
+class DialogueTopicSpec(BaseModel):
+    """Topic-gated deterministic dialogue node exposed by an adventure NPC."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    topic_id: str = Field(min_length=1)
+    keywords: tuple[str, ...] = ()
+    response: str = Field(min_length=1)
+    required_flag: str | None = None
+    grants_flag: str | None = None
+    gives_item_id: str | None = None
+
+
+class AdventureNpcSpec(BaseModel):
+    """Narrative & mechanical actor profile instantiated dynamically for a showcase module."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    entity_id: str = Field(min_length=1)
+    name: str = Field(min_length=1)
+    room_id: str = Field(min_length=1)
+    role: Literal["companion", "neutral", "hostile", "boss"] = "neutral"
+    description: str = Field(min_length=1)
+    greeting: str = Field(min_length=1)
+    defeated_description: str = ""
+    stat_offset: int = 0
+    pool_overrides: dict[str, int] = Field(default_factory=dict)
+    counter_action_id: str | None = None
+    counter_narrative: str = ""
+    defeat_pool_id: str | None = None
+    defeat_clock_key: str | None = None
+    defeat_clock_threshold: int = Field(default=0, ge=0)
+    defeat_narrative: str = ""
+    defeat_grants_flag: str | None = None
+    topics: tuple[DialogueTopicSpec, ...] = ()
+    carried_item_ids: tuple[str, ...] = ()
+
+
+class QuestStageSpec(BaseModel):
+    """Single objective stage in a showcase adventure's deterministic questline."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    stage_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    objective: str = Field(min_length=1)
+    hint: str = Field(min_length=1)
+    complete_if_flags: tuple[str, ...] = ()
+    complete_if_items: tuple[str, ...] = ()
+    complete_if_visited_rooms: tuple[str, ...] = ()
+    complete_if_defeated_npcs: tuple[str, ...] = ()
+    complete_if_clocks: dict[str, int] = Field(default_factory=dict)
+    completion_narrative: str = ""
+
+
+class AdventureModuleSpec(BaseModel):
+    """Complete declarative playable adventure module bound to any RulesetSchema."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    module_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    subtitle: str = ""
+    ruleset_id: str = Field(min_length=1)
+    opening_briefing: tuple[str, ...] = ()
+    victory_epilogue: tuple[str, ...] = ()
+    defeat_epilogue: tuple[str, ...] = ()
+    defeat_pool_id: str | None = None
+    defeat_clock_key: str | None = None
+    defeat_clock_threshold: int = Field(default=0, ge=0)
+    start_room_id: str = Field(min_length=1)
+    rooms: tuple[RoomNodeSpec, ...] = Field(min_length=1)
+    npcs: tuple[AdventureNpcSpec, ...] = ()
+    items: tuple[RoomItemSpec, ...] = ()
+    starter_item_ids: tuple[str, ...] = ()
+    quest_stages: tuple[QuestStageSpec, ...] = ()
+    action_narratives: dict[str, dict[str, str]] = Field(default_factory=dict)
 
 
 class CampaignMetadata(BaseModel):
@@ -103,6 +243,8 @@ class MudTurnResult(BaseModel):
     current_room_id: str = Field(min_length=1)
     pending_manual_roll: dict[str, object] | None = None
     pending_time_skip: dict[str, object] | None = None
+    active_quest_title: str | None = None
+    adventure_outcome: Literal["active", "victory", "defeat"] = "active"
     error: str | None = None
 
 

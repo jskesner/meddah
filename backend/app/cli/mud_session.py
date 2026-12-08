@@ -2,16 +2,23 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from typing import cast
+from collections.abc import Iterable, Mapping, Sequence
+from pathlib import Path
+from typing import Literal, cast
 
 from app.cli.models import (
+    AdventureModuleSpec,
+    AdventureNpcSpec,
     CampaignMetadata,
     CheckpointSummary,
+    ExitGateSpec,
     MudTurnResult,
+    QuestStageSpec,
+    RoomItemSpec,
     RoomNodeSpec,
+    RoomPropSpec,
 )
-from app.cli.starter_adventure import bootstrap_entities_for_ruleset, build_ashfall_rooms
+from app.cli.starter_adventure import bootstrap_adventure_state, load_adventure_for_ruleset
 from app.mud_parser import (
     BUILTIN_EMOTES,
     RoomTopologyEdge,
@@ -96,6 +103,10 @@ def _parse_scalar(raw: str) -> ScalarValue:
         return raw
 
 
+def _is_internal_entity(entity_id: str) -> bool:
+    return entity_id.startswith("__")
+
+
 def _default_observer_for_room(
     state: SceneState,
     room: RoomNodeSpec,
@@ -103,12 +114,23 @@ def _default_observer_for_room(
     actor_id: str,
 ) -> str | None:
     for eid in sorted(entity_rooms):
-        if eid != actor_id and entity_rooms[eid] == room.room_id and eid in state.entities:
+        if (
+            eid != actor_id
+            and not _is_internal_entity(eid)
+            and entity_rooms[eid] == room.room_id
+            and eid in state.entities
+        ):
             return eid
     for eid in sorted(state.entities):
-        if eid != actor_id:
+        if eid != actor_id and not _is_internal_entity(eid):
             return eid
     return None
+
+
+def _coerce_str_set(raw: object) -> set[str]:
+    if isinstance(raw, (list, tuple, set)):
+        return {str(x) for x in raw}
+    return set()
 
 
 class MudSessionEngine:
@@ -120,6 +142,10 @@ class MudSessionEngine:
         ruleset: RulesetSchema,
         *,
         rooms: Mapping[str, RoomNodeSpec] | None = None,
+        adventure: AdventureModuleSpec | None = None,
+        ruleset_path: Path | None = None,
+        sample_rulesets_dir: Path | None = None,
+        actor_name: str = "Traveler",
         initial_state: SceneState | None = None,
         state: SceneState | None = None,
         event_log: Sequence[VmEvent] = (),
@@ -129,13 +155,49 @@ class MudSessionEngine:
         active_seat_id: str = "seat_host",
         active_seat_role: SeatRole = "gm",
         manual_roll_mode: bool = False,
+        story_flags: Iterable[str] = (),
+        visited_rooms: Iterable[str] = (),
+        revealed_items: Iterable[str] = (),
+        item_locations: Mapping[str, str] | None = None,
+        searched_props: Iterable[str] = (),
+        defeated_npcs: Iterable[str] = (),
+        completed_stages: Iterable[str] = (),
+        triggered_hazards: Iterable[str] = (),
+        adventure_outcome: Literal["active", "victory", "defeat"] = "active",
     ) -> None:
         self.campaign = campaign
         self.ruleset = ruleset
-        self.rooms: dict[str, RoomNodeSpec] = dict(rooms or build_ashfall_rooms())
+        eff_ruleset_path = (
+            ruleset_path
+            if ruleset_path is not None
+            else (Path(campaign.ruleset_path) if campaign.ruleset_path else None)
+        )
+        self.adventure: AdventureModuleSpec = adventure or load_adventure_for_ruleset(
+            ruleset,
+            ruleset_path=eff_ruleset_path,
+            sample_rulesets_dir=sample_rulesets_dir,
+        )
+        self.rooms: dict[str, RoomNodeSpec] = (
+            dict(rooms) if rooms is not None else {rm.room_id: rm for rm in self.adventure.rooms}
+        )
+        self._npc_specs: dict[str, AdventureNpcSpec] = {
+            npc.entity_id: npc for npc in self.adventure.npcs
+        }
+        self._item_specs: dict[str, RoomItemSpec] = {
+            item.item_id: item for item in self.adventure.items
+        }
+        start_room = (
+            self.adventure.start_room_id
+            if self.adventure.start_room_id in self.rooms
+            else next(iter(self.rooms))
+        )
 
+        entities, inventories, adv_rooms, adv_item_locs = bootstrap_adventure_state(
+            ruleset,
+            self.adventure,
+            actor_name=actor_name,
+        )
         if initial_state is None:
-            entities, inventories = bootstrap_entities_for_ruleset(ruleset)
             init_state = initialize_scene_state(
                 ruleset,
                 campaign.campaign_id,
@@ -143,16 +205,22 @@ class MudSessionEngine:
                 scene_seed=campaign.scene_seed,
                 entity_inventories=inventories,
             )
-            default_rooms: dict[str, str] = {"pc_lead": "ashfall_courtyard"}
-            for rm_id, rm in self.rooms.items():
-                for npc_id in rm.npc_ids:
-                    default_rooms[npc_id] = rm_id
+            default_rooms: dict[str, str] = dict(adv_rooms)
+            if rooms is not None:
+                for rm_id, rm in self.rooms.items():
+                    for npc_id in rm.npc_ids:
+                        default_rooms[npc_id] = rm_id
+            default_rooms[active_entity_id] = start_room
             for eid in sorted(init_state.entities):
-                default_rooms.setdefault(eid, "ashfall_courtyard")
+                default_rooms.setdefault(eid, start_room)
         else:
             init_state = initial_state
-            default_rooms = dict.fromkeys(init_state.entities, "ashfall_courtyard")
+            default_rooms = dict(adv_rooms)
+            for eid in sorted(init_state.entities):
+                default_rooms.setdefault(eid, start_room)
 
+        self._initial_entity_rooms: dict[str, str] = dict(default_rooms)
+        self._initial_item_locations: dict[str, str] = dict(adv_item_locs)
         self.initial_state: SceneState = init_state
         self.event_log: list[VmEvent] = list(event_log)
         self.state: SceneState = (
@@ -163,7 +231,7 @@ class MudSessionEngine:
             )
         )
         self.entity_rooms: dict[str, str] = (
-            dict(entity_rooms) if entity_rooms is not None else default_rooms
+            dict(entity_rooms) if entity_rooms is not None else dict(default_rooms)
         )
         self.checkpoints: list[CheckpointSummary] = list(checkpoints)
         self.active_entity_id = active_entity_id
@@ -173,9 +241,28 @@ class MudSessionEngine:
         self.pending_manual_action: dict[str, object] | None = None
         self._manual_roll_counter = 0
 
+        self.story_flags: set[str] = set(story_flags)
+        cur_rm_id = self.entity_rooms.get(active_entity_id, start_room)
+        self.visited_rooms: set[str] = set(visited_rooms) | {cur_rm_id}
+        self.revealed_items: set[str] = set(revealed_items) | set(adv_item_locs)
+        self.item_locations: dict[str, str] = (
+            dict(item_locations) if item_locations is not None else dict(adv_item_locs)
+        )
+        self.searched_props: set[str] = set(searched_props)
+        self.defeated_npcs: set[str] = set(defeated_npcs)
+        self.completed_stages: set[str] = set(completed_stages)
+        self.triggered_hazards: set[str] = set(triggered_hazards)
+        self.adventure_outcome: Literal["active", "victory", "defeat"] = adventure_outcome
+        self._evaluate_world_progress()
+
     def _current_room(self) -> RoomNodeSpec:
-        rm_id = self.entity_rooms.get(self.active_entity_id, "ashfall_courtyard")
-        return self.rooms[rm_id]
+        fallback = (
+            self.adventure.start_room_id
+            if self.adventure.start_room_id in self.rooms
+            else next(iter(self.rooms))
+        )
+        rm_id = self.entity_rooms.get(self.active_entity_id, fallback)
+        return self.rooms.get(rm_id, self.rooms[fallback])
 
     def _next_event_id(self) -> str:
         return f"evt_{self.state.scene_id}_{self.state.event_seq + 1:06d}"
@@ -192,13 +279,17 @@ class MudSessionEngine:
 
     def _resolve_entity_token(self, token: str) -> str | None:
         cleaned = token.lstrip("@").strip().lower()
-        if not cleaned:
+        if not cleaned or _is_internal_entity(cleaned):
             return None
         if cleaned in self.state.entities:
             return cleaned
         room_id = self._current_room().room_id
-        in_room = [eid for eid, rm in self.entity_rooms.items() if rm == room_id]
-        for eid in in_room + sorted(self.state.entities):
+        in_room = [
+            eid
+            for eid, rm in self.entity_rooms.items()
+            if rm == room_id and not _is_internal_entity(eid)
+        ]
+        for eid in in_room + [e for e in sorted(self.state.entities) if not _is_internal_entity(e)]:
             ent = self.state.entities.get(eid)
             if ent is None:
                 continue
@@ -206,23 +297,262 @@ class MudSessionEngine:
                 return eid
         return None
 
+    def _pc_has_item(self, item_id: str) -> bool:
+        inv = self.state.entity_inventories.get(self.active_entity_id)
+        return inv is not None and item_id in inv.items
+
+    def _find_item_inventory_owner(self, item_id: str) -> str | None:
+        preferred = ["__scene_stash__", *sorted(self.state.entity_inventories)]
+        seen: set[str] = set()
+        for owner_id in preferred:
+            if owner_id in seen or owner_id == "__consumed__":
+                continue
+            seen.add(owner_id)
+            inv = self.state.entity_inventories.get(owner_id)
+            if inv is not None and item_id in inv.items:
+                return owner_id
+        return None
+
+    def _transfer_inventory_item(
+        self,
+        src_id: str,
+        dst_id: str,
+        item_id: str,
+        *,
+        provenance_state: str = "legitimate",
+    ) -> bool:
+        src_inv = self.state.entity_inventories.get(src_id)
+        if src_inv is None or item_id not in src_inv.items:
+            return False
+        evt = VmEvent(
+            event_id=self._next_event_id(),
+            event_type="ITEM_TRANSFERRED",
+            actor_id=self.active_entity_id,
+            payload={
+                "from_entity_id": src_id,
+                "to_entity_id": dst_id,
+                "item_id": item_id,
+                "provenance_state": provenance_state,
+            },
+        )
+        self._apply_new_event(evt)
+        return True
+
+    def _reveal_item_in_room(self, item_id: str, room_id: str) -> str | None:
+        if self._pc_has_item(item_id):
+            self.revealed_items.add(item_id)
+            return None
+        owner_id = self._find_item_inventory_owner(item_id)
+        if owner_id is None:
+            return None
+        if owner_id != "__scene_stash__":
+            self._transfer_inventory_item(owner_id, "__scene_stash__", item_id)
+        self.item_locations[item_id] = room_id
+        self.revealed_items.add(item_id)
+        spec = self._item_specs.get(item_id)
+        return f"Item revealed here: {spec.name} ({item_id})." if spec else f"Revealed {item_id}."
+
+    def _is_gate_unlocked(self, gate: ExitGateSpec) -> bool:
+        checks: list[bool] = []
+        if gate.required_item_id is not None:
+            checks.append(self._pc_has_item(gate.required_item_id))
+        if gate.required_flag is not None:
+            checks.append(gate.required_flag in self.story_flags)
+        if gate.required_defeated_npc_id is not None:
+            checks.append(gate.required_defeated_npc_id in self.defeated_npcs)
+        if gate.required_clock_key is not None:
+            checks.append(
+                self.state.clocks.get(gate.required_clock_key, 0) >= gate.required_clock_min
+            )
+        if not checks:
+            return True
+        return any(checks)
+
+    def _is_stage_complete(self, stage: QuestStageSpec) -> bool:
+        checks: list[bool] = []
+        for flag in stage.complete_if_flags:
+            checks.append(flag in self.story_flags)
+        for item_id in stage.complete_if_items:
+            checks.append(self._pc_has_item(item_id))
+        for room_id in stage.complete_if_visited_rooms:
+            checks.append(room_id in self.visited_rooms)
+        for npc_id in stage.complete_if_defeated_npcs:
+            checks.append(npc_id in self.defeated_npcs)
+        for clk_key, min_val in stage.complete_if_clocks.items():
+            checks.append(self.state.clocks.get(clk_key, 0) >= min_val)
+        if not checks:
+            return False
+        return any(checks)
+
+    def _active_quest_stage(self) -> QuestStageSpec | None:
+        for stage in self.adventure.quest_stages:
+            if stage.stage_id not in self.completed_stages:
+                return stage
+        return None
+
+    def _evaluate_world_progress(self) -> list[str]:
+        notes: list[str] = []
+        for npc in self.adventure.npcs:
+            if npc.entity_id in self.defeated_npcs:
+                continue
+            ent = self.state.entities.get(npc.entity_id)
+            if ent is None:
+                continue
+            defeated = False
+            if npc.defeat_pool_id is not None and ent.pools.get(npc.defeat_pool_id, 1) <= 0:
+                defeated = True
+            if (
+                npc.defeat_clock_key is not None
+                and npc.defeat_clock_threshold > 0
+                and self.state.clocks.get(npc.defeat_clock_key, 0) >= npc.defeat_clock_threshold
+            ):
+                defeated = True
+            if not defeated:
+                continue
+
+            self.defeated_npcs.add(npc.entity_id)
+            if npc.defeat_grants_flag:
+                self.story_flags.add(npc.defeat_grants_flag)
+            if npc.defeat_narrative:
+                notes.append(npc.defeat_narrative)
+            npc_room = self.entity_rooms.get(npc.entity_id, npc.room_id)
+            drop_ids: list[str] = list(npc.carried_item_ids)
+            for item_id, spec in sorted(self._item_specs.items()):
+                if spec.dropped_by_npc_id == npc.entity_id and item_id not in drop_ids:
+                    drop_ids.append(item_id)
+            for item_id in drop_ids:
+                reveal_line = self._reveal_item_in_room(item_id, npc_room)
+                if reveal_line:
+                    notes.append(reveal_line)
+
+        for stage in self.adventure.quest_stages:
+            if stage.stage_id in self.completed_stages:
+                continue
+            if not self._is_stage_complete(stage):
+                break
+            self.completed_stages.add(stage.stage_id)
+            if stage.completion_narrative:
+                notes.append(f"[QUEST COMPLETE] {stage.title}: {stage.completion_narrative}")
+            else:
+                notes.append(f"[QUEST COMPLETE] {stage.title}")
+            nxt = self._active_quest_stage()
+            if nxt is not None:
+                notes.append(f"[NEW OBJECTIVE] {nxt.title} — {nxt.objective}")
+
+        if (
+            self.adventure_outcome == "active"
+            and self.adventure.quest_stages
+            and all(s.stage_id in self.completed_stages for s in self.adventure.quest_stages)
+        ):
+            self.adventure_outcome = "victory"
+            notes.append(f"=== VICTORY: {self.adventure.title} ===")
+            notes.extend(self.adventure.victory_epilogue)
+
+        if self.adventure_outcome == "active":
+            pc_ent = self.state.entities.get(self.active_entity_id)
+            pc_lost = False
+            if (
+                pc_ent is not None
+                and self.adventure.defeat_pool_id is not None
+                and pc_ent.pools.get(self.adventure.defeat_pool_id, 1) <= 0
+            ):
+                pc_lost = True
+            if (
+                self.adventure.defeat_clock_key is not None
+                and self.adventure.defeat_clock_threshold > 0
+                and self.state.clocks.get(self.adventure.defeat_clock_key, 0)
+                >= self.adventure.defeat_clock_threshold
+            ):
+                pc_lost = True
+            if pc_lost:
+                self.adventure_outcome = "defeat"
+                notes.append(f"=== DEFEAT: {self.adventure.title} ===")
+                notes.extend(self.adventure.defeat_epilogue)
+
+        return notes
+
+    def _find_prop_in_room(self, token: str, room: RoomNodeSpec) -> RoomPropSpec | None:
+        cleaned = token.strip().lower()
+        if not cleaned or not room.props:
+            return None
+        for prop in room.props:
+            if prop.prop_id.lower() == cleaned or prop.name.lower() == cleaned:
+                return prop
+            if any(alias.lower() == cleaned for alias in prop.aliases):
+                return prop
+        for prop in room.props:
+            if cleaned in prop.prop_id.lower() or cleaned in prop.name.lower():
+                return prop
+            if any(cleaned in alias.lower() for alias in prop.aliases):
+                return prop
+        return None
+
+    def _find_item_in_map(self, token: str, candidate_ids: Iterable[str]) -> str | None:
+        cleaned = token.strip().lower()
+        if not cleaned:
+            return None
+        ordered = sorted(candidate_ids)
+        for item_id in ordered:
+            spec = self._item_specs.get(item_id)
+            if item_id.lower() == cleaned:
+                return item_id
+            if spec is not None and spec.name.lower() == cleaned:
+                return item_id
+        for item_id in ordered:
+            spec = self._item_specs.get(item_id)
+            if cleaned in item_id.lower():
+                return item_id
+            if spec is not None and cleaned in spec.name.lower():
+                return item_id
+        return None
+
+    def _narrate_action_result(self, action_id: str, tier_id: str | None) -> str | None:
+        bank = self.adventure.action_narratives.get(action_id)
+        if not bank:
+            return None
+        if tier_id and tier_id in bank:
+            return bank[tier_id]
+        return bank.get("default")
+
     def _render_room_lines(self, observer_id: str | None = None) -> tuple[str, ...]:
         obs = observer_id or self.active_entity_id
         room = self._current_room()
-        exits_str = ", ".join(
-            f"{direction} -> {self.rooms[dest].name}"
-            for direction, dest in sorted(room.exits.items())
-        )
+        exits_parts: list[str] = []
+        for direction, dest in sorted(room.exits.items()):
+            dest_name = self.rooms[dest].name if dest in self.rooms else dest
+            gate = room.exit_gates.get(direction)
+            locked_tag = (
+                " [LOCKED]" if gate is not None and not self._is_gate_unlocked(gate) else ""
+            )
+            exits_parts.append(f"{direction} -> {dest_name}{locked_tag}")
+        exits_str = ", ".join(exits_parts)
         lines: list[str] = [
             f"== {room.name} [Z{room.floor_index}] ({room.room_id}) ==",
             room.description,
-            f"Exits: {exits_str or 'none'}",
         ]
-        if room.prop_notes:
+        if room.ambient_entry_text:
+            lines.append(room.ambient_entry_text)
+        lines.append(f"Exits: {exits_str or 'none'}")
+        if room.props:
+            props_str = ", ".join(f"{prop.name} ({prop.prop_id})" for prop in room.props)
+            lines.append(f"Interactables: {props_str}")
+        elif room.prop_notes:
             lines.append(f"Notable features: {', '.join(room.prop_notes)}")
+
+        items_here = sorted(
+            iid for iid, rm_id in self.item_locations.items() if rm_id == room.room_id
+        )
+        if items_here:
+            items_fmt = ", ".join(
+                f"{self._item_specs[iid].name} ({iid})" if iid in self._item_specs else iid
+                for iid in items_here
+            )
+            lines.append(f"Items here: {items_fmt}")
 
         visible_occupants: list[str] = []
         for eid in sorted(self.state.entities):
+            if _is_internal_entity(eid):
+                continue
             if self.entity_rooms.get(eid) != room.room_id:
                 continue
             if eid == obs:
@@ -230,9 +560,20 @@ class MudSessionEngine:
             if not is_target_visible_to_observer(self.ruleset, self.state, obs, eid):
                 continue
             perceived = resolve_perceived_identity(self.ruleset, self.state, eid, observer_id=obs)
+            npc_spec = self._npc_specs.get(eid)
+            role_tag = ""
+            if eid in self.defeated_npcs:
+                role_tag = " [defeated]"
+            elif npc_spec is not None:
+                role_tag = f" [{npc_spec.role}]"
             marker = f" [disguised as {perceived.perceived_name}]" if perceived.is_disguised else ""
-            visible_occupants.append(f"{perceived.perceived_name} ({eid}){marker}")
+            visible_occupants.append(f"{perceived.perceived_name} ({eid}){role_tag}{marker}")
         lines.append(f"Present: {', '.join(visible_occupants) if visible_occupants else 'nobody'}")
+        stage = self._active_quest_stage()
+        if stage is not None:
+            lines.append(f"Objective: {stage.title} — {stage.objective}")
+        elif self.adventure_outcome == "victory":
+            lines.append(f"Adventure complete: {self.adventure.title} [VICTORY]")
         return tuple(lines)
 
     def _make_turn_result(
@@ -248,6 +589,7 @@ class MudSessionEngine:
             if self.state.pending_time_skip is not None
             else None
         )
+        stage = self._active_quest_stage()
         return MudTurnResult(
             command_raw=raw,
             category=category,
@@ -260,6 +602,8 @@ class MudSessionEngine:
             if self.pending_manual_action is not None
             else None,
             pending_time_skip=cast(dict[str, object] | None, pending_skip),
+            active_quest_title=stage.title if stage is not None else self.adventure.title,
+            adventure_outcome=self.adventure_outcome,
             error=error,
         )
 
@@ -292,15 +636,78 @@ class MudSessionEngine:
                 lines=(f"No exit '{direction}' from {room.name}.",),
                 error=f"Invalid direction '{direction}'.",
             )
+        gate = room.exit_gates.get(direction)
+        if gate is not None and not self._is_gate_unlocked(gate):
+            return self._make_turn_result(
+                raw=raw,
+                category="movement",
+                lines=(gate.locked_description,),
+                error="Exit is locked.",
+            )
+
         prev_floor = room.floor_index
         self.entity_rooms[self.active_entity_id] = dest_id
+        self.visited_rooms.add(dest_id)
         new_room = self.rooms[dest_id]
-        lines = list(self._render_room_lines())
+        prefix_lines: list[str] = []
+        if gate is not None:
+            unlock_key = f"__unlocked_{room.room_id}_{direction}"
+            if unlock_key not in self.story_flags:
+                self.story_flags.add(unlock_key)
+                if gate.unlock_description:
+                    prefix_lines.append(gate.unlock_description)
         if new_room.floor_index != prev_floor:
-            lines.insert(
-                0,
-                f"Floor transition: Z{prev_floor} -> Z{new_room.floor_index}.",
-            )
+            prefix_lines.append(f"Floor transition: Z{prev_floor} -> Z{new_room.floor_index}.")
+
+        if new_room.entry_hazard_action_id:
+            hz_key = new_room.entry_hazard_flag or f"__hazard_{dest_id}"
+            if hz_key not in self.triggered_hazards:
+                self.triggered_hazards.add(hz_key)
+                if new_room.entry_hazard_flag:
+                    self.story_flags.add(new_room.entry_hazard_flag)
+                if new_room.entry_hazard_text:
+                    prefix_lines.append(new_room.entry_hazard_text)
+                hz_act = self.ruleset.actions.get(new_room.entry_hazard_action_id)
+                if hz_act is not None:
+                    tgt = (
+                        _default_observer_for_room(
+                            self.state, new_room, self.entity_rooms, self.active_entity_id
+                        )
+                        if hz_act.requires_target
+                        else None
+                    )
+                    try:
+                        hz_res = execute_action(
+                            self.ruleset,
+                            self.state,
+                            self.active_entity_id,
+                            hz_act.action_id,
+                            target_id=tgt,
+                            manual_roll_mode=False,
+                            bypass_reactions=True,
+                        )
+                    except (ValueError, KeyError, PermissionError):
+                        hz_res = None
+                    if hz_res is not None and hz_res.status != "manual_roll_required":
+                        self._append_events(hz_res.events, hz_res.state)
+                        if hz_res.roll_result is not None:
+                            tier_lbl = (
+                                hz_res.roll_result.tier_label
+                                or hz_res.roll_result.tier_id
+                                or "resolved"
+                            )
+                            prefix_lines.append(
+                                f"Hazard ({hz_act.label}): {hz_res.roll_result.breakdown} "
+                                f"-> {tier_lbl}"
+                            )
+                            flavor = self._narrate_action_result(
+                                hz_act.action_id, hz_res.roll_result.tier_id
+                            )
+                            if flavor:
+                                prefix_lines.append(flavor)
+
+        progress_notes = self._evaluate_world_progress()
+        lines = [*prefix_lines, *self._render_room_lines(), *progress_notes]
         return self._make_turn_result(raw=raw, category="movement", lines=lines)
 
     def _handle_sheet(
@@ -493,7 +900,11 @@ class MudSessionEngine:
         if act.requires_target and target_id is None:
             room_id = self._current_room().room_id
             for eid in sorted(self.state.entities):
-                if eid != self.active_entity_id and self.entity_rooms.get(eid) == room_id:
+                if (
+                    eid != self.active_entity_id
+                    and not _is_internal_entity(eid)
+                    and self.entity_rooms.get(eid) == room_id
+                ):
                     target_id = eid
                     break
             if target_id is None:
@@ -549,10 +960,527 @@ class MudSessionEngine:
         if res.roll_result is not None:
             tier_txt = res.roll_result.tier_label or res.roll_result.tier_id or "resolved"
             lines.append(f"Roll: {res.roll_result.breakdown} -> {tier_txt}")
+            flavor = self._narrate_action_result(act.action_id, res.roll_result.tier_id)
+            if flavor:
+                lines.append(flavor)
+        else:
+            flavor = self._narrate_action_result(act.action_id, None)
+            if flavor:
+                lines.append(flavor)
+
+        lines.extend(self._evaluate_world_progress())
+
+        # Reactive counter-attack if an active hostile/boss was targeted and survives
+        if (
+            target_id is not None
+            and target_id in self._npc_specs
+            and target_id not in self.defeated_npcs
+            and self.entity_rooms.get(target_id) == self._current_room().room_id
+            and self.adventure_outcome == "active"
+        ):
+            npc_spec = self._npc_specs[target_id]
+            if (
+                npc_spec.role in {"hostile", "boss"}
+                and npc_spec.counter_action_id is not None
+                and npc_spec.counter_action_id in self.ruleset.actions
+            ):
+                counter_act = self.ruleset.actions[npc_spec.counter_action_id]
+                try:
+                    c_res = execute_action(
+                        self.ruleset,
+                        self.state,
+                        target_id,
+                        counter_act.action_id,
+                        target_id=self.active_entity_id,
+                        manual_roll_mode=False,
+                        bypass_reactions=True,
+                    )
+                except (ValueError, KeyError, PermissionError):
+                    c_res = None
+                if c_res is not None and c_res.status != "manual_roll_required":
+                    self._append_events(c_res.events, c_res.state)
+                    if npc_spec.counter_narrative:
+                        lines.append(npc_spec.counter_narrative)
+                    if c_res.roll_result is not None:
+                        c_tier = (
+                            c_res.roll_result.tier_label or c_res.roll_result.tier_id or "resolved"
+                        )
+                        lines.append(
+                            f"{npc_spec.name} ({counter_act.label}): "
+                            f"{c_res.roll_result.breakdown} -> {c_tier}"
+                        )
+                    lines.extend(self._evaluate_world_progress())
+
         if self.state.clocks:
             clocks_str = ", ".join(f"{k}={v}" for k, v in sorted(self.state.clocks.items()))
             lines.append(f"Clocks: {clocks_str}")
         return self._make_turn_result(raw=raw, category="vm_action", lines=lines)
+
+    def _handle_briefing(self, raw: str) -> MudTurnResult:
+        header = f"=== {self.adventure.title} ==="
+        lines = [header]
+        if self.adventure.subtitle:
+            lines.append(self.adventure.subtitle)
+        lines.extend(self.adventure.opening_briefing)
+        stage = self._active_quest_stage()
+        if stage is not None:
+            lines.append(f"Current Objective: {stage.title} — {stage.objective}")
+        return self._make_turn_result(raw=raw, category="meta", lines=lines)
+
+    def _handle_quest(self, raw: str) -> MudTurnResult:
+        lines: list[str] = [
+            f"Journal — {self.adventure.title} [status={self.adventure_outcome.upper()}]"
+        ]
+        active = self._active_quest_stage()
+        for idx, stage in enumerate(self.adventure.quest_stages, start=1):
+            if stage.stage_id in self.completed_stages:
+                marker = "[DONE]"
+            elif active is not None and stage.stage_id == active.stage_id:
+                marker = "[ACTIVE]"
+            else:
+                marker = "[PENDING]"
+            lines.append(f"  {idx}. {marker} {stage.title}: {stage.objective}")
+        if active is not None:
+            lines.append(f"Hint: {active.hint}")
+        if self.state.clocks:
+            clks = ", ".join(f"{k}={v}" for k, v in sorted(self.state.clocks.items()))
+            lines.append(f"Clocks: {clks}")
+        return self._make_turn_result(raw=raw, category="meta", lines=lines)
+
+    def _handle_hint(self, raw: str) -> MudTurnResult:
+        stage = self._active_quest_stage()
+        if stage is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="meta",
+                lines=(f"All objectives completed for {self.adventure.title}!",),
+            )
+        return self._make_turn_result(
+            raw=raw,
+            category="meta",
+            lines=(f"[{stage.title}] Hint: {stage.hint}",),
+        )
+
+    def _handle_dialogue(
+        self,
+        raw: str,
+        target_token: str | None,
+        topic_query: str,
+    ) -> MudTurnResult:
+        room = self._current_room()
+        in_room = [
+            eid
+            for eid in sorted(self.state.entities)
+            if eid != self.active_entity_id
+            and not _is_internal_entity(eid)
+            and self.entity_rooms.get(eid) == room.room_id
+        ]
+        target_id: str | None = None
+        if target_token:
+            resolved = self._resolve_entity_token(target_token)
+            if resolved is not None and self.entity_rooms.get(resolved) == room.room_id:
+                target_id = resolved
+            elif resolved is not None:
+                return self._make_turn_result(
+                    raw=raw,
+                    category="communication",
+                    lines=(f"{self.state.entities[resolved].name} is not in {room.name}.",),
+                    error="NPC not in room",
+                )
+        elif len(in_room) == 1:
+            target_id = in_room[0]
+
+        if target_id is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="communication",
+                lines=("Nobody matching that name is here to speak with.",),
+                error="Unknown NPC",
+            )
+
+        npc_spec = self._npc_specs.get(target_id)
+        ent = self.state.entities[target_id]
+        if npc_spec is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="communication",
+                lines=(f"{ent.name} listens silently.",),
+            )
+        if target_id in self.defeated_npcs:
+            msg = npc_spec.defeated_description or f"{ent.name} cannot respond."
+            return self._make_turn_result(raw=raw, category="communication", lines=(msg,))
+
+        query = topic_query.strip().lower()
+        if not query:
+            lines = [f"{ent.name}: {npc_spec.greeting}"]
+            avail_topics = [
+                tp.topic_id
+                for tp in npc_spec.topics
+                if tp.required_flag is None or tp.required_flag in self.story_flags
+            ]
+            if avail_topics:
+                lines.append(f"Topics: {', '.join(avail_topics)} (ask {target_id} about <topic>)")
+            return self._make_turn_result(raw=raw, category="communication", lines=lines)
+
+        matched_topic = None
+        for tp in npc_spec.topics:
+            if tp.topic_id.lower() == query or any(kw.lower() == query for kw in tp.keywords):
+                matched_topic = tp
+                break
+        if matched_topic is None:
+            for tp in npc_spec.topics:
+                if query in tp.topic_id.lower() or any(
+                    kw.lower() in query or query in kw.lower() for kw in tp.keywords
+                ):
+                    matched_topic = tp
+                    break
+        if matched_topic is None:
+            avail_topics = ", ".join(tp.topic_id for tp in npc_spec.topics) or "none"
+            return self._make_turn_result(
+                raw=raw,
+                category="communication",
+                lines=(f"{ent.name} shakes their head. Try asking about: {avail_topics}.",),
+            )
+        if matched_topic.required_flag and matched_topic.required_flag not in self.story_flags:
+            return self._make_turn_result(
+                raw=raw,
+                category="communication",
+                lines=(f"{ent.name} hesitates—something else is still missing first.",),
+            )
+
+        lines = [f"{ent.name}: {matched_topic.response}"]
+        if matched_topic.grants_flag:
+            self.story_flags.add(matched_topic.grants_flag)
+        if matched_topic.gives_item_id:
+            gift_id = matched_topic.gives_item_id
+            if not self._pc_has_item(gift_id):
+                owner = self._find_item_inventory_owner(gift_id)
+                if owner is not None and self._transfer_inventory_item(
+                    owner, self.active_entity_id, gift_id
+                ):
+                    spec = self._item_specs.get(gift_id)
+                    gift_name = spec.name if spec else gift_id
+                    lines.append(f"Received item: {gift_name} ({gift_id}).")
+        lines.extend(self._evaluate_world_progress())
+        return self._make_turn_result(raw=raw, category="communication", lines=lines)
+
+    def _interact_prop(self, raw: str, prop: RoomPropSpec) -> MudTurnResult:
+        room = self._current_room()
+        if prop.one_time and prop.prop_id in self.searched_props:
+            return self._make_turn_result(
+                raw=raw,
+                category="observation",
+                lines=(f"You have already resolved {prop.name}.",),
+            )
+        if prop.required_item_id and not self._pc_has_item(prop.required_item_id):
+            msg = prop.failure_text or f"Requires item '{prop.required_item_id}'."
+            return self._make_turn_result(raw=raw, category="observation", lines=(msg,))
+        if prop.required_flag and prop.required_flag not in self.story_flags:
+            msg = prop.failure_text or f"Requires condition '{prop.required_flag}'."
+            return self._make_turn_result(raw=raw, category="observation", lines=(msg,))
+
+        lines: list[str] = []
+        succeeded = True
+        if prop.check_action_id:
+            act = self.ruleset.actions.get(prop.check_action_id)
+            if act is None:
+                return self._make_turn_result(
+                    raw=raw,
+                    category="observation",
+                    lines=(f"Missing ruleset action '{prop.check_action_id}'.",),
+                    error=f"Unknown action '{prop.check_action_id}'",
+                )
+            tgt = (
+                _default_observer_for_room(
+                    self.state, room, self.entity_rooms, self.active_entity_id
+                )
+                if act.requires_target
+                else None
+            )
+            try:
+                res = execute_action(
+                    self.ruleset,
+                    self.state,
+                    self.active_entity_id,
+                    act.action_id,
+                    target_id=tgt,
+                    manual_roll_mode=False,
+                    bypass_reactions=True,
+                )
+            except (ValueError, KeyError, PermissionError) as exc:
+                return self._make_turn_result(
+                    raw=raw,
+                    category="observation",
+                    lines=(f"Cannot inspect {prop.name} right now ({act.label}): {exc}",),
+                    error=str(exc),
+                )
+            self._append_events(res.events, res.state)
+            tier_id: str | None = None
+            if res.roll_result is not None:
+                tier_id = res.roll_result.tier_id
+                tier_lbl = res.roll_result.tier_label or tier_id or "resolved"
+                lines.append(
+                    f"Check ({act.label} on {prop.name}): {res.roll_result.breakdown} -> {tier_lbl}"
+                )
+                flavor = self._narrate_action_result(act.action_id, tier_id)
+                if flavor:
+                    lines.append(flavor)
+            if prop.success_tier_ids:
+                succeeded = tier_id in prop.success_tier_ids
+            else:
+                succeeded = tier_id not in {"failure", "fumble", "fail", "miss", "miss_hard_move"}
+
+        if succeeded:
+            msg = prop.success_text or prop.search_text or prop.examine_text
+            if msg:
+                lines.append(msg)
+            if prop.grants_flag:
+                self.story_flags.add(prop.grants_flag)
+            if prop.reveals_item_id:
+                reveal_line = self._reveal_item_in_room(prop.reveals_item_id, room.room_id)
+                if reveal_line:
+                    lines.append(reveal_line)
+            if prop.one_time:
+                self.searched_props.add(prop.prop_id)
+        elif prop.failure_text:
+            lines.append(prop.failure_text)
+
+        lines.extend(self._evaluate_world_progress())
+        if self.state.clocks:
+            clks = ", ".join(f"{k}={v}" for k, v in sorted(self.state.clocks.items()))
+            lines.append(f"Clocks: {clks}")
+        return self._make_turn_result(raw=raw, category="observation", lines=lines)
+
+    def _handle_take(self, raw: str, args: Sequence[str]) -> MudTurnResult:
+        room = self._current_room()
+        cleaned = [a for a in args if a.lower() not in {"up", "the", "a", "an"}]
+        items_here = sorted(
+            iid for iid, rm_id in self.item_locations.items() if rm_id == room.room_id
+        )
+        if not items_here:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"There are no loose items to take in {room.name}.",),
+            )
+        if not cleaned or cleaned[0].lower() == "all":
+            taken: list[str] = []
+            for iid in items_here:
+                owner = self._find_item_inventory_owner(iid)
+                if owner is not None and self._transfer_inventory_item(
+                    owner, self.active_entity_id, iid
+                ):
+                    self.item_locations.pop(iid, None)
+                    spec = self._item_specs.get(iid)
+                    taken.append(f"Picked up {spec.name if spec else iid} ({iid}).")
+            taken.extend(self._evaluate_world_progress())
+            return self._make_turn_result(raw=raw, category="inventory", lines=taken)
+
+        tok = " ".join(cleaned)
+        matched = self._find_item_in_map(tok, items_here)
+        if matched is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"No item '{tok}' found here.",),
+                error=f"Unknown item '{tok}'",
+            )
+        owner = self._find_item_inventory_owner(matched)
+        if owner is None or not self._transfer_inventory_item(
+            owner, self.active_entity_id, matched
+        ):
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"Could not take '{matched}'.",),
+                error="Item transfer failed",
+            )
+        self.item_locations.pop(matched, None)
+        spec = self._item_specs.get(matched)
+        lines = [f"Picked up {spec.name if spec else matched} ({matched})."]
+        lines.extend(self._evaluate_world_progress())
+        return self._make_turn_result(raw=raw, category="inventory", lines=lines)
+
+    def _handle_drop(self, raw: str, args: Sequence[str]) -> MudTurnResult:
+        inv = self.state.entity_inventories.get(self.active_entity_id)
+        if inv is None or not inv.items or not args:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=("Usage: drop <item_id>",),
+                error="Missing item",
+            )
+        tok = " ".join(args)
+        matched = self._find_item_in_map(tok, inv.items)
+        if matched is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"You are not carrying '{tok}'.",),
+                error=f"Unknown item '{tok}'",
+            )
+        if not self._transfer_inventory_item(self.active_entity_id, "__scene_stash__", matched):
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"Could not drop '{matched}'.",),
+                error="Item transfer failed",
+            )
+        room = self._current_room()
+        self.item_locations[matched] = room.room_id
+        spec = self._item_specs.get(matched)
+        return self._make_turn_result(
+            raw=raw,
+            category="inventory",
+            lines=(f"Dropped {spec.name if spec else matched} ({matched}) in {room.name}.",),
+        )
+
+    def _use_item(self, raw: str, item_id: str, seat_id: str) -> MudTurnResult:
+        spec = self._item_specs.get(item_id)
+        pc_ent = self.state.entities[self.active_entity_id]
+        view = compute_entity_view(self.ruleset, pc_ent)
+        if spec is None or (
+            not spec.use_pool_deltas
+            and not spec.use_remove_conditions
+            and spec.use_grants_flag is None
+            and not spec.use_text
+        ):
+            inv = self.state.entity_inventories.get(self.active_entity_id)
+            item_name = inv.items[item_id].name if inv and item_id in inv.items else item_id
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"You ready {item_name}; no direct consumable effect is bound to it.",),
+            )
+
+        pool_overrides: dict[str, int] = {}
+        for pid, delta in spec.use_pool_deltas.items():
+            if pid not in pc_ent.pools and pid not in self.ruleset.resource_pools:
+                continue
+            cur_val = pc_ent.pools.get(pid, 0)
+            pdef = self.ruleset.resource_pools.get(pid)
+            min_v = int(pdef.min_value) if (pdef is not None and pdef.min_value is not None) else 0
+            raw_max = view.pool_maxes.get(pid)
+            max_v = raw_max if raw_max is not None else cur_val + max(0, delta)
+            pool_overrides[pid] = max(min_v, min(max_v, cur_val + delta))
+        remove_conds = tuple(cid for cid in spec.use_remove_conditions if cid in pc_ent.conditions)
+        if pool_overrides or remove_conds:
+            next_state, evt = apply_sheet_override(
+                self.ruleset,
+                self.state,
+                entity_id=self.active_entity_id,
+                pool_overrides=pool_overrides,
+                remove_conditions=remove_conds,
+                actor_seat_id=seat_id,
+                reason=f"use_item:{item_id}",
+            )
+            self._append_events((evt,), next_state)
+        if spec.use_grants_flag:
+            self.story_flags.add(spec.use_grants_flag)
+        if spec.consumable:
+            self._transfer_inventory_item(self.active_entity_id, "__consumed__", item_id)
+
+        lines: list[str] = [spec.use_text or f"Used {spec.name}."]
+        if pool_overrides:
+            updates_fmt = ", ".join(f"{k}={v}" for k, v in sorted(pool_overrides.items()))
+            lines.append(f"Pools updated: {updates_fmt}")
+        if remove_conds:
+            lines.append(f"Cleared conditions: {', '.join(remove_conds)}")
+        lines.extend(self._evaluate_world_progress())
+        return self._make_turn_result(raw=raw, category="inventory", lines=lines)
+
+    def _handle_unlock(self, raw: str, args: Sequence[str]) -> MudTurnResult:
+        room = self._current_room()
+        if not room.exit_gates:
+            return self._make_turn_result(
+                raw=raw,
+                category="movement",
+                lines=(f"There are no locked exits in {room.name}.",),
+            )
+        target_dirs = (
+            [_DIR_ALIASES.get(args[0].lower(), args[0].lower())]
+            if args
+            else sorted(room.exit_gates)
+        )
+        lines: list[str] = []
+        for direction in target_dirs:
+            gate = room.exit_gates.get(direction)
+            if gate is None:
+                lines.append(f"No lock on exit '{direction}'.")
+            elif self._is_gate_unlocked(gate):
+                lines.append(f"[{direction}] {gate.unlock_description}")
+            else:
+                lines.append(f"[{direction}] {gate.locked_description}")
+        return self._make_turn_result(raw=raw, category="movement", lines=lines)
+
+    def _handle_rest(self, raw: str, seat_id: str) -> MudTurnResult:
+        room = self._current_room()
+        for eid in sorted(self.state.entities):
+            if eid == self.active_entity_id or _is_internal_entity(eid):
+                continue
+            if self.entity_rooms.get(eid) != room.room_id or eid in self.defeated_npcs:
+                continue
+            npc_spec = self._npc_specs.get(eid)
+            if npc_spec is not None and npc_spec.role in {"hostile", "boss"}:
+                return self._make_turn_result(
+                    raw=raw,
+                    category="time_control",
+                    lines=(f"You cannot rest safely while {npc_spec.name} threatens {room.name}!",),
+                    error="Cannot rest near active threat",
+                )
+
+        ts_res = advance_world_time(
+            self.ruleset,
+            self.state,
+            300,
+            actor_seat_id=seat_id,
+            reason="mud_rest",
+        )
+        self._append_events(ts_res.events, ts_res.state)
+
+        pc_ent = self.state.entities[self.active_entity_id]
+        view = compute_entity_view(self.ruleset, pc_ent)
+        pool_updates: dict[str, int] = {}
+        for pid, pdef in sorted(self.ruleset.resource_pools.items()):
+            if pdef.reset_on == "manual":
+                continue
+            cur_val = pc_ent.pools.get(pid, 0)
+            if (
+                isinstance(pdef.default_current, int)
+                and not isinstance(pdef.default_current, bool)
+                and pdef.default_current == 0
+            ):
+                if cur_val > 0:
+                    pool_updates[pid] = 0
+            else:
+                raw_max = view.pool_maxes.get(pid)
+                max_val = raw_max if raw_max is not None else cur_val
+                if cur_val < max_val:
+                    pool_updates[pid] = max_val
+        active_conds = tuple(sorted(pc_ent.conditions))
+        if pool_updates or active_conds:
+            next_state, evt = apply_sheet_override(
+                self.ruleset,
+                self.state,
+                entity_id=self.active_entity_id,
+                pool_overrides=pool_updates,
+                remove_conditions=active_conds,
+                actor_seat_id=seat_id,
+                reason="mud_rest_recovery",
+            )
+            self._append_events((evt,), next_state)
+
+        lines: list[str] = [
+            f"You catch your breath safely in {room.name} (+300s). "
+            f"WorldTime={self.state.elapsed_world_seconds}s."
+        ]
+        if pool_updates:
+            pools_fmt = ", ".join(f"{k}={v}" for k, v in sorted(pool_updates.items()))
+            lines.append(f"Recovered pools: {pools_fmt}")
+        if active_conds:
+            lines.append(f"Cleared conditions: {', '.join(active_conds)}")
+        lines.extend(self._evaluate_world_progress())
+        return self._make_turn_result(raw=raw, category="time_control", lines=lines)
 
     def _handle_manual_roll_cmd(self, raw: str, tokens: list[str]) -> MudTurnResult:
         sub = tokens[1].lower() if len(tokens) > 1 else "status"
@@ -1096,6 +2024,7 @@ class MudSessionEngine:
             ctxs = {
                 eid: compute_entity_view(self.ruleset, ent).to_eval_context()
                 for eid, ent in sorted(self.state.entities.items())
+                if not _is_internal_entity(eid)
             }
             rng = DeterministicRngStream(
                 seed=f"{self.campaign.scene_seed}:init:{self.state.event_seq}",
@@ -1108,7 +2037,9 @@ class MudSessionEngine:
             target = tokens[2] if len(tokens) >= 3 else self.active_entity_id
             next_flow = delay_turn(self.state.flow, target)
         elif tokens[0].lower() == "spotlight" and len(tokens) >= 2:
-            participants = tuple(sorted(self.state.entities))
+            participants = tuple(
+                eid for eid in sorted(self.state.entities) if not _is_internal_entity(eid)
+            )
             next_flow = handoff_spotlight(self.state.flow, tokens[1], participants)
         else:
             f = self.state.flow
@@ -1189,6 +2120,108 @@ class MudSessionEngine:
         if cmd_word == "time":
             return self._handle_time_control(raw, "timeskip", ("status",), eff_seat, eff_role)
 
+        if cmd_word in {"briefing", "intro"}:
+            return self._handle_briefing(raw)
+        if cmd_word in {"quest", "journal"}:
+            return self._handle_quest(raw)
+        if cmd_word == "hint":
+            return self._handle_hint(raw)
+        if cmd_word in {"talk", "speak"}:
+            rem = list(tokens[1:])
+            if rem and rem[0].lower() in {"to", "with"}:
+                rem = rem[1:]
+            tgt_tok: str | None = None
+            topic_str = ""
+            if rem:
+                lower_rem = [w.lower() for w in rem]
+                if "about" in lower_rem:
+                    idx = lower_rem.index("about")
+                    tgt_tok = " ".join(rem[:idx]).strip() or None
+                    topic_str = " ".join(rem[idx + 1 :]).strip()
+                else:
+                    tgt_tok = rem[0]
+                    topic_str = " ".join(rem[1:]).strip()
+            return self._handle_dialogue(raw, tgt_tok, topic_str)
+        if cmd_word in {"take", "get", "grab", "loot", "pick"}:
+            return self._handle_take(raw, tokens[1:])
+        if cmd_word == "drop":
+            return self._handle_drop(raw, tokens[1:])
+        if cmd_word == "unlock":
+            return self._handle_unlock(raw, tokens[1:])
+        if cmd_word in {"rest", "recover", "camp"}:
+            return self._handle_rest(raw, eff_seat)
+        if cmd_word in {"search", "investigate", "open"}:
+            room = self._current_room()
+            rem_tok = " ".join(
+                w for w in tokens[1:] if w.lower() not in {"the", "a", "an", "for", "at"}
+            ).strip()
+            if rem_tok:
+                prop = self._find_prop_in_room(rem_tok, room)
+                if prop is not None:
+                    return self._interact_prop(raw, prop)
+            else:
+                unsearched = [
+                    p for p in room.props if not (p.one_time and p.prop_id in self.searched_props)
+                ]
+                if len(unsearched) == 1:
+                    return self._interact_prop(raw, unsearched[0])
+                lines: list[str] = []
+                for p in unsearched:
+                    if p.check_action_id is None:
+                        res_p = self._interact_prop(raw, p)
+                        lines.extend(res_p.output_lines)
+                if lines:
+                    return self._make_turn_result(raw=raw, category="observation", lines=lines)
+            if cmd_word in {"investigate", "open"}:
+                return self._make_turn_result(
+                    raw=raw,
+                    category="observation",
+                    lines=(f"Nothing matching '{rem_tok or cmd_word}' to interact with here.",),
+                )
+        if cmd_word in {"examine", "inspect", "read", "study"} and len(tokens) >= 2:
+            room = self._current_room()
+            rem_tok = " ".join(tokens[1:]).strip()
+            prop = self._find_prop_in_room(rem_tok, room)
+            if prop is not None:
+                extra = (
+                    f"Use `search {prop.prop_id}` to attempt check '{prop.check_action_id}'."
+                    if prop.check_action_id
+                    else f"Use `search {prop.prop_id}` to search carefully."
+                )
+                return self._make_turn_result(
+                    raw=raw,
+                    category="observation",
+                    lines=(f"{prop.name} ({prop.prop_id}): {prop.examine_text}", extra),
+                )
+            pc_inv = self.state.entity_inventories.get(self.active_entity_id)
+            room_items = [
+                iid for iid, rm_id in self.item_locations.items() if rm_id == room.room_id
+            ]
+            cand_items = set(room_items)
+            if pc_inv is not None:
+                cand_items.update(pc_inv.items)
+            matched_item = self._find_item_in_map(rem_tok, cand_items)
+            if matched_item is not None and matched_item in self._item_specs:
+                spec = self._item_specs[matched_item]
+                return self._make_turn_result(
+                    raw=raw,
+                    category="observation",
+                    lines=(f"{spec.name} ({spec.item_id}): {spec.description}",),
+                )
+        if cmd_word == "use" and len(tokens) >= 2:
+            pc_inv = self.state.entity_inventories.get(self.active_entity_id)
+            tok = tokens[1]
+            if pc_inv is not None:
+                inv_match = self._find_item_in_map(tok, pc_inv.items)
+                if inv_match is not None and tok not in self.ruleset.actions:
+                    return self._use_item(raw, inv_match, eff_seat)
+            room = self._current_room()
+            prop = self._find_prop_in_room(" ".join(tokens[1:]), room)
+            if prop is None:
+                prop = self._find_prop_in_room(tok, room)
+            if prop is not None and tok not in self.ruleset.actions:
+                return self._interact_prop(raw, prop)
+
         parsed = parse_mud_command(
             raw,
             custom_verbs=tuple(sorted(self.ruleset.actions)),
@@ -1207,7 +2240,11 @@ class MudSessionEngine:
             if parsed.verb in {"search"}:
                 room = self._current_room()
                 notices = len(self.state.pending_missing_notices)
-                props_txt = ", ".join(room.prop_notes) or "no hidden latches"
+                props_txt = (
+                    ", ".join(f"{p.name} ({p.prop_id})" for p in room.props)
+                    if room.props
+                    else (", ".join(room.prop_notes) or "no hidden latches")
+                )
                 return self._make_turn_result(
                     raw=raw,
                     category="observation",
@@ -1229,12 +2266,21 @@ class MudSessionEngine:
                 tgt,
                 observer_id=self.active_entity_id,
             )
+            obs_lines = [
+                f"{perceived.perceived_name} ({tgt}) — tags={list(perceived.presented_tags)}"
+            ]
+            npc_spec = self._npc_specs.get(tgt)
+            if npc_spec is not None:
+                desc = (
+                    npc_spec.defeated_description
+                    if tgt in self.defeated_npcs and npc_spec.defeated_description
+                    else npc_spec.description
+                )
+                obs_lines.append(desc)
             return self._make_turn_result(
                 raw=raw,
                 category="observation",
-                lines=(
-                    f"{perceived.perceived_name} ({tgt}) — tags={list(perceived.presented_tags)}",
-                ),
+                lines=obs_lines,
             )
 
         if parsed.category == "inventory":
@@ -1296,10 +2342,12 @@ class MudSessionEngine:
                     raw=raw,
                     category="meta",
                     lines=(
-                        "Commands: look, n/s/e/w/u/d, actions, use <action> [target], "
-                        "sheet [set prop|pool <id> <val>], manual-roll on|off|resolve, "
-                        "form list|shift <id>|revert, hide|sneak|steal|plant|disguise, "
-                        "timeskip|wait, inv, roll <expr>, say|whisper|shout|act, quit",
+                        "Exploration: briefing, quest, hint, look, examine <obj>, search [prop], "
+                        "talk/ask <npc> [about <topic>], take/drop <item>, unlock [dir], rest",
+                        "Ruleset & World: n/s/e/w/u/d, actions, use <item|prop|action> [target], "
+                        "sheet [set prop|pool <id> <val>], clocks, inv, roll <expr>",
+                        "Covert & Flow: hide|sneak|steal|plant|disguise, form, turn|spotlight, "
+                        "timeskip|wait, manual-roll, say|whisper|shout|act, quit",
                     ),
                 )
             if parsed.verb == "sheet":
@@ -1312,10 +2360,11 @@ class MudSessionEngine:
                     category="meta",
                     lines=(
                         f"Campaign={self.campaign.campaign_id} "
+                        f"Adventure={self.adventure.module_id} "
                         f"Ruleset={self.ruleset.manifest.package_id} "
                         f"Room={rm.room_id} [Z{rm.floor_index}] "
                         f"WorldTime={self.state.elapsed_world_seconds}s Seq={self.state.event_seq} "
-                        f"Actor={ent.name}",
+                        f"Actor={ent.name} Outcome={self.adventure_outcome}",
                     ),
                 )
             return self._make_turn_result(
@@ -1325,6 +2374,12 @@ class MudSessionEngine:
             )
 
         if parsed.category == "communication":
+            if parsed.verb == "ask":
+                return self._handle_dialogue(
+                    raw,
+                    parsed.target_token,
+                    parsed.args[0] if parsed.args else "",
+                )
             actor = self.state.entities[self.active_entity_id]
             clean = parsed.speech.clean_text if parsed.speech is not None else raw
             if parsed.verb == "shout":
@@ -1435,6 +2490,20 @@ class MudSessionEngine:
         self.event_log = kept
         self.state = rewound_state
         self.pending_manual_action = None
+        if target_event_seq == 0:
+            self.entity_rooms = dict(self._initial_entity_rooms)
+            self.item_locations = dict(self._initial_item_locations)
+            self.story_flags.clear()
+            self.searched_props.clear()
+            self.defeated_npcs.clear()
+            self.completed_stages.clear()
+            self.triggered_hazards.clear()
+            self.visited_rooms = {
+                self.entity_rooms.get(self.active_entity_id, self.adventure.start_room_id)
+            }
+            self.revealed_items = set(self._initial_item_locations)
+        self.adventure_outcome = "active"
+        self._evaluate_world_progress()
         return self.create_checkpoint(label=f"rewind_seq_{target_event_seq}")
 
     def verify_replay_hash(self) -> bool:
@@ -1455,6 +2524,17 @@ class MudSessionEngine:
             "active_seat_id": self.active_seat_id,
             "active_seat_role": self.active_seat_role,
             "manual_roll_mode": self.manual_roll_mode,
+            "adventure_state": {
+                "story_flags": sorted(self.story_flags),
+                "visited_rooms": sorted(self.visited_rooms),
+                "revealed_items": sorted(self.revealed_items),
+                "item_locations": dict(self.item_locations),
+                "searched_props": sorted(self.searched_props),
+                "defeated_npcs": sorted(self.defeated_npcs),
+                "completed_stages": sorted(self.completed_stages),
+                "triggered_hazards": sorted(self.triggered_hazards),
+                "adventure_outcome": self.adventure_outcome,
+            },
         }
 
     @classmethod
@@ -1462,6 +2542,9 @@ class MudSessionEngine:
         cls,
         payload: Mapping[str, object],
         ruleset: RulesetSchema,
+        *,
+        ruleset_path: Path | None = None,
+        sample_rulesets_dir: Path | None = None,
     ) -> MudSessionEngine:
         """Restore a MudSessionEngine from a persisted JSON snapshot."""
         campaign = CampaignMetadata.model_validate(payload["campaign"])
@@ -1473,9 +2556,27 @@ class MudSessionEngine:
         entity_rooms = {str(k): str(v) for k, v in raw_rooms.items()}
         raw_cps = cast(Sequence[object], payload.get("checkpoints", ()))
         checkpoints = [CheckpointSummary.model_validate(c) for c in raw_cps]
+        adv_raw = payload.get("adventure_state")
+        adv_map: Mapping[str, object] = (
+            cast(Mapping[str, object], adv_raw) if isinstance(adv_raw, Mapping) else {}
+        )
+        raw_item_locs = adv_map.get("item_locations")
+        item_locs = (
+            {str(k): str(v) for k, v in cast(Mapping[str, object], raw_item_locs).items()}
+            if isinstance(raw_item_locs, Mapping)
+            else None
+        )
+        raw_outcome = str(adv_map.get("adventure_outcome", "active"))
+        outcome: Literal["active", "victory", "defeat"] = (
+            cast(Literal["active", "victory", "defeat"], raw_outcome)
+            if raw_outcome in {"active", "victory", "defeat"}
+            else "active"
+        )
         return cls(
             campaign,
             ruleset,
+            ruleset_path=ruleset_path,
+            sample_rulesets_dir=sample_rulesets_dir,
             initial_state=initial_state,
             state=state,
             event_log=events,
@@ -1485,4 +2586,13 @@ class MudSessionEngine:
             active_seat_id=str(payload.get("active_seat_id", "seat_host")),
             active_seat_role=cast(SeatRole, payload.get("active_seat_role", "gm")),
             manual_roll_mode=bool(payload.get("manual_roll_mode", False)),
+            story_flags=_coerce_str_set(adv_map.get("story_flags")),
+            visited_rooms=_coerce_str_set(adv_map.get("visited_rooms")),
+            revealed_items=_coerce_str_set(adv_map.get("revealed_items")),
+            item_locations=item_locs,
+            searched_props=_coerce_str_set(adv_map.get("searched_props")),
+            defeated_npcs=_coerce_str_set(adv_map.get("defeated_npcs")),
+            completed_stages=_coerce_str_set(adv_map.get("completed_stages")),
+            triggered_hazards=_coerce_str_set(adv_map.get("triggered_hazards")),
+            adventure_outcome=outcome,
         )

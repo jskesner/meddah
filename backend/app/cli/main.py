@@ -15,6 +15,7 @@ from app.cli.campaign_store import HeadlessLibraryStore
 from app.cli.gpu_and_service import install_systemd_service, run_gpu_check
 from app.cli.models import AiProviderChoice, MudTurnResult, ServerMode
 from app.cli.server_daemon import HeadlessRpcClient, MeddahHeadlessServer, WsMudClient
+from app.cli.starter_adventure import load_adventure_for_ruleset
 
 
 def _build_store(args: argparse.Namespace) -> HeadlessLibraryStore:
@@ -124,12 +125,28 @@ def _run_attach(
         if existing:
             target_cid = existing[0].campaign_id
         else:
-            target_cid = "ashfall_solo"
-            store.create_campaign(target_cid, "The Sunken Crypt of Ashfall", ruleset_id)
+            loaded_rs, loaded_path = store.load_ruleset(ruleset_id)
+            adv = load_adventure_for_ruleset(
+                loaded_rs,
+                ruleset_path=loaded_path,
+                sample_rulesets_dir=store.sample_rulesets_dir,
+            )
+            target_cid = (
+                "ashfall_solo"
+                if ruleset_id == "classic_d20_fantasy"
+                else f"{loaded_rs.manifest.package_id}_solo"
+            )
+            store.create_campaign(target_cid, adv.title, ruleset_id)
     else:
         known = {c.campaign_id for c in store.list_campaigns()}
         if target_cid not in known:
-            store.create_campaign(target_cid, f"Campaign {target_cid}", ruleset_id)
+            loaded_rs, loaded_path = store.load_ruleset(ruleset_id)
+            adv = load_adventure_for_ruleset(
+                loaded_rs,
+                ruleset_path=loaded_path,
+                sample_rulesets_dir=store.sample_rulesets_dir,
+            )
+            store.create_campaign(target_cid, adv.title, ruleset_id)
 
     store.start_session(target_cid)
     eng = store.active_engine
@@ -146,18 +163,41 @@ def _run_attach(
             update={"entities": {**eng.initial_state.entities, "pc_lead": lead}}
         )
 
+    if not as_json:
+        brief = eng.execute_command("briefing")
+        _print_turn(stdout, brief, as_json=False)
+        stdout.write("\n")
     intro = eng.execute_command("look")
     _print_turn(stdout, intro, as_json=as_json)
 
-    line_iter = iter(commands) if commands is not None else stdin
-    for raw in line_iter:
-        cmd = raw.strip()
-        if not cmd:
-            continue
-        if cmd.lower() in {"quit", "exit"}:
-            break
-        turn = eng.execute_command(cmd)
-        _print_turn(stdout, turn, as_json=as_json)
+    interactive_tty = (
+        commands is None and not as_json and bool(getattr(stdin, "isatty", lambda: False)())
+    )
+    if interactive_tty:
+        while True:
+            rm = eng._current_room()
+            stdout.write(f"\n[{rm.name} | Z{rm.floor_index}] > ")
+            stdout.flush()
+            raw = stdin.readline()
+            if not raw:
+                break
+            cmd = raw.strip()
+            if not cmd:
+                continue
+            if cmd.lower() in {"quit", "exit"}:
+                break
+            turn = eng.execute_command(cmd)
+            _print_turn(stdout, turn, as_json=as_json)
+    else:
+        line_iter = iter(commands) if commands is not None else stdin
+        for raw in line_iter:
+            cmd = raw.strip()
+            if not cmd:
+                continue
+            if cmd.lower() in {"quit", "exit"}:
+                break
+            turn = eng.execute_command(cmd)
+            _print_turn(stdout, turn, as_json=as_json)
 
     store.end_session(label="attach_exit")
     return 0

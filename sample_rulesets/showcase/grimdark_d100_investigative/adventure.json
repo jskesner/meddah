@@ -1,0 +1,484 @@
+{
+  "module_id": "lighthouse_at_devils_reef",
+  "title": "The Lighthouse at Devil's Reef",
+  "subtitle": "Grimdark Percentile d100 Horror & Investigation",
+  "ruleset_id": "grimdark_d100_investigative",
+  "opening_briefing": [
+    "November gale winds tear across Devil's Reef, where the lighthouse lamp has shifted from amber warning to an unnatural violet stare.",
+    "Three ships have grounded since Tuesday. Dr. Arthur Blackwood awaits you on the storm pier with half-burnt telegrams.",
+    "Gather three solid leads (`clues_uncovered`), recover the keeper's iron key, withstand the horrors in the surf-caves, and disrupt the Fresnel prism at the summit."
+  ],
+  "victory_epilogue": [
+    "A heavy brass wrench meets the violet prism inside the Fresnel lens. Glass chimes once—then shatters into harmless grey dust.",
+    "Below the gallery, the crushing pressure behind your eyes breaks cleanly as ordinary golden lantern oil catches once more.",
+    "You have survived and broken the nightmare of Devil's Reef!"
+  ],
+  "defeat_epilogue": [
+    "Whispers inside the surf drown out your own name as Lucidity fractures beneath Devil's Reef.",
+    "Use `sheet` or `rewind 0` to inspect your state or begin the investigation anew."
+  ],
+  "defeat_pool_id": "sanity",
+  "start_room_id": "storm_pier",
+  "starter_item_ids": [
+    "storm_lantern",
+    "field_notebook"
+  ],
+  "rooms": [
+    {
+      "room_id": "storm_pier",
+      "name": "Storm-Lashed Pier",
+      "floor_index": 0,
+      "description": "Salt spray freezes along splintered pilings where Dr. Blackwood shields a fluttering oil lantern against the surf.",
+      "ambient_entry_text": "Violet light sweeps sluggishly across churning black swells.",
+      "exits": {
+        "north": "boathouse_quay",
+        "east": "lighthouse_base"
+      },
+      "npc_ids": [
+        "comp_blackwood"
+      ],
+      "prop_notes": [
+        "beached skiff"
+      ],
+      "props": [
+        {
+          "prop_id": "beached_skiff",
+          "name": "Barnacle-Crusted Skiff",
+          "aliases": [
+            "skiff",
+            "boat"
+          ],
+          "short_description": "A splintered launch wedged between basalt teeth, smeared with copperish brine.",
+          "examine_text": "No oars remain, only claw-deep gouges in the gunwale and a waterproof leather dispatch pouch.",
+          "check_action_id": "investigate_clue",
+          "success_text": "You record anomalous tide-mark readings and pocket a torn shipping log.",
+          "failure_text": "Ice-cold spray blinds you momentarily; step back and examine the skiff again carefully.",
+          "grants_flag": "found_skiff_log",
+          "one_time": true
+        }
+      ]
+    },
+    {
+      "room_id": "boathouse_quay",
+      "name": "Quay Boathouse",
+      "floor_index": 0,
+      "description": "Tarred rope coils hang beside a damp slipway leading down into floodlit sea caves and north toward the keeper's cottage.",
+      "ambient_entry_text": "The winch chain hums faintly with deep sub-surface vibrations.",
+      "exits": {
+        "south": "storm_pier",
+        "north": "keeper_cottage",
+        "down": "sea_cave_cistern"
+      },
+      "npc_ids": [
+        "npc_old_jonah"
+      ],
+      "prop_notes": [
+        "tide ledger",
+        "rope winch"
+      ],
+      "props": [
+        {
+          "prop_id": "tide_ledger",
+          "name": "Tide Ledger & First-Aid Cabinet",
+          "aliases": [
+            "ledger",
+            "cabinet"
+          ],
+          "short_description": "A salt-warped desk ledger pinned beside an emergency medical locker.",
+          "examine_text": "Margins repeat identical coordinates beneath a tin of pungent ammonium salts.",
+          "check_action_id": "investigate_clue",
+          "success_text": "You decode the ciphered tide annotations and salvage a phial of Smelling Salts from the cabinet!",
+          "failure_text": "Smudged ink makes your head throb, though the unlocked cabinet holds smelling salts within reach.",
+          "grants_flag": "studied_tide_ledger",
+          "reveals_item_id": "smelling_salts",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "keeper_cottage",
+      "name": "Keeper's Stone Cottage",
+      "floor_index": 0,
+      "description": "A cold peat hearth illuminates salt-stained maritime charts and a heavy riveted strongbox bolted beneath the bunk.",
+      "ambient_entry_text": "Every brass pendulum on the mantelpiece ticks backward by halves.",
+      "exits": {
+        "south": "boathouse_quay"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "keeper's journal",
+        "locked strongbox"
+      ],
+      "props": [
+        {
+          "prop_id": "keepers_journal",
+          "name": "Keeper's Journal",
+          "aliases": [
+            "journal",
+            "diary"
+          ],
+          "short_description": "Leather-bound watch entries ending abruptly three nights ago.",
+          "examine_text": "Thick charcoal scrawls describe 'a second moon rising inside the prism oil'.",
+          "check_action_id": "investigate_clue",
+          "success_text": "Cross-referencing the handwriting confirms the tower door opens only with the Keeper's Iron Key.",
+          "failure_text": "The frantic handwriting slips from focus for a second—take a breath and inspect it again.",
+          "grants_flag": "read_keepers_journal",
+          "one_time": false
+        },
+        {
+          "prop_id": "locked_strongbox",
+          "name": "Riveted Strongbox",
+          "aliases": [
+            "strongbox",
+            "box"
+          ],
+          "short_description": "An oiled iron lockbox wedged under the narrow cot.",
+          "examine_text": "Its brass clasp was left half-sprung in haste.",
+          "search_text": "Prying open the loose clasp reveals the heavy Tower Iron Key resting atop dried kelp.",
+          "grants_flag": "found_tower_key",
+          "reveals_item_id": "tower_iron_key",
+          "one_time": true
+        }
+      ]
+    },
+    {
+      "room_id": "sea_cave_cistern",
+      "name": "Submerged Sea-Cave Cistern",
+      "floor_index": -1,
+      "description": "Black tidewater laps around a basalt pillar carved with rings older than any coastal chart.",
+      "ambient_entry_text": "An oily phosphorescence ripples across the underground pool.",
+      "entry_hazard_action_id": "witness_horror",
+      "entry_hazard_flag": "cistern_vision_seen",
+      "entry_hazard_text": "Through the dark mirror of the cistern, something pale and multi-eyed opens beneath the keel stones!",
+      "exits": {
+        "up": "boathouse_quay"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "barnacle monolith"
+      ],
+      "props": [
+        {
+          "prop_id": "barnacle_monolith",
+          "name": "Barnacle-Etched Monolith",
+          "aliases": [
+            "monolith",
+            "pillar",
+            "stone"
+          ],
+          "short_description": "Basalt carved with counter-spiral geometry matching the lighthouse lens.",
+          "examine_text": "Faint copper rivets mark a fracture flaw in the resonance pattern.",
+          "check_action_id": "investigate_clue",
+          "success_text": "You trace the harmonic fault-line—proof that shattering the lantern prism will collapse the reef resonance!",
+          "failure_text": "The spiral carving twists your depth perception; recover with smelling salts or push your luck.",
+          "grants_flag": "discovered_counter_glyph",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "lighthouse_base",
+      "name": "Lighthouse Entrance Rotunda",
+      "floor_index": 0,
+      "description": "Damp spiral iron stairs climb upward past flaking whitewash where the Hollowed Keeper stands rigid beside an iron grille.",
+      "ambient_entry_text": "Wet footsteps echo vertically from the lantern room high overhead.",
+      "exits": {
+        "west": "storm_pier",
+        "up": "watchroom_landing"
+      },
+      "exit_gates": {
+        "up": {
+          "required_item_id": "tower_iron_key",
+          "locked_description": "The wrought-iron stairwell grille (`up`) is padlocked with a rusted sea-iron clasp (`tower_iron_key` needed from the Keeper's Cottage).",
+          "unlock_description": "You turn the Tower Iron Key in the brine-crusted lock and push up onto the iron stairs."
+        }
+      },
+      "npc_ids": [
+        "npc_hollowed_keeper"
+      ],
+      "prop_notes": [
+        "iron stairwell grille"
+      ],
+      "props": []
+    },
+    {
+      "room_id": "watchroom_landing",
+      "name": "Mid-Tower Watchroom Landing",
+      "floor_index": 1,
+      "description": "Brass barometer needles spin in tight frantic circles around an observation desk overlooking Devil's Reef.",
+      "ambient_entry_text": "Salt wind shrieks around cracked casement mullions.",
+      "exits": {
+        "down": "lighthouse_base",
+        "up": "lantern_gallery"
+      },
+      "exit_gates": {
+        "up": {
+          "required_clock_key": "clues_uncovered",
+          "required_clock_min": 3,
+          "locked_description": "A shimmering violet barrier seals the trapdoor to the Lantern Gallery until you uncover enough evidence (`clues_uncovered >= 3`) to locate its blind spot.",
+          "unlock_description": "Armed with three solid investigative leads, you spot the dead-angle beneath the trapdoor and climb into the Lantern Gallery!"
+        }
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "harmonic signal log"
+      ],
+      "props": [
+        {
+          "prop_id": "harmonic_log",
+          "name": "Harmonic Signal Log",
+          "aliases": [
+            "signal",
+            "barometer"
+          ],
+          "short_description": "Stamped telegraph tape trailing out of an unplugged maritime receiver.",
+          "examine_text": "The paper tape trembles despite zero battery current, recording impossible latitude lines.",
+          "check_action_id": "investigate_clue",
+          "success_text": "You correlate the telegraph pulses with the lantern mirror spacing!",
+          "failure_text": "Your pulse spikes against the barometer needle—examine it again or push investigation.",
+          "grants_flag": "decoded_harmonic_log",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "lantern_gallery",
+      "name": "Lantern Gallery Summit",
+      "floor_index": 2,
+      "description": "Great curved glass panes shudder around a blinding violet Fresnel Lens rotating above an iron catwalk.",
+      "ambient_entry_text": "Violet corona arcs snap between the brass lamp ribs.",
+      "entry_hazard_action_id": "witness_horror",
+      "entry_hazard_flag": "summit_vision_seen",
+      "entry_hazard_text": "Staring straight into the violet beam reveals ships suspended upside-down inside the storm clouds!",
+      "exits": {
+        "down": "watchroom_landing"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "fresnel lens"
+      ],
+      "props": [
+        {
+          "prop_id": "fresnel_lens",
+          "name": "Violet Fresnel Lens",
+          "aliases": [
+            "lens",
+            "prism",
+            "beacon"
+          ],
+          "short_description": "A towering cage of stepped crystal refracting cold violet light across the reef.",
+          "examine_text": "A hairline fracture glows white-hot where the central brass mounting pin enters the crystal.",
+          "check_action_id": "push_investigation",
+          "success_tier_ids": [
+            "critical",
+            "extreme",
+            "hard",
+            "regular",
+            "failure"
+          ],
+          "success_text": "Driving your pry-bar into the harmonic seam cracks the violet prism cleanly in two!",
+          "grants_flag": "beacon_restored",
+          "one_time": true
+        }
+      ]
+    }
+  ],
+  "npcs": [
+    {
+      "entity_id": "comp_blackwood",
+      "name": "Dr. Arthur Blackwood",
+      "room_id": "storm_pier",
+      "role": "companion",
+      "description": "An intense university antiquarian clutching oilskin notebooks against the gale.",
+      "greeting": "\"Keep your nerves steady, Clara. Every bizarre phenomenon here leaves measurable physical traces—log three clear leads before stepping onto the lantern gallery.\"",
+      "stat_offset": 0,
+      "topics": [
+        {
+          "topic_id": "beacon",
+          "keywords": [
+            "beacon",
+            "lighthouse",
+            "light"
+          ],
+          "response": "\"Ordinary paraffin lamps don't bend starlight green. Check the skiff here, the quay boathouse north, and the keeper's cottage.\""
+        },
+        {
+          "topic_id": "ritual",
+          "keywords": [
+            "ritual",
+            "prism",
+            "clues"
+          ],
+          "response": "\"If cosmic dread triggers a Bout of Madness (`bout_of_madness`), calm methodical research stalls—rely on emergency Smelling Salts, take a rest breather, or push an urgent check with Luck!\"",
+          "grants_flag": "blackwood_notes"
+        }
+      ]
+    },
+    {
+      "entity_id": "npc_old_jonah",
+      "name": "Old Jonah",
+      "room_id": "boathouse_quay",
+      "role": "neutral",
+      "description": "A half-deaf harbor pilot sitting atop coiled hawser rope, whittling driftwood mechanically.",
+      "greeting": "\"Turn around while you still own your shadow, miss. Fog's thick enough to chew.\"",
+      "stat_offset": 0,
+      "topics": [
+        {
+          "topic_id": "key",
+          "keywords": [
+            "key",
+            "cottage",
+            "tower"
+          ],
+          "response": "\"Harbor master dropped his strongbox beneath the cot in the Keeper's Cottage north of here when the sirens started wailing.\""
+        },
+        {
+          "topic_id": "cellar",
+          "keywords": [
+            "cellar",
+            "cave",
+            "cistern",
+            "monolith"
+          ],
+          "response": "\"Something glows beneath the sea cave (`down`). Nobody looks into that pool and keeps all their sleep intact.\"",
+          "grants_flag": "sea_cave_rumor"
+        }
+      ]
+    },
+    {
+      "entity_id": "npc_hollowed_keeper",
+      "name": "Hollowed Keeper",
+      "room_id": "lighthouse_base",
+      "role": "hostile",
+      "description": "Lightkeeper Silas Vance stares sightlessly past your shoulder, seawater dripping steadily from cuffs and eyelids.",
+      "greeting": "\"The tide counts inward... do you hear the bell beneath the reef?\" His jaw unhinges slightly as seawater pours across the tiles.",
+      "defeated_description": "Keeper Silas sits slumped calmly against the wall now that you understand the reef's geometric signal.",
+      "stat_offset": 0,
+      "counter_action_id": "witness_horror",
+      "counter_narrative": "Keeper Silas whispers an impossible chord that echoes straight inside your skull!",
+      "defeat_clock_key": "clues_uncovered",
+      "defeat_clock_threshold": 3,
+      "defeat_narrative": "With three interlocking leads mapped, Silas's hypnotic chant loses its hold over the stairwell!",
+      "defeat_grants_flag": "keeper_bypassed"
+    }
+  ],
+  "items": [
+    {
+      "item_id": "storm_lantern",
+      "name": "Pressurized Storm Lantern",
+      "description": "Heavy brass marine lantern built for gale gusts.",
+      "tags": [
+        "light_source"
+      ]
+    },
+    {
+      "item_id": "field_notebook",
+      "name": "Clothbound Field Notebook",
+      "description": "Contains shipping distress telegrams and sketches of Devil's Reef.",
+      "tags": [
+        "notes"
+      ]
+    },
+    {
+      "item_id": "smelling_salts",
+      "name": "Medical Smelling Salts",
+      "description": "A sharp ammonium phial capable of snapping an investigator out of acute shock.",
+      "room_id": "boathouse_quay",
+      "hidden": true,
+      "use_text": "Stinging fumes clear your head immediately, restoring composure and banishing panic.",
+      "use_pool_deltas": {
+        "sanity": 6
+      },
+      "use_remove_conditions": [
+        "bout_of_madness"
+      ],
+      "consumable": true,
+      "tags": [
+        "medical",
+        "consumable"
+      ]
+    },
+    {
+      "item_id": "tower_iron_key",
+      "name": "Tower Iron Key",
+      "description": "A heavy salt-pitted key stamped 'LIGHTHOUSE STAIR'.",
+      "room_id": "keeper_cottage",
+      "hidden": true,
+      "tags": [
+        "key"
+      ]
+    }
+  ],
+  "quest_stages": [
+    {
+      "stage_id": "d100_stage_1",
+      "title": "Gather the First Lead at Devil's Reef",
+      "objective": "Speak with Dr. Blackwood and inspect evidence (`search beached_skiff`, `search tide_ledger`, or `search keepers_journal`) to log at least 1 clue.",
+      "hint": "Try `talk comp_blackwood`, then `search beached_skiff`, `north`, `search tide_ledger`.",
+      "complete_if_clocks": {
+        "clues_uncovered": 1
+      },
+      "completion_narrative": "Your first investigative lead ties the beacon anomaly to a deliberate lens alteration."
+    },
+    {
+      "stage_id": "d100_stage_2",
+      "title": "Recover the Tower Iron Key",
+      "objective": "Search the Keeper's Stone Cottage north of the boathouse (`north`, `search locked_strongbox`, `take tower_iron_key`).",
+      "hint": "From `boathouse_quay`, go `north`, run `search locked_strongbox`, then `take tower_iron_key`.",
+      "complete_if_items": [
+        "tower_iron_key"
+      ],
+      "completion_narrative": "The cold Tower Iron Key sits heavy in your coat pocket."
+    },
+    {
+      "stage_id": "d100_stage_3",
+      "title": "Assemble Three Reef Clues",
+      "objective": "Uncover 3 total leads (`clues_uncovered >= 3`) across the reef, cistern (`down`), and watchroom (`up`).",
+      "hint": "Investigate props (`search keepers_journal`, `search barnacle_monolith`, `search harmonic_log`) or spend Luck with `use push_investigation` if calm research is blocked by `bout_of_madness`.",
+      "complete_if_clocks": {
+        "clues_uncovered": 3
+      },
+      "completion_narrative": "Three converging sightings reveal the fracture flaw inside the Fresnel lens."
+    },
+    {
+      "stage_id": "d100_stage_4",
+      "title": "Ascend to the Lantern Gallery",
+      "objective": "Unlock the lighthouse stairwell (`east` from storm pier, then `up`, `up`) to reach the summit `[Z+2]`.",
+      "hint": "Go to `lighthouse_base` (`east` from `storm_pier`) and climb `up` -> `up`.",
+      "complete_if_visited_rooms": [
+        "lantern_gallery"
+      ],
+      "completion_narrative": "Violet wind lashes the iron catwalk around the giant prism!"
+    },
+    {
+      "stage_id": "d100_stage_5",
+      "title": "Shatter the Violet Prism",
+      "objective": "Disrupt the Violet Fresnel Lens in the Lantern Gallery (`search fresnel_lens` or `use fresnel_lens`).",
+      "hint": "In `lantern_gallery`, type `search fresnel_lens` (costs 5 Luck to force the lens seam open).",
+      "complete_if_flags": [
+        "beacon_restored"
+      ],
+      "completion_narrative": "The violet corona dies in a chime of shattered glass!"
+    }
+  ],
+  "action_narratives": {
+    "investigate_clue": {
+      "critical": "Pinpoint clarity! Every hairline detail locks together in your notebook.",
+      "extreme": "You isolate an unmistakable anomaly ignored by local authorities.",
+      "hard": "Sharper scrutiny turns up solid physical corroboration.",
+      "regular": "Patient observation yields a useful clue.",
+      "failure": "Dread and sea-mist muddle your notes, fraying your composure.",
+      "fumble": "A creeping realization jolts your nerves!"
+    },
+    "push_investigation": {
+      "regular": "Pushing past trepidation pays off cleanly.",
+      "hard": "Sheer stubborn grit cracks the lead wide open!",
+      "extreme": "An astonishing breakthrough reveals the pattern whole!",
+      "failure": "Forcing the issue takes a harsh toll on your nerves."
+    },
+    "witness_horror": {
+      "steady": "You grip your coat lapels and force your breathing steady against the chill.",
+      "shaken": "Vertigo crashes through your thoughts as panic seizes your pulse!"
+    }
+  }
+}
