@@ -1,0 +1,1584 @@
+{
+  "$defs": {
+    "AmbientEntrySpec": {
+      "additionalProperties": false,
+      "description": "Single authored or generated atmospheric/sensory MUD ticker line.",
+      "properties": {
+        "allowed_exposures": {
+          "default": [],
+          "items": {
+            "enum": [
+              "outdoor",
+              "semi_sheltered",
+              "windowed_indoor",
+              "deep_indoor"
+            ],
+            "type": "string"
+          },
+          "title": "Allowed Exposures",
+          "type": "array"
+        },
+        "allowed_seasons": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Seasons",
+          "type": "array"
+        },
+        "allowed_time_bands": {
+          "default": [],
+          "items": {
+            "enum": [
+              "dawn",
+              "morning",
+              "midday",
+              "afternoon",
+              "dusk",
+              "night",
+              "dead_of_night"
+            ],
+            "type": "string"
+          },
+          "title": "Allowed Time Bands",
+          "type": "array"
+        },
+        "allowed_weather": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Weather",
+          "type": "array"
+        },
+        "allowed_z_strata": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Allowed Z Strata",
+          "type": "array"
+        },
+        "entry_id": {
+          "minLength": 1,
+          "title": "Entry Id",
+          "type": "string"
+        },
+        "pool": {
+          "enum": [
+            "room_micro",
+            "neighbor_bleed",
+            "district_crowd",
+            "weather_season",
+            "entity_idle",
+            "environment_hum"
+          ],
+          "title": "Pool",
+          "type": "string"
+        },
+        "required_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Tags",
+          "type": "array"
+        },
+        "text": {
+          "minLength": 1,
+          "title": "Text",
+          "type": "string"
+        },
+        "weight": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Weight",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entry_id",
+        "pool",
+        "text"
+      ],
+      "title": "AmbientEntrySpec",
+      "type": "object"
+    },
+    "CalendarMonthSpec": {
+      "additionalProperties": false,
+      "description": "Named month inside a configurable world calendar.",
+      "properties": {
+        "days": {
+          "minimum": 1,
+          "title": "Days",
+          "type": "integer"
+        },
+        "month_id": {
+          "minLength": 1,
+          "title": "Month Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "season_id": {
+          "minLength": 1,
+          "title": "Season Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "month_id",
+        "name",
+        "days",
+        "season_id"
+      ],
+      "title": "CalendarMonthSpec",
+      "type": "object"
+    },
+    "CalendarSpec": {
+      "additionalProperties": false,
+      "description": "Arbitrary-length custom planetary or realm calendar definition.",
+      "properties": {
+        "calendar_id": {
+          "default": "standard_solar",
+          "title": "Calendar Id",
+          "type": "string"
+        },
+        "constellations": {
+          "default": [
+            "The Lantern",
+            "The Serpent",
+            "The Crown",
+            "The Anvil"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Constellations",
+          "type": "array"
+        },
+        "days_per_week": {
+          "default": 7,
+          "minimum": 1,
+          "title": "Days Per Week",
+          "type": "integer"
+        },
+        "festivals": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/FestivalSpec"
+          },
+          "title": "Festivals",
+          "type": "array"
+        },
+        "hours_per_day": {
+          "default": 24,
+          "minimum": 1,
+          "title": "Hours Per Day",
+          "type": "integer"
+        },
+        "minutes_per_hour": {
+          "default": 60,
+          "minimum": 1,
+          "title": "Minutes Per Hour",
+          "type": "integer"
+        },
+        "months": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/CalendarMonthSpec"
+          },
+          "title": "Months",
+          "type": "array"
+        },
+        "seasons": {
+          "additionalProperties": {
+            "$ref": "#/$defs/SeasonSpec"
+          },
+          "title": "Seasons",
+          "type": "object"
+        },
+        "seconds_per_minute": {
+          "default": 60,
+          "minimum": 1,
+          "title": "Seconds Per Minute",
+          "type": "integer"
+        },
+        "start_year": {
+          "default": 1,
+          "title": "Start Year",
+          "type": "integer"
+        }
+      },
+      "title": "CalendarSpec",
+      "type": "object"
+    },
+    "CelestialBodySpec": {
+      "additionalProperties": false,
+      "description": "Sun, planet, navigable moon, gas giant, ring belt, comet, or planar body.",
+      "properties": {
+        "body_id": {
+          "minLength": 1,
+          "title": "Body Id",
+          "type": "string"
+        },
+        "color_hex": {
+          "default": "#e8e8ff",
+          "title": "Color Hex",
+          "type": "string"
+        },
+        "eclipse_duration_seconds": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Eclipse Duration Seconds",
+          "type": "integer"
+        },
+        "environment_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Environment Tags",
+          "type": "array"
+        },
+        "kind": {
+          "enum": [
+            "star",
+            "planet",
+            "moon",
+            "gas_giant",
+            "ring_belt",
+            "comet",
+            "rogue_body",
+            "planar_realm"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "linked_world_node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Linked World Node Id"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "orbital_period_days": {
+          "default": 28.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Orbital Period Days",
+          "type": "number"
+        },
+        "parent_body_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Body Id"
+        },
+        "phase_offset_days": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Phase Offset Days",
+          "type": "number"
+        },
+        "z_strata_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Z Strata Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "body_id",
+        "name",
+        "kind"
+      ],
+      "title": "CelestialBodySpec",
+      "type": "object"
+    },
+    "CyclicalPhaseSpec": {
+      "additionalProperties": false,
+      "description": "Single phase inside a recurring cosmic, geoactive, marine, or planar cycle.",
+      "properties": {
+        "blocks_edge_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Blocks Edge Tags",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "opens_edge_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Opens Edge Tags",
+          "type": "array"
+        },
+        "phase_id": {
+          "minLength": 1,
+          "title": "Phase Id",
+          "type": "string"
+        },
+        "vm_modifiers": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "integer"
+              },
+              {
+                "type": "boolean"
+              }
+            ]
+          },
+          "title": "Vm Modifiers",
+          "type": "object"
+        },
+        "weight_days": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Weight Days",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "phase_id",
+        "label"
+      ],
+      "title": "CyclicalPhaseSpec",
+      "type": "object"
+    },
+    "CyclicalPhenomenonBlock": {
+      "additionalProperties": false,
+      "description": "Configurable world cycle active across Scales 0-4 and specific Z-strata.",
+      "properties": {
+        "category": {
+          "enum": [
+            "cosmic",
+            "geoactive",
+            "oceanographic",
+            "subterranean",
+            "sky",
+            "planar"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "cycle_id": {
+          "minLength": 1,
+          "title": "Cycle Id",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "period_days": {
+          "minimum": 1,
+          "title": "Period Days",
+          "type": "integer"
+        },
+        "phase_offset_days": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Phase Offset Days",
+          "type": "integer"
+        },
+        "phases": {
+          "items": {
+            "$ref": "#/$defs/CyclicalPhaseSpec"
+          },
+          "minItems": 1,
+          "title": "Phases",
+          "type": "array"
+        },
+        "scale": {
+          "default": 1,
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "title": "Scale",
+          "type": "integer"
+        },
+        "z_stratum": {
+          "default": "z0_surface",
+          "title": "Z Stratum",
+          "type": "string"
+        }
+      },
+      "required": [
+        "cycle_id",
+        "label",
+        "category",
+        "period_days",
+        "phases"
+      ],
+      "title": "CyclicalPhenomenonBlock",
+      "type": "object"
+    },
+    "DimensionPhaseBlock": {
+      "additionalProperties": false,
+      "description": "Registered planar, mirror, or transit dimension phase at Scale 0.",
+      "properties": {
+        "coterminous_with_node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Coterminous With Node Id"
+        },
+        "coupling_mode": {
+          "default": "prime",
+          "enum": [
+            "prime",
+            "independent",
+            "coterminous_mirror",
+            "transit_corridor"
+          ],
+          "title": "Coupling Mode",
+          "type": "string"
+        },
+        "dimension_id": {
+          "minLength": 1,
+          "title": "Dimension Id",
+          "type": "string"
+        },
+        "environment_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Environment Tags",
+          "type": "array"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "mirror_style_modifier": {
+          "default": "",
+          "title": "Mirror Style Modifier",
+          "type": "string"
+        },
+        "timepiece_masked": {
+          "default": false,
+          "title": "Timepiece Masked",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "dimension_id",
+        "label"
+      ],
+      "title": "DimensionPhaseBlock",
+      "type": "object"
+    },
+    "EnvironmentRuleBlock": {
+      "additionalProperties": false,
+      "description": "Modular environmental sustenance or hazard binding for a stratum or realm.",
+      "properties": {
+        "environment_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Environment Tags",
+          "type": "array"
+        },
+        "hazard_condition_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hazard Condition Id"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "required_protection_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Protection Tags",
+          "type": "array"
+        },
+        "rule_id": {
+          "minLength": 1,
+          "title": "Rule Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "rule_id",
+        "label"
+      ],
+      "title": "EnvironmentRuleBlock",
+      "type": "object"
+    },
+    "FactionClockSpec": {
+      "additionalProperties": false,
+      "description": "Living-world faction progress clock that advances via time or event triggers.",
+      "properties": {
+        "clock_id": {
+          "minLength": 1,
+          "title": "Clock Id",
+          "type": "string"
+        },
+        "completion_edge_unlock_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completion Edge Unlock Id"
+        },
+        "completion_node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Completion Node Id"
+        },
+        "completion_summary": {
+          "default": "",
+          "title": "Completion Summary",
+          "type": "string"
+        },
+        "completion_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Completion Tags",
+          "type": "array"
+        },
+        "faction_id": {
+          "minLength": 1,
+          "title": "Faction Id",
+          "type": "string"
+        },
+        "gm_only": {
+          "default": true,
+          "title": "Gm Only",
+          "type": "boolean"
+        },
+        "initial_value": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Initial Value",
+          "type": "integer"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "segments": {
+          "default": 6,
+          "minimum": 1,
+          "title": "Segments",
+          "type": "integer"
+        },
+        "tick_interval_seconds": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Tick Interval Seconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "clock_id",
+        "faction_id",
+        "label"
+      ],
+      "title": "FactionClockSpec",
+      "type": "object"
+    },
+    "FestivalSpec": {
+      "additionalProperties": false,
+      "description": "Scheduled calendar holiday or festival triggering regional atmosphere changes.",
+      "properties": {
+        "day_of_month": {
+          "minimum": 1,
+          "title": "Day Of Month",
+          "type": "integer"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "festival_id": {
+          "minLength": 1,
+          "title": "Festival Id",
+          "type": "string"
+        },
+        "month_id": {
+          "minLength": 1,
+          "title": "Month Id",
+          "type": "string"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        }
+      },
+      "required": [
+        "festival_id",
+        "name",
+        "month_id",
+        "day_of_month"
+      ],
+      "title": "FestivalSpec",
+      "type": "object"
+    },
+    "PropPlacement": {
+      "additionalProperties": false,
+      "description": "Placed interactive prop or cover object inside a procedural or authored tactical grid.",
+      "properties": {
+        "blocks_movement": {
+          "default": true,
+          "title": "Blocks Movement",
+          "type": "boolean"
+        },
+        "key_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Item Id"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "prop_id": {
+          "minLength": 1,
+          "title": "Prop Id",
+          "type": "string"
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "x": {
+          "minimum": 0,
+          "title": "X",
+          "type": "integer"
+        },
+        "y": {
+          "minimum": 0,
+          "title": "Y",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "prop_id",
+        "label",
+        "x",
+        "y"
+      ],
+      "title": "PropPlacement",
+      "type": "object"
+    },
+    "ScaleBlock": {
+      "additionalProperties": false,
+      "description": "Ruleset-declared macro zoom scale configuration.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "scale": {
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "title": "Scale",
+          "type": "integer"
+        },
+        "unit_label": {
+          "default": "",
+          "title": "Unit Label",
+          "type": "string"
+        }
+      },
+      "required": [
+        "scale",
+        "label"
+      ],
+      "title": "ScaleBlock",
+      "type": "object"
+    },
+    "SeasonSpec": {
+      "additionalProperties": false,
+      "description": "Configurable seasonal profile modulating temperature, daylight, and prose.",
+      "properties": {
+        "daylight_end_hour": {
+          "default": 19,
+          "minimum": 1,
+          "title": "Daylight End Hour",
+          "type": "integer"
+        },
+        "daylight_start_hour": {
+          "default": 6,
+          "minimum": 0,
+          "title": "Daylight Start Hour",
+          "type": "integer"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "season_id": {
+          "minLength": 1,
+          "title": "Season Id",
+          "type": "string"
+        },
+        "sensory_summary": {
+          "default": "",
+          "title": "Sensory Summary",
+          "type": "string"
+        },
+        "temperature_band": {
+          "default": "mild",
+          "title": "Temperature Band",
+          "type": "string"
+        }
+      },
+      "required": [
+        "season_id",
+        "name"
+      ],
+      "title": "SeasonSpec",
+      "type": "object"
+    },
+    "SettingOntologyBlock": {
+      "additionalProperties": false,
+      "description": "Cascading genre, tech-tier, tileset, and anti-anachronism profile for world nodes.",
+      "properties": {
+        "ambient_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Ambient Tags",
+          "type": "array"
+        },
+        "default_tileset_id": {
+          "default": "default_tileset",
+          "title": "Default Tileset Id",
+          "type": "string"
+        },
+        "era_and_genre_profile": {
+          "default": "generic",
+          "title": "Era And Genre Profile",
+          "type": "string"
+        },
+        "forbidden_anachronisms": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Forbidden Anachronisms",
+          "type": "array"
+        },
+        "local_vehicle_catalog": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Local Vehicle Catalog",
+          "type": "array"
+        },
+        "sensory_palette": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Sensory Palette",
+          "type": "array"
+        },
+        "transit_paradigm": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Transit Paradigm",
+          "type": "array"
+        }
+      },
+      "title": "SettingOntologyBlock",
+      "type": "object"
+    },
+    "TacticalRoomLayout": {
+      "additionalProperties": false,
+      "description": "Seeded procedural or authored 2D grid + 4-bit Wang wall auto-tile masks.",
+      "properties": {
+        "exit_anchors": {
+          "additionalProperties": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Exit Anchors",
+          "type": "object"
+        },
+        "height": {
+          "minimum": 4,
+          "title": "Height",
+          "type": "integer"
+        },
+        "prop_placements": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/PropPlacement"
+          },
+          "title": "Prop Placements",
+          "type": "array"
+        },
+        "tile_rows": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tile Rows",
+          "type": "array"
+        },
+        "tileset_id": {
+          "default": "default_tileset",
+          "title": "Tileset Id",
+          "type": "string"
+        },
+        "wang_bitmasks": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Wang Bitmasks",
+          "type": "object"
+        },
+        "width": {
+          "minimum": 4,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "width",
+        "height"
+      ],
+      "title": "TacticalRoomLayout",
+      "type": "object"
+    },
+    "TraversalRequirement": {
+      "additionalProperties": false,
+      "description": "Ruleset-grounded preconditions required to cross a world edge, stratum, or portal.",
+      "properties": {
+        "environment_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Environment Tags",
+          "type": "array"
+        },
+        "fuel_cost": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Fuel Cost",
+          "type": "integer"
+        },
+        "required_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Required Item Id"
+        },
+        "requires_all_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Requires All Tags",
+          "type": "array"
+        },
+        "requires_any_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Requires Any Tags",
+          "type": "array"
+        },
+        "requires_vessel_capability": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requires Vessel Capability"
+        },
+        "requires_vessel_class": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Requires Vessel Class"
+        },
+        "travel_seconds": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Travel Seconds",
+          "type": "integer"
+        }
+      },
+      "title": "TraversalRequirement",
+      "type": "object"
+    },
+    "WeatherProfileSpec": {
+      "additionalProperties": false,
+      "description": "Biome- and season-aware Markov weather transition weights and mechanics tags.",
+      "properties": {
+        "default_weather_by_biome": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Default Weather By Biome",
+          "type": "object"
+        },
+        "transitions_by_biome_season": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "additionalProperties": {
+                "additionalProperties": {
+                  "type": "integer"
+                },
+                "type": "object"
+              },
+              "type": "object"
+            },
+            "type": "object"
+          },
+          "title": "Transitions By Biome Season",
+          "type": "object"
+        },
+        "weather_effects": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "title": "Weather Effects",
+          "type": "object"
+        }
+      },
+      "title": "WeatherProfileSpec",
+      "type": "object"
+    },
+    "WorldEdge": {
+      "additionalProperties": false,
+      "description": "Directed graph edge between two world nodes with optional lock/traversal gating.",
+      "properties": {
+        "acoustic_bleed": {
+          "default": true,
+          "title": "Acoustic Bleed",
+          "type": "boolean"
+        },
+        "cyclical_gate_tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cyclical Gate Tag"
+        },
+        "direction_label": {
+          "default": "north",
+          "title": "Direction Label",
+          "type": "string"
+        },
+        "edge_id": {
+          "minLength": 1,
+          "title": "Edge Id",
+          "type": "string"
+        },
+        "emit_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Emit Tags",
+          "type": "array"
+        },
+        "from_node_id": {
+          "minLength": 1,
+          "title": "From Node Id",
+          "type": "string"
+        },
+        "key_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Item Id"
+        },
+        "locked": {
+          "default": false,
+          "title": "Locked",
+          "type": "boolean"
+        },
+        "one_way": {
+          "default": false,
+          "title": "One Way",
+          "type": "boolean"
+        },
+        "provenance": {
+          "default": "base_template",
+          "enum": [
+            "base_template",
+            "procedural_jit",
+            "gm_edit",
+            "ai_enrichment"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "to_node_id": {
+          "minLength": 1,
+          "title": "To Node Id",
+          "type": "string"
+        },
+        "traversal_requirement": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TraversalRequirement"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "edge_id",
+        "from_node_id",
+        "to_node_id"
+      ],
+      "title": "WorldEdge",
+      "type": "object"
+    },
+    "WorldNode": {
+      "additionalProperties": false,
+      "description": "Location node across Scales 0-4 supporting CoW stubs, variants, and exposure insulation.",
+      "properties": {
+        "ambient_profile": {
+          "default": "moderate",
+          "enum": [
+            "high_activity",
+            "moderate",
+            "quiet"
+          ],
+          "title": "Ambient Profile",
+          "type": "string"
+        },
+        "biome": {
+          "default": "temperate",
+          "title": "Biome",
+          "type": "string"
+        },
+        "description": {
+          "default": "",
+          "title": "Description",
+          "type": "string"
+        },
+        "dimension_id": {
+          "default": "prime",
+          "title": "Dimension Id",
+          "type": "string"
+        },
+        "exposure_type": {
+          "default": "outdoor",
+          "enum": [
+            "outdoor",
+            "semi_sheltered",
+            "windowed_indoor",
+            "deep_indoor"
+          ],
+          "title": "Exposure Type",
+          "type": "string"
+        },
+        "gm_notes": {
+          "default": "",
+          "title": "Gm Notes",
+          "type": "string"
+        },
+        "hazards": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Hazards",
+          "type": "array"
+        },
+        "is_stub": {
+          "default": false,
+          "title": "Is Stub",
+          "type": "boolean"
+        },
+        "mobile_vessel": {
+          "default": false,
+          "title": "Mobile Vessel",
+          "type": "boolean"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "node_id": {
+          "minLength": 1,
+          "title": "Node Id",
+          "type": "string"
+        },
+        "npc_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Npc Ids",
+          "type": "array"
+        },
+        "ontology_override": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/SettingOntologyBlock"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "parent_node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Parent Node Id"
+        },
+        "props": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Props",
+          "type": "array"
+        },
+        "provenance": {
+          "default": "base_template",
+          "enum": [
+            "base_template",
+            "procedural_jit",
+            "gm_edit",
+            "ai_enrichment"
+          ],
+          "title": "Provenance",
+          "type": "string"
+        },
+        "scale": {
+          "default": 4,
+          "enum": [
+            0,
+            1,
+            2,
+            3,
+            4
+          ],
+          "title": "Scale",
+          "type": "integer"
+        },
+        "seasonal_variants": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Seasonal Variants",
+          "type": "object"
+        },
+        "sensory_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Sensory Tags",
+          "type": "array"
+        },
+        "stub_hook": {
+          "default": "",
+          "title": "Stub Hook",
+          "type": "string"
+        },
+        "tactical_layout": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/TacticalRoomLayout"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "time_variants": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Time Variants",
+          "type": "object"
+        },
+        "world_z_stratum": {
+          "default": "z0_surface",
+          "title": "World Z Stratum",
+          "type": "string"
+        }
+      },
+      "required": [
+        "node_id",
+        "name"
+      ],
+      "title": "WorldNode",
+      "type": "object"
+    },
+    "ZStratumBlock": {
+      "additionalProperties": false,
+      "description": "Ruleset-declared vertical planetary or cosmological stratum (e.g. orbit, sky, surface).",
+      "properties": {
+        "environment_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Environment Tags",
+          "type": "array"
+        },
+        "exposure_default": {
+          "default": "outdoor",
+          "enum": [
+            "outdoor",
+            "semi_sheltered",
+            "windowed_indoor",
+            "deep_indoor"
+          ],
+          "title": "Exposure Default",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "required_capabilities": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Capabilities",
+          "type": "array"
+        },
+        "stratum_id": {
+          "minLength": 1,
+          "title": "Stratum Id",
+          "type": "string"
+        },
+        "timepiece_masked": {
+          "default": false,
+          "title": "Timepiece Masked",
+          "type": "boolean"
+        },
+        "z_order": {
+          "default": 0,
+          "title": "Z Order",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "stratum_id",
+        "label"
+      ],
+      "title": "ZStratumBlock",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Immutable shareable `.rpgworld` world template across Scales 0-4 and Z-Strata.",
+  "properties": {
+    "ambient_pools": {
+      "additionalProperties": {
+        "items": {
+          "$ref": "#/$defs/AmbientEntrySpec"
+        },
+        "type": "array"
+      },
+      "title": "Ambient Pools",
+      "type": "object"
+    },
+    "calendar": {
+      "$ref": "#/$defs/CalendarSpec"
+    },
+    "celestial_bodies": {
+      "additionalProperties": {
+        "$ref": "#/$defs/CelestialBodySpec"
+      },
+      "title": "Celestial Bodies",
+      "type": "object"
+    },
+    "cosmology_topology": {
+      "default": "single_world",
+      "enum": [
+        "single_world",
+        "astrometric_sector",
+        "planar_wheel",
+        "coterminous_mirror",
+        "hybrid"
+      ],
+      "title": "Cosmology Topology",
+      "type": "string"
+    },
+    "cyclical_phenomena": {
+      "additionalProperties": {
+        "$ref": "#/$defs/CyclicalPhenomenonBlock"
+      },
+      "title": "Cyclical Phenomena",
+      "type": "object"
+    },
+    "default_ontology": {
+      "$ref": "#/$defs/SettingOntologyBlock"
+    },
+    "dimensions": {
+      "additionalProperties": {
+        "$ref": "#/$defs/DimensionPhaseBlock"
+      },
+      "title": "Dimensions",
+      "type": "object"
+    },
+    "edges": {
+      "additionalProperties": {
+        "$ref": "#/$defs/WorldEdge"
+      },
+      "title": "Edges",
+      "type": "object"
+    },
+    "environment_rules": {
+      "additionalProperties": {
+        "$ref": "#/$defs/EnvironmentRuleBlock"
+      },
+      "title": "Environment Rules",
+      "type": "object"
+    },
+    "faction_clocks": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FactionClockSpec"
+      },
+      "title": "Faction Clocks",
+      "type": "object"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "nodes": {
+      "additionalProperties": {
+        "$ref": "#/$defs/WorldNode"
+      },
+      "title": "Nodes",
+      "type": "object"
+    },
+    "scales": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ScaleBlock"
+      },
+      "title": "Scales",
+      "type": "array"
+    },
+    "timepiece_style": {
+      "default": "theme_default",
+      "enum": [
+        "theme_default",
+        "sundial",
+        "orrery",
+        "analog_clock",
+        "digital_chronometer",
+        "hourglass_watch",
+        "phosphor_ascii",
+        "custom_svg",
+        "masked_unknown"
+      ],
+      "title": "Timepiece Style",
+      "type": "string"
+    },
+    "version": {
+      "default": "0.1.0",
+      "title": "Version",
+      "type": "string"
+    },
+    "weather_profile": {
+      "$ref": "#/$defs/WeatherProfileSpec"
+    },
+    "world_id": {
+      "minLength": 1,
+      "title": "World Id",
+      "type": "string"
+    },
+    "z_strata": {
+      "additionalProperties": {
+        "$ref": "#/$defs/ZStratumBlock"
+      },
+      "title": "Z Strata",
+      "type": "object"
+    }
+  },
+  "required": [
+    "world_id",
+    "name"
+  ],
+  "title": "WorldTemplate",
+  "type": "object"
+}

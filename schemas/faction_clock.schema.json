@@ -1,0 +1,88 @@
+{
+  "additionalProperties": false,
+  "description": "Living-world faction progress clock that advances via time or event triggers.",
+  "properties": {
+    "clock_id": {
+      "minLength": 1,
+      "title": "Clock Id",
+      "type": "string"
+    },
+    "completion_edge_unlock_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Completion Edge Unlock Id"
+    },
+    "completion_node_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Completion Node Id"
+    },
+    "completion_summary": {
+      "default": "",
+      "title": "Completion Summary",
+      "type": "string"
+    },
+    "completion_tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Completion Tags",
+      "type": "array"
+    },
+    "faction_id": {
+      "minLength": 1,
+      "title": "Faction Id",
+      "type": "string"
+    },
+    "gm_only": {
+      "default": true,
+      "title": "Gm Only",
+      "type": "boolean"
+    },
+    "initial_value": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Initial Value",
+      "type": "integer"
+    },
+    "label": {
+      "minLength": 1,
+      "title": "Label",
+      "type": "string"
+    },
+    "segments": {
+      "default": 6,
+      "minimum": 1,
+      "title": "Segments",
+      "type": "integer"
+    },
+    "tick_interval_seconds": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Tick Interval Seconds",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "clock_id",
+    "faction_id",
+    "label"
+  ],
+  "title": "FactionClockSpec",
+  "type": "object"
+}
