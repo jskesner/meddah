@@ -466,6 +466,17 @@
       "tags": [
         "survival"
       ]
+    },
+    "resist_spell": {
+      "action_id": "resist_spell",
+      "label": "Resist Arcane Hex",
+      "category": "action",
+      "resolution_id": "d20_spell_save",
+      "requires": "!has_condition(@self, 'dying')",
+      "tags": [
+        "saving_check",
+        "arcane"
+      ]
     }
   },
   "event_hooks": {

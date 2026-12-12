@@ -343,7 +343,12 @@ class HeadlessLibraryStore:
         (cdir / "campaign.json").write_text(meta.model_dump_json(indent=2), encoding="utf-8")
         (cdir / "ruleset.json").write_text(ruleset.model_dump_json(indent=2), encoding="utf-8")
 
-        engine = MudSessionEngine(meta, ruleset)
+        engine = MudSessionEngine(
+            meta,
+            ruleset,
+            ruleset_path=ruleset_path,
+            sample_rulesets_dir=self.sample_rulesets_dir,
+        )
         engine.create_checkpoint(label="initial_bootstrap")
         (cdir / "session_snapshot.json").write_text(
             json.dumps(engine.to_snapshot_dict(), indent=2),
@@ -404,12 +409,22 @@ class HeadlessLibraryStore:
         if "session_snapshot.json" in files:
             snap_payload = dict(files["session_snapshot.json"])
             snap_payload["campaign"] = updated_meta.model_dump(mode="json")
-            engine = MudSessionEngine.from_snapshot_dict(snap_payload, ruleset)
+            engine = MudSessionEngine.from_snapshot_dict(
+                snap_payload,
+                ruleset,
+                ruleset_path=Path(updated_meta.ruleset_path) if updated_meta.ruleset_path else None,
+                sample_rulesets_dir=self.sample_rulesets_dir,
+            )
             replayed = replay_events(ruleset, engine.initial_state, engine.event_log)
             if state_hash(replayed) != state_hash(engine.state):
                 raise ValueError("Campaign event log failed deterministic replay verification.")
         else:
-            engine = MudSessionEngine(updated_meta, ruleset)
+            engine = MudSessionEngine(
+                updated_meta,
+                ruleset,
+                ruleset_path=Path(updated_meta.ruleset_path) if updated_meta.ruleset_path else None,
+                sample_rulesets_dir=self.sample_rulesets_dir,
+            )
 
         cdir.mkdir(parents=True, exist_ok=True)
         (cdir / "campaign.json").write_text(
@@ -433,6 +448,7 @@ class HeadlessLibraryStore:
             raise KeyError(f"Unknown campaign '{cid}'.")
         meta = CampaignMetadata.model_validate_json((cdir / "campaign.json").read_text("utf-8"))
         ruleset, _ = import_ruleset_file(cdir / "ruleset.json")
+        rs_path = Path(meta.ruleset_path) if meta.ruleset_path else None
         snap_path = cdir / "session_snapshot.json"
         if snap_path.is_file():
             snap_raw = json.loads(snap_path.read_text(encoding="utf-8"))
@@ -440,8 +456,15 @@ class HeadlessLibraryStore:
                 return MudSessionEngine.from_snapshot_dict(
                     cast(Mapping[str, object], snap_raw),
                     ruleset,
+                    ruleset_path=rs_path,
+                    sample_rulesets_dir=self.sample_rulesets_dir,
                 )
-        return MudSessionEngine(meta, ruleset)
+        return MudSessionEngine(
+            meta,
+            ruleset,
+            ruleset_path=rs_path,
+            sample_rulesets_dir=self.sample_rulesets_dir,
+        )
 
     def _persist_active_engine(self) -> None:
         if self._active_engine is None:

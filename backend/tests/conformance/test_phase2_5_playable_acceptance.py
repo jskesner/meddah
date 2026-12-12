@@ -13,66 +13,119 @@ pytestmark = [pytest.mark.zero_ai, pytest.mark.conformance]
 
 SHOWCASE_ACTION_SCRIPT_BY_RULESET: dict[str, tuple[str, ...]] = {
     "classic_d20_fantasy": (
+        "briefing",
         "look",
         "actions",
+        "talk comp_vane",
+        "ask comp_vane about tactics",
+        "search weathered_pack",
+        "take healing_draught",
         "say Ready your steel beside the sinkhole.",
         "bow to comp_vane",
         "south",
+        "examine notice_board",
         "east",
-        "look",
-        "use melee_strike npc_archivist_shade",
+        "talk npc_archivist_shade",
+        "ask npc_archivist_shade about seal",
+        "search fallen_astrolabe",
+        "rest",
         "west",
         "north",
         "down",
-        "use melee_strike npc_crypt_warden",
         "manual-roll on",
         "use melee_strike npc_crypt_warden",
-        "sheet set pool vitality 12 Tabletop damage adjustment",
         "manual-roll cancel",
         "manual-roll off",
+        "use melee_strike npc_crypt_warden",
+        "use melee_strike npc_crypt_warden",
+        "use melee_strike npc_crypt_warden",
+        "use melee_strike npc_crypt_warden",
+        "take crypt_vault_key",
+        "east",
+        "search",
+        "take sun_ward_talisman",
+        "use healing_draught",
+        "west",
+        "rest",
         "north",
-        "timeskip propose 120 Catch breath beside the altar",
-        "timeskip schedule Search altar reliefs",
-        "timeskip vote approve",
+        "use ward_shield",
+        "use melee_strike npc_bone_sentinel",
+        "use melee_strike npc_bone_sentinel",
+        "use sun_ward_talisman",
+        "use melee_strike npc_bone_sentinel",
+        "use melee_strike npc_bone_sentinel",
+        "use melee_strike npc_bone_sentinel",
+        "use melee_strike npc_bone_sentinel",
+        "take ashfall_sun_relic",
+        "north",
+        "use consecrated_pedestal",
+        "quest",
         "sheet",
         "quit",
     ),
     "grimdark_d100_investigative": (
+        "briefing",
         "look",
         "actions",
-        "whisper to comp_vane Check those lichen marks.",
-        "south",
-        "east",
-        "use investigate_clue",
-        "west",
+        "talk comp_blackwood",
+        "whisper to comp_blackwood Check those lichen marks.",
+        "search beached_skiff",
         "north",
+        "talk npc_old_jonah",
+        "ask npc_old_jonah about cellar",
+        "search tide_ledger",
+        "take smelling_salts",
+        "north",
+        "search keepers_journal",
+        "search locked_strongbox",
+        "take tower_iron_key",
+        "south",
         "down",
+        "use smelling_salts",
+        "search barnacle_monolith",
+        "up",
+        "south",
+        "rest",
         "east",
-        "use push_investigation",
-        "west",
-        "use witness_horror",
-        "sheet set pool sanity 50 GM sanity ruling",
-        "wait 300",
-        "time",
+        "up",
+        "search harmonic_log",
+        "up",
+        "search fresnel_lens",
+        "quest",
         "sheet",
         "quit",
     ),
     "narrative_2d6_clocks": (
+        "briefing",
         "look",
         "actions",
-        "down",
-        "use infiltrate_action npc_crypt_warden",
+        "ask comp_sparks about plan",
+        "search signal_locker",
+        "take conductor_pass_stub",
+        "up",
+        "search vent_grate",
+        "north",
+        "search dynamo_junction",
+        "use infiltrate_action",
+        "use clear_stress_downtime",
         "clocks",
         "north",
-        "use resist_consequence",
-        "south",
-        "east",
-        "use clear_stress_downtime",
-        "sheet set prop prowl 3 Narrative boost",
-        "timeskip gm 600 Downtime breather",
+        "search cipher_vault_door",
+        "take guild_cipher_ledger",
+        "timeskip gm 300 Escape past the river trestle",
+        "quest",
         "sheet",
         "quit",
     ),
+}
+
+EXPECTED_VICTORY_MARKERS: dict[str, tuple[str, str]] = {
+    "classic_d20_fantasy": ("=== VICTORY: The Sunken Crypt of Ashfall ===", "Z0 -> Z-1"),
+    "grimdark_d100_investigative": (
+        "=== VICTORY: The Lighthouse at Devil's Reef ===",
+        "Z1 -> Z2",
+    ),
+    "narrative_2d6_clocks": ("=== VICTORY: The Clockwork Train Heist ===", "Z0 -> Z1"),
 }
 
 
@@ -81,7 +134,7 @@ def test_phase2_5_playable_cli_slice_across_showcase_rulesets(
     ruleset_id: str,
     tmp_path: Path,
 ) -> None:
-    """Attach CLI completes multi-floor exploration, combat/actions, overrides & time skips."""
+    """Attach CLI completes full start-to-Victory showcase scenarios with 0 AI calls."""
     script_lines = SHOWCASE_ACTION_SCRIPT_BY_RULESET[ruleset_id]
     script_file = tmp_path / f"{ruleset_id}_script.txt"
     script_file.write_text("\n".join(script_lines) + "\n", encoding="utf-8")
@@ -107,9 +160,11 @@ def test_phase2_5_playable_cli_slice_across_showcase_rulesets(
     )
     assert rc == 0, err.getvalue()
     transcript = out.getvalue()
-    assert "Ashfall Courtyard [Z0]" in transcript
-    assert "Floor transition: Z0 -> Z-1" in transcript
+    victory_banner, floor_marker = EXPECTED_VICTORY_MARKERS[ruleset_id]
+    assert victory_banner in transcript
+    assert floor_marker in transcript
     assert f"[ruleset={ruleset_id}]" in transcript
+    assert "[DONE]" in transcript
 
     store = HeadlessLibraryStore(data_dir)
     camps = store.list_campaigns()
@@ -117,4 +172,13 @@ def test_phase2_5_playable_cli_slice_across_showcase_rulesets(
     st = store.start_session(camps[0].campaign_id)
     assert st.ruleset_id == ruleset_id
     assert store.active_engine is not None
+    assert store.active_engine.adventure_outcome == "victory"
     assert store.active_engine.verify_replay_hash() is True
+
+
+def test_showcase_classic_d20_fantasy_has_zero_lint_diagnostics(tmp_path: Path) -> None:
+    """Regression check for LINT-ORPHAN d20_spell_save linkage in classic_d20_fantasy."""
+    store = HeadlessLibraryStore(tmp_path)
+    report = store.validate_ruleset("classic_d20_fantasy")
+    assert report["valid"] is True
+    assert report["lint_diagnostics"] == []

@@ -242,10 +242,10 @@ def test_headless_server_unix_http_ws_and_graceful_shutdown(
         ws.connect()
         try:
             turn1 = ws.send_command("look")
-            assert turn1.current_room_id == "ashfall_courtyard"
-            turn2 = ws.send_command("d")
-            assert turn2.current_room_id == "sunken_vestibule"
-            assert any("Z0 -> Z-1" in ln for ln in turn2.output_lines)
+            assert turn1.current_room_id == "caboose_platform"
+            turn2 = ws.send_command("u")
+            assert turn2.current_room_id == "caboose_roof"
+            assert any("Z0 -> Z1" in ln for ln in turn2.output_lines)
         finally:
             ws.close()
     finally:

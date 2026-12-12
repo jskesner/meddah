@@ -25,6 +25,14 @@ VALID_CMD_SEQ = st.lists(
     st.sampled_from(
         [
             "look",
+            "briefing",
+            "quest",
+            "hint",
+            "talk comp_vane",
+            "search ash_altar",
+            "take crypt_vault_key",
+            "unlock north",
+            "rest",
             "d",
             "u",
             "n",
