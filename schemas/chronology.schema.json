@@ -1,0 +1,200 @@
+{
+  "additionalProperties": false,
+  "description": "Deterministic evaluated calendar, timepiece, sky, weather, and cyclical state.",
+  "properties": {
+    "active_festivals": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Active Festivals",
+      "type": "array"
+    },
+    "ascendant_constellation": {
+      "default": "",
+      "title": "Ascendant Constellation",
+      "type": "string"
+    },
+    "blocked_edge_tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Blocked Edge Tags",
+      "type": "array"
+    },
+    "cyclical_states": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Cyclical States",
+      "type": "object"
+    },
+    "day_of_month": {
+      "title": "Day Of Month",
+      "type": "integer"
+    },
+    "day_of_year": {
+      "title": "Day Of Year",
+      "type": "integer"
+    },
+    "eclipse_body_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Eclipse Body Ids",
+      "type": "array"
+    },
+    "elapsed_world_seconds": {
+      "minimum": 0,
+      "title": "Elapsed World Seconds",
+      "type": "integer"
+    },
+    "hour": {
+      "title": "Hour",
+      "type": "integer"
+    },
+    "is_daylight": {
+      "title": "Is Daylight",
+      "type": "boolean"
+    },
+    "is_eclipse": {
+      "default": false,
+      "title": "Is Eclipse",
+      "type": "boolean"
+    },
+    "lut_hex_tint": {
+      "default": "#ffffff",
+      "title": "Lut Hex Tint",
+      "type": "string"
+    },
+    "micro_prompt_stamp": {
+      "default": "",
+      "title": "Micro Prompt Stamp",
+      "type": "string"
+    },
+    "minute": {
+      "title": "Minute",
+      "type": "integer"
+    },
+    "month_id": {
+      "title": "Month Id",
+      "type": "string"
+    },
+    "month_name": {
+      "title": "Month Name",
+      "type": "string"
+    },
+    "moon_phases": {
+      "additionalProperties": {
+        "enum": [
+          "new",
+          "waxing_crescent",
+          "first_quarter",
+          "waxing_gibbous",
+          "full",
+          "waning_gibbous",
+          "last_quarter",
+          "waning_crescent"
+        ],
+        "type": "string"
+      },
+      "title": "Moon Phases",
+      "type": "object"
+    },
+    "opened_edge_tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Opened Edge Tags",
+      "type": "array"
+    },
+    "season_id": {
+      "title": "Season Id",
+      "type": "string"
+    },
+    "season_name": {
+      "title": "Season Name",
+      "type": "string"
+    },
+    "sky_visibility": {
+      "default": "full",
+      "title": "Sky Visibility",
+      "type": "string"
+    },
+    "time_band": {
+      "enum": [
+        "dawn",
+        "morning",
+        "midday",
+        "afternoon",
+        "dusk",
+        "night",
+        "dead_of_night"
+      ],
+      "title": "Time Band",
+      "type": "string"
+    },
+    "timepiece_masked": {
+      "default": false,
+      "title": "Timepiece Masked",
+      "type": "boolean"
+    },
+    "timepiece_style": {
+      "default": "theme_default",
+      "enum": [
+        "theme_default",
+        "sundial",
+        "orrery",
+        "analog_clock",
+        "digital_chronometer",
+        "hourglass_watch",
+        "phosphor_ascii",
+        "custom_svg",
+        "masked_unknown"
+      ],
+      "title": "Timepiece Style",
+      "type": "string"
+    },
+    "vm_context": {
+      "additionalProperties": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Vm Context",
+      "type": "object"
+    },
+    "weather_state": {
+      "title": "Weather State",
+      "type": "string"
+    },
+    "wind_speed": {
+      "default": 1,
+      "title": "Wind Speed",
+      "type": "integer"
+    },
+    "year": {
+      "title": "Year",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "elapsed_world_seconds",
+    "year",
+    "month_id",
+    "month_name",
+    "day_of_month",
+    "day_of_year",
+    "hour",
+    "minute",
+    "time_band",
+    "is_daylight",
+    "season_id",
+    "season_name",
+    "weather_state"
+  ],
+  "title": "ChronologySnapshot",
+  "type": "object"
+}

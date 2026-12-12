@@ -1,0 +1,311 @@
+{
+  "$defs": {
+    "EntityFloorLocation": {
+      "additionalProperties": false,
+      "description": "Tracked entity position inside a multi-floor dungeon without mutating Z-Stratum.",
+      "properties": {
+        "entity_id": {
+          "minLength": 1,
+          "title": "Entity Id",
+          "type": "string"
+        },
+        "floor_index": {
+          "title": "Floor Index",
+          "type": "integer"
+        },
+        "local_elevation_offset": {
+          "default": 0,
+          "title": "Local Elevation Offset",
+          "type": "integer"
+        },
+        "room_id": {
+          "minLength": 1,
+          "title": "Room Id",
+          "type": "string"
+        },
+        "world_z_stratum": {
+          "default": "z0_surface",
+          "title": "World Z Stratum",
+          "type": "string"
+        },
+        "x": {
+          "minimum": 0,
+          "title": "X",
+          "type": "integer"
+        },
+        "y": {
+          "minimum": 0,
+          "title": "Y",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "entity_id",
+        "floor_index",
+        "room_id",
+        "x",
+        "y"
+      ],
+      "title": "EntityFloorLocation",
+      "type": "object"
+    },
+    "FloorNode": {
+      "additionalProperties": false,
+      "description": "One interior deck or dungeon floor inside a fixed macro world_z_stratum.",
+      "properties": {
+        "canvas_offset_x": {
+          "default": 0,
+          "title": "Canvas Offset X",
+          "type": "integer"
+        },
+        "canvas_offset_y": {
+          "default": 0,
+          "title": "Canvas Offset Y",
+          "type": "integer"
+        },
+        "floor_index": {
+          "title": "Floor Index",
+          "type": "integer"
+        },
+        "height": {
+          "default": 20,
+          "minimum": 4,
+          "title": "Height",
+          "type": "integer"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "local_elevations": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Local Elevations",
+          "type": "object"
+        },
+        "room_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Room Ids",
+          "type": "array"
+        },
+        "solid_wall_cells": {
+          "default": [],
+          "items": {
+            "maxItems": 2,
+            "minItems": 2,
+            "prefixItems": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "integer"
+              }
+            ],
+            "type": "array"
+          },
+          "title": "Solid Wall Cells",
+          "type": "array"
+        },
+        "width": {
+          "default": 20,
+          "minimum": 4,
+          "title": "Width",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "floor_index",
+        "label"
+      ],
+      "title": "FloorNode",
+      "type": "object"
+    },
+    "VerticalConnector": {
+      "additionalProperties": false,
+      "description": "Stair, ladder, ramp, elevator, pit, chasm, or teleporter connecting dungeon floors.",
+      "properties": {
+        "bidirectional": {
+          "default": true,
+          "title": "Bidirectional",
+          "type": "boolean"
+        },
+        "breaches_world_z_stratum": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Breaches World Z Stratum"
+        },
+        "connector_id": {
+          "minLength": 1,
+          "title": "Connector Id",
+          "type": "string"
+        },
+        "from_floor": {
+          "title": "From Floor",
+          "type": "integer"
+        },
+        "from_room_id": {
+          "minLength": 1,
+          "title": "From Room Id",
+          "type": "string"
+        },
+        "from_xy": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "From Xy",
+          "type": "array"
+        },
+        "key_item_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Key Item Id"
+        },
+        "kind": {
+          "enum": [
+            "stairs",
+            "ladder",
+            "ramp",
+            "elevator",
+            "chute",
+            "pit_trap",
+            "chasm",
+            "teleporter"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "locked": {
+          "default": false,
+          "title": "Locked",
+          "type": "boolean"
+        },
+        "open_audio": {
+          "default": false,
+          "title": "Open Audio",
+          "type": "boolean"
+        },
+        "open_los": {
+          "default": false,
+          "title": "Open Los",
+          "type": "boolean"
+        },
+        "to_floor": {
+          "title": "To Floor",
+          "type": "integer"
+        },
+        "to_room_id": {
+          "minLength": 1,
+          "title": "To Room Id",
+          "type": "string"
+        },
+        "to_xy": {
+          "maxItems": 2,
+          "minItems": 2,
+          "prefixItems": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "integer"
+            }
+          ],
+          "title": "To Xy",
+          "type": "array"
+        }
+      },
+      "required": [
+        "connector_id",
+        "kind",
+        "from_floor",
+        "from_room_id",
+        "from_xy",
+        "to_floor",
+        "to_room_id",
+        "to_xy"
+      ],
+      "title": "VerticalConnector",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Arbitrary-depth local Scale 4 multi-floor / multi-deck spatial graph.",
+  "properties": {
+    "connectors": {
+      "additionalProperties": {
+        "$ref": "#/$defs/VerticalConnector"
+      },
+      "title": "Connectors",
+      "type": "object"
+    },
+    "dungeon_id": {
+      "minLength": 1,
+      "title": "Dungeon Id",
+      "type": "string"
+    },
+    "entity_locations": {
+      "additionalProperties": {
+        "$ref": "#/$defs/EntityFloorLocation"
+      },
+      "title": "Entity Locations",
+      "type": "object"
+    },
+    "floors": {
+      "additionalProperties": {
+        "$ref": "#/$defs/FloorNode"
+      },
+      "title": "Floors",
+      "type": "object"
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "traversal_mode": {
+      "default": "linked_deck_stack",
+      "enum": [
+        "same_canvas_side_by_side",
+        "linked_deck_stack"
+      ],
+      "title": "Traversal Mode",
+      "type": "string"
+    },
+    "world_z_stratum": {
+      "default": "z0_surface",
+      "title": "World Z Stratum",
+      "type": "string"
+    }
+  },
+  "required": [
+    "dungeon_id",
+    "name"
+  ],
+  "title": "MultiFloorDungeonGraph",
+  "type": "object"
+}

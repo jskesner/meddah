@@ -40,26 +40,36 @@ from app.storage import (  # noqa: E402
     PortableCharacterPayload,
     UsageLedgerEntry,
 )
+from app.world_gen import (  # noqa: E402
+    ChronologySnapshot,
+    FactionClockSpec,
+    MultiFloorDungeonGraph,
+    WorldTemplate,
+)
 
 SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "advancement": AdvancementGraphSpec,
+    "chronology": ChronologySnapshot,
     "comms_medium": CommunicationMediumBlock,
     "covert_ops": CovertOpsConfigBlock,
     "custom_command": CustomMudCommandBlock,
     "custom_emote": CustomEmoteBlock,
     "disguise_preset": DisguisePreset,
     "event": VmEvent,
+    "faction_clock": FactionClockSpec,
     "form": FormBlock,
     "handout": HandoutBlock,
     "inventory": InventoryGraphState,
     "language": LanguageBlock,
     "manifest": PackageManifest,
+    "multi_floor_dungeon": MultiFloorDungeonGraph,
     "portable_character": PortableCharacterPayload,
     "probe_result": ProbeDomainResult,
     "ruleset": RulesetSchema,
     "staging_job": IngestionStagingJob,
     "time_skip": TimeSkipProposal,
     "usage_ledger": UsageLedgerEntry,
+    "world_template": WorldTemplate,
 }
 
 
