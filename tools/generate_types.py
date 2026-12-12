@@ -35,6 +35,11 @@ from app.ruleset_vm import (  # noqa: E402
     TimeSkipProposal,
     VmEvent,
 )
+from app.storage import (  # noqa: E402
+    HandoutBlock,
+    PortableCharacterPayload,
+    UsageLedgerEntry,
+)
 
 SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "advancement": AdvancementGraphSpec,
@@ -45,13 +50,16 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "disguise_preset": DisguisePreset,
     "event": VmEvent,
     "form": FormBlock,
+    "handout": HandoutBlock,
     "inventory": InventoryGraphState,
     "language": LanguageBlock,
     "manifest": PackageManifest,
+    "portable_character": PortableCharacterPayload,
     "probe_result": ProbeDomainResult,
     "ruleset": RulesetSchema,
     "staging_job": IngestionStagingJob,
     "time_skip": TimeSkipProposal,
+    "usage_ledger": UsageLedgerEntry,
 }
 
 

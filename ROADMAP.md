@@ -23,7 +23,7 @@ phases:
   - id: P3
     name: Event-Sourced Persistence, Multi-Scale Cosmology, Multi-Floor Dungeons & Living World Chronology
     mvp: true
-    status: Planned
+    status: In Progress
     target_release: v0.3.0
     spec: ./docs/design/tech_spec_03_world_cosmology_and_society.md
   - id: P4
@@ -124,8 +124,8 @@ phases:
 - [x] 30-minute interactive Zero-AI acceptance test across the 3 showcase rulesets.
 
 ### [P3] Phase 3: Event-Sourced Persistence, Multi-Scale Cosmology, Multi-Floor Dungeons & Living World Chronology
-- **Status**: `Planned` | **MVP**: `Yes` | **Target Tag**: `v0.3.0`
-- [ ] `backend/app/storage/`: WAL SQLite event store, snapshots/checkpoints, undo/rewind/timeline branching, `package_manager.py` (`.rpgrules`/`.rpgworld`/`.rpgcampaign`/`.rpgcharacter` + offline sheet export), `handout_store.py` (cipher/image/audio handouts, 3-tier journals, Fog-of-War Lore Codex), `chronicle_exporter.py`.
+- **Status**: `In Progress` | **MVP**: `Yes` | **Target Tag**: `v0.3.0`
+- [x] `backend/app/storage/`: WAL SQLite event store, snapshots/checkpoints, undo/rewind/timeline branching, `package_manager.py` (`.rpgrules`/`.rpgworld`/`.rpgcampaign`/`.rpgcharacter` + offline sheet export), `handout_store.py` (cipher/image/audio handouts, 3-tier journals, Fog-of-War Lore Codex), `chronicle_exporter.py`.
 - [ ] `backend/app/world_gen/`: CoW overlays, Scales 0–4, `world_z_stratum`, `multi_floor_dungeon_graph.py`, `<5ms` `procedural_jit_expander.py`, `chronology.py` (integrating Layer-0 `elapsed_world_seconds` / `advance_world_time`), `ambient_ticker.py`, faction clocks.
 
 ### [P4] Phase 4: Context-Efficient AI GM, Deterministic Solo/GM Director, RAW-Default Mercy & Quest Storyboard

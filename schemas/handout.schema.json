@@ -1,0 +1,159 @@
+{
+  "additionalProperties": false,
+  "description": "Campaign-scoped handout (ciphered letter, image/map, audio clip, or clue).",
+  "properties": {
+    "allowed_seat_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Allowed Seat Ids",
+      "type": "array"
+    },
+    "attached_entity_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Attached Entity Id"
+    },
+    "attached_quest_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Attached Quest Id"
+    },
+    "attached_room_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Attached Room Id"
+    },
+    "clue_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Clue Id"
+    },
+    "folder": {
+      "default": "",
+      "title": "Folder",
+      "type": "string"
+    },
+    "gm_notes": {
+      "default": "",
+      "title": "Gm Notes",
+      "type": "string"
+    },
+    "handout_id": {
+      "minLength": 1,
+      "title": "Handout Id",
+      "type": "string"
+    },
+    "kind": {
+      "default": "document",
+      "enum": [
+        "document",
+        "image",
+        "audio",
+        "clue"
+      ],
+      "title": "Kind",
+      "type": "string"
+    },
+    "language_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Language Id"
+    },
+    "license_note": {
+      "default": "",
+      "title": "License Note",
+      "type": "string"
+    },
+    "markdown_body": {
+      "default": "",
+      "title": "Markdown Body",
+      "type": "string"
+    },
+    "media_mime": {
+      "default": "",
+      "title": "Media Mime",
+      "type": "string"
+    },
+    "media_sha256": {
+      "default": "",
+      "title": "Media Sha256",
+      "type": "string"
+    },
+    "pinned_in_drawer": {
+      "default": false,
+      "title": "Pinned In Drawer",
+      "type": "boolean"
+    },
+    "source_label": {
+      "default": "",
+      "title": "Source Label",
+      "type": "string"
+    },
+    "tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "visibility_mode": {
+      "default": "gm_only",
+      "enum": [
+        "gm_only",
+        "all_party",
+        "selected_seats"
+      ],
+      "title": "Visibility Mode",
+      "type": "string"
+    }
+  },
+  "required": [
+    "handout_id",
+    "title"
+  ],
+  "title": "HandoutBlock",
+  "type": "object"
+}

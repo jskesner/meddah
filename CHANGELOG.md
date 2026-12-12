@@ -7,6 +7,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- **Phase 3A Event-Sourced Storage, Handouts, Chronicle & Portable Packages (`backend/app/storage/`)**:
+  - **WAL SQLite Event Store & Timeline Branching (`event_store.py`)**: Implemented append-only `campaign_events`, atomic checkpoints, rolling backups, undo/rewind, parallel "What-If" `fork_timeline` branches, crash-detection flags, and replay-verified auto-repaired projections (`verify_and_repair_projection`, `ADR-0065` / `ADR-0066`).
+  - **Handouts, 3-Tier Journals & Discovery-Gated Codex (`handout_store.py`)**: Implemented content-addressed media import (magic-byte sniffing, bomb bounds, JPEG EXIF & SVG script sanitization), server-side per-seat visibility + Layer-0 `LanguageBlock` cipher filtering, Private/Party/GM journals with `@backlinks`, and Fog-of-War Codex/Bestiary `???` masking (`ADR-0100` / `ADR-0126`).
+  - **Chronicle Exporter, Lifecycle Pipeline & Usage Ledger (`chronicle_exporter.py`, `session_lifecycle.py`, `usage_ledger.py`, `pdf_writer.py`)**: Implemented SQLite FTS5 log search, moment bookmarks, Fog-of-War Markdown/HTML/PDF/JSONL Chronicle exports, `Setup -> Active -> Wrapping Up -> Ended | Interrupted` lifecycle + idempotent 6-step End-of-Session report bundle, zero-dependency pure-Python PDF renderer, and replay-isolated token/cost budgets (`ADR-0098` / `ADR-0099` / `ADR-0103` / `ADR-0104`).
+  - **Portable Packages & Offline Character Sheets (`package_manager.py`)**: Implemented Zip-Slip/symlink-hardened `.rpgrules` (default compendium redaction + YAML blocks), `.rpgworld`, `.rpgcampaign` (`player_safe` scrubbing + replay repair), `.rpgcharacter` (ruleset-hash compatibility + quest-item stripping), and ruleset-agnostic Markdown/HTML/PDF printable sheets across `filled`/`blank`/`compact`/`full` variants (`ADR-0063` / `ADR-0064` / `ADR-0101`).
+  - **JSON Schemas (`schemas/`)**: Added `handout.schema.json`, `portable_character.schema.json`, and `usage_ledger.schema.json` via `tools/generate_types.py`.
+
 ## [0.2.6] - 2026-12-11
 
 ### Added
