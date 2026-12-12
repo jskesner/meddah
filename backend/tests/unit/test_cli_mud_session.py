@@ -213,6 +213,12 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
     eng_d20 = MudSessionEngine(meta_d20, d20_rs, ruleset_path=d20_path)
     assert eng_d20.adventure.title == "The Sunken Crypt of Ashfall"
 
+    # ward_shield is locked at start until Ward Litany + astrolabe check are completed
+    acts_start = eng_d20.execute_command("actions")
+    assert any("ward_shield (Arcane Ward) [LOCKED:" in ln for ln in acts_start.output_lines)
+    locked_ward = eng_d20.execute_command("use ward_shield")
+    assert locked_ward.error == "Action is locked."
+
     # Briefing, quest, hint, dialogue, prop reveal, take/drop/use consumable
     brief = eng_d20.execute_command("briefing")
     assert any("Sunken Crypt of Ashfall" in ln for ln in brief.output_lines)
@@ -231,6 +237,26 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
     assert "Dropped" in "\n".join(drop_res.output_lines)
     assert eng_d20.execute_command("take healing_draught").error is None
 
+    # Watchtower: astrolabe requires Archivist Shade seal dialogue first, then unlocks ward_shield
+    eng_d20.execute_command("south")
+    eng_d20.execute_command("east")
+    early_astro = eng_d20.execute_command("search fallen_astrolabe")
+    assert any("Archivist Shade" in ln for ln in early_astro.output_lines)
+    assert "astrolabe_lore" not in eng_d20.story_flags
+
+    seal_talk = eng_d20.execute_command("ask npc_archivist_shade about seal")
+    assert "learned_ward_litany" in eng_d20.story_flags
+    assert "ward_shield" in "\n".join(seal_talk.output_lines)
+    while "astrolabe_lore" not in eng_d20.story_flags:
+        if eng_d20.state.entities["pc_lead"].pools["vitality"] <= 4:
+            eng_d20.execute_command("rest")
+        eng_d20.execute_command("search fallen_astrolabe")
+    acts_unlocked = eng_d20.execute_command("actions")
+    assert all("[LOCKED:" not in ln for ln in acts_unlocked.output_lines)
+    eng_d20.execute_command("rest")
+    eng_d20.execute_command("west")
+    eng_d20.execute_command("north")
+
     # Down to Sunken Vestibule: locked north gate, blocked rest, combat counter-attack & loot drop
     down_res = eng_d20.execute_command("down")
     assert down_res.current_room_id == "sunken_vestibule"
@@ -242,6 +268,8 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
 
     while "npc_crypt_warden" not in eng_d20.defeated_npcs:
         eng_d20.execute_command("use melee_strike npc_crypt_warden")
+    dead_hit = eng_d20.execute_command("use melee_strike npc_crypt_warden")
+    assert any("already defeated" in ln for ln in dead_hit.output_lines)
     assert "crypt_vault_key" in eng_d20.item_locations
     assert eng_d20.execute_command("take crypt_vault_key").error is None
 
@@ -255,6 +283,22 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
     rest_ok = eng_d20.execute_command("rest")
     assert rest_ok.error is None
     assert eng_d20.verify_replay_hash() is True
+
+    # Bone Sentinel boss rebounds attacks without warded_shield, then falls once ward_shield is up
+    eng_d20.execute_command("north")
+    before_boss_vit = eng_d20.state.entities["npc_bone_sentinel"].pools["vitality"]
+    rebound = eng_d20.execute_command("use melee_strike npc_bone_sentinel")
+    assert any("arcane shell" in ln.lower() for ln in rebound.output_lines)
+    assert eng_d20.state.entities["npc_bone_sentinel"].pools["vitality"] == before_boss_vit
+
+    ward_res = eng_d20.execute_command("use ward_shield")
+    assert ward_res.error is None
+    assert "warded_shield" in eng_d20.state.entities["pc_lead"].conditions
+    for _ in range(4):
+        eng_d20.execute_command("use melee_strike npc_bone_sentinel")
+        if eng_d20.state.entities["npc_bone_sentinel"].pools["vitality"] < before_boss_vit:
+            break
+    assert eng_d20.state.entities["npc_bone_sentinel"].pools["vitality"] < before_boss_vit
 
     # Snapshot roundtrip preserves adventure_state; rewind_to_event(0) resets adventure cleanly
     snap = eng_d20.to_snapshot_dict()

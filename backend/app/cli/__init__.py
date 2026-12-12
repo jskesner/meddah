@@ -4,6 +4,7 @@ from app.cli.campaign_store import HeadlessLibraryStore
 from app.cli.gpu_and_service import install_systemd_service, render_systemd_unit, run_gpu_check
 from app.cli.main import build_parser, main
 from app.cli.models import (
+    ActionUnlockSpec,
     AdventureModuleSpec,
     AdventureNpcSpec,
     AiProviderChoice,
@@ -40,6 +41,7 @@ from app.cli.starter_adventure import (
 )
 
 __all__ = [
+    "ActionUnlockSpec",
     "AdventureModuleSpec",
     "AdventureNpcSpec",
     "AiProviderChoice",

@@ -48,7 +48,19 @@ class RoomPropSpec(BaseModel):
     reveals_item_id: str | None = None
     required_item_id: str | None = None
     required_flag: str | None = None
+    missing_requirement_text: str = ""
     one_time: bool = True
+
+
+class ActionUnlockSpec(BaseModel):
+    """Declarative prerequisite unlocking an existing Ruleset ActionBlock in an adventure."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    required_flag: str | None = None
+    required_item_id: str | None = None
+    locked_description: str = "You have not yet learned how to perform this action."
+    unlock_hint: str = ""
 
 
 class RoomNodeSpec(BaseModel):
@@ -124,6 +136,8 @@ class AdventureNpcSpec(BaseModel):
     defeat_clock_threshold: int = Field(default=0, ge=0)
     defeat_narrative: str = ""
     defeat_grants_flag: str | None = None
+    vulnerable_only_if_actor_condition: str | None = None
+    invulnerable_narrative: str = ""
     topics: tuple[DialogueTopicSpec, ...] = ()
     carried_item_ids: tuple[str, ...] = ()
 
@@ -167,6 +181,7 @@ class AdventureModuleSpec(BaseModel):
     starter_item_ids: tuple[str, ...] = ()
     quest_stages: tuple[QuestStageSpec, ...] = ()
     action_narratives: dict[str, dict[str, str]] = Field(default_factory=dict)
+    action_unlock_requirements: dict[str, ActionUnlockSpec] = Field(default_factory=dict)
 
 
 class CampaignMetadata(BaseModel):

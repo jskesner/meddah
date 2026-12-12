@@ -6,7 +6,7 @@
   "opening_briefing": [
     "Three bells past dusk, violet smoke still curls above the collapsed nave of Ashfall Abbey.",
     "Bandits and restless bone-sentinels stir beneath the courtyard flagstones, guarding an extinguished Sun-Relic.",
-    "Scout the surface ruins with Vane, descend into the Sunken Crypt, seize the vault key from the Crypt Warden, and rekindle the Sun-Relic."
+    "Seek the Archivist Shade in the east watchtower, pass the Fallen Astrolabe trial to master the Ward Litany (`ward_shield`), seize the vault key from the Crypt Warden, and shatter the Bone Sentinel's arcane shell to rekindle the Sun-Relic."
   ],
   "victory_epilogue": [
     "Gold-white fire blooms across the bronze brazier as the Ashfall Sun-Relic snaps back into alignment.",
@@ -116,13 +116,15 @@
           "short_description": "An enchanted solar instrument pulsing with lingering hex-light.",
           "examine_text": "Silver script gleams along the gimbal, offering solar insight if you resist its arcane kick.",
           "check_action_id": "resist_spell",
+          "required_flag": "learned_ward_litany",
+          "missing_requirement_text": "The silver gimbal runes blur beneath cold hex-light. Speak with the Archivist Shade (`ask npc_archivist_shade about seal`) to learn the Ward Litany before attuning the astrolabe.",
           "success_tier_ids": [
             "resisted"
           ],
-          "success_text": "You steady your mind against the violet pulse and read the engraved crypt alignment!",
-          "failure_text": "The hex-ring sparks sharply against your temples; steady yourself and examine it again when ready.",
+          "success_text": "You steady your mind against the violet pulse and attune the Ward Litany—unlocking Arcane Ward (`use ward_shield`) to break the Bone Sentinel's hex-aura!",
+          "failure_text": "The hex-ring sparks sharply against your temples; steady yourself (use `healing_draught` or `rest` if hurt) and `search fallen_astrolabe` again.",
           "grants_flag": "astrolabe_lore",
-          "one_time": false
+          "one_time": true
         }
       ]
     },
@@ -325,7 +327,7 @@
             "litany",
             "key"
           ],
-          "response": "\"Take the Sun-Ward Litany. Strike down the fallen Crypt Warden at the stair-foot, claim his signet key, and check the drowned scriptorium to his east before facing the Sentinel.\"",
+          "response": "\"Listen closely: speak the Ward Litany before the `fallen_astrolabe` beside me (`search fallen_astrolabe`) and withstand its arcane kick. That will unlock `ward_shield`—the barrier needed to shatter the Bone Sentinel's ward below!\"",
           "grants_flag": "learned_ward_litany"
         },
         {
@@ -335,7 +337,7 @@
             "relic",
             "sanctum"
           ],
-          "response": "\"The Bone Sentinel clutches the extinguished Sun-Relic against its sternum. Shatter its frame and return the relic to the pedestal beyond.\""
+          "response": "\"Ordinary steel rebounds off the Bone Sentinel's hex-shell! Attune the `fallen_astrolabe`, invoke `use ward_shield` before striking in the Ossuary Nave, then return the freed Sun-Relic to the pedestal beyond.\""
         }
       ]
     },
@@ -349,7 +351,7 @@
       "defeated_description": "The Crypt Warden lies crumpled against the damp slate floor, his rusted helm split cleanly.",
       "stat_offset": -2,
       "pool_overrides": {
-        "vitality": 8
+        "vitality": 12
       },
       "counter_action_id": "melee_strike",
       "counter_narrative": "The Crypt Warden pivots with heavy momentum and sweeps his notched halberd back at you!",
@@ -376,7 +378,9 @@
       "counter_narrative": "The Bone Sentinel slams its iron-shod forearm across the flagstones in a brutal counter-swing!",
       "defeat_pool_id": "vitality",
       "defeat_narrative": "The Bone Sentinel collapses in a shower of cobalt sparks, freeing the warm Ashfall Sun-Relic onto the stone floor!",
-      "defeat_grants_flag": "sentinel_defeated"
+      "defeat_grants_flag": "sentinel_defeated",
+      "vulnerable_only_if_actor_condition": "warded_shield",
+      "invulnerable_narrative": "Your strike rebounds in a shower of violet sparks off the Bone Sentinel's arcane shell! You need Arcane Barrier (`warded_shield`) active via `use ward_shield` (unlocked at the Collapsed Watchtower's Fallen Astrolabe) to pierce its ward!"
     }
   ],
   "items": [
@@ -434,6 +438,9 @@
       "use_pool_deltas": {
         "vitality": 4
       },
+      "use_remove_conditions": [
+        "dying"
+      ],
       "use_grants_flag": "invoked_sun_ward",
       "consumable": true,
       "tags": [
@@ -455,16 +462,13 @@
   "quest_stages": [
     {
       "stage_id": "stage_1_survey",
-      "title": "Survey the Abbey Ruins",
-      "objective": "Speak with Vane and seek out the Archivist Shade in the east watchtower (or descend into the Sunken Vestibule).",
-      "hint": "Try `talk comp_vane`, `south`, `east`, `talk npc_archivist_shade`, then `ask npc_archivist_shade about seal`.",
+      "title": "Master the Ward Litany",
+      "objective": "Find the Archivist Shade in the Collapsed Watchtower (`south`, `east`), ask about the `seal`, and pass `search fallen_astrolabe` to unlock `ward_shield`.",
+      "hint": "Run `south`, `east`, `ask npc_archivist_shade about seal`, then `search fallen_astrolabe` until you resist its hex.",
       "complete_if_flags": [
-        "learned_ward_litany"
+        "astrolabe_lore"
       ],
-      "complete_if_visited_rooms": [
-        "sunken_vestibule"
-      ],
-      "completion_narrative": "Armed with knowledge of the crypt's layout, you stand ready to confront the Sunken Vestibule below."
+      "completion_narrative": "The Ward Litany resonates inside your palm (`use ward_shield` unlocked)—you are ready to descend into the Sunken Vestibule (`west`, `north`, `down`)."
     },
     {
       "stage_id": "stage_2_warden",
@@ -492,8 +496,8 @@
     {
       "stage_id": "stage_4_sentinel",
       "title": "Recover the Ashfall Sun-Relic",
-      "objective": "Shatter the Bone Sentinel in the Ossuary Nave and take the Ashfall Sun-Relic.",
-      "hint": "Use `use melee_strike npc_bone_sentinel` (rest or drink `healing_draught` if low), then `take ashfall_sun_relic`.",
+      "objective": "Raise `use ward_shield` to pierce the Bone Sentinel's arcane barrier, shatter it in the Ossuary Nave, and take the Ashfall Sun-Relic.",
+      "hint": "Invoke `use ward_shield` (rest safely in Sunken Vestibule first if spell slots/reaction are spent), strike with `use melee_strike npc_bone_sentinel`, then `take ashfall_sun_relic`.",
       "complete_if_items": [
         "ashfall_sun_relic"
       ],
@@ -530,6 +534,13 @@
       "natural_20": "Against every grim odd, a sudden rush of breath pulls you back from the brink!",
       "save_pass": "Your pulse steadies in the dark.",
       "fail": "Darkness edges closer across your vision."
+    }
+  },
+  "action_unlock_requirements": {
+    "ward_shield": {
+      "required_flag": "astrolabe_lore",
+      "locked_description": "You have not yet mastered the Ward Litany needed to invoke Arcane Ward (`ward_shield`). Speak with the Archivist Shade in the Collapsed Watchtower (`south`, `east`, `ask npc_archivist_shade about seal`) and pass the arcane save on the Fallen Astrolabe (`search fallen_astrolabe`).",
+      "unlock_hint": "Pass `search fallen_astrolabe` in the Collapsed Watchtower after speaking with the Archivist Shade"
     }
   }
 }

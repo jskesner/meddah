@@ -384,6 +384,87 @@ class MudSessionEngine:
             return False
         return any(checks)
 
+    def _is_action_unlocked(self, action_id: str) -> tuple[bool, str | None]:
+        req = self.adventure.action_unlock_requirements.get(action_id)
+        if req is None:
+            return True, None
+        if req.required_flag is not None and req.required_flag not in self.story_flags:
+            return False, req.locked_description
+        if req.required_item_id is not None and not self._pc_has_item(req.required_item_id):
+            return False, req.locked_description
+        return True, None
+
+    def _format_pool_changes(
+        self,
+        entity_id: str,
+        before_pools: Mapping[str, int],
+    ) -> str | None:
+        ent = self.state.entities.get(entity_id)
+        if ent is None:
+            return None
+        changes: list[str] = []
+        view = compute_entity_view(self.ruleset, ent)
+        for pid in sorted(set(before_pools) | set(ent.pools)):
+            old_v = before_pools.get(pid)
+            new_v = ent.pools.get(pid)
+            if old_v == new_v or new_v is None:
+                continue
+            max_v = view.pool_maxes.get(pid)
+            if max_v is not None:
+                changes.append(f"{pid}={new_v}/{max_v}")
+            else:
+                changes.append(f"{pid}={new_v}")
+        if not changes:
+            return None
+        return f"  -> {ent.name}: {', '.join(changes)}"
+
+    def _execute_npc_counter_attack(self, target_id: str) -> list[str]:
+        lines: list[str] = []
+        if target_id not in self._npc_specs or target_id in self.defeated_npcs:
+            return lines
+        if self.entity_rooms.get(target_id) != self._current_room().room_id:
+            return lines
+        if self.adventure_outcome != "active":
+            return lines
+        npc_spec = self._npc_specs[target_id]
+        if (
+            npc_spec.role not in {"hostile", "boss"}
+            or npc_spec.counter_action_id is None
+            or npc_spec.counter_action_id not in self.ruleset.actions
+        ):
+            return lines
+
+        counter_act = self.ruleset.actions[npc_spec.counter_action_id]
+        pc_before = dict(self.state.entities[self.active_entity_id].pools)
+        try:
+            c_res = execute_action(
+                self.ruleset,
+                self.state,
+                target_id,
+                counter_act.action_id,
+                target_id=self.active_entity_id,
+                manual_roll_mode=False,
+                bypass_reactions=True,
+            )
+        except (ValueError, KeyError, PermissionError):
+            return lines
+        if c_res.status == "manual_roll_required":
+            return lines
+
+        self._append_events(c_res.events, c_res.state)
+        if npc_spec.counter_narrative:
+            lines.append(npc_spec.counter_narrative)
+        if c_res.roll_result is not None:
+            c_tier = c_res.roll_result.tier_label or c_res.roll_result.tier_id or "resolved"
+            lines.append(
+                f"{npc_spec.name} ({counter_act.label}): {c_res.roll_result.breakdown} -> {c_tier}"
+            )
+        pc_delta = self._format_pool_changes(self.active_entity_id, pc_before)
+        if pc_delta:
+            lines.append(pc_delta)
+        lines.extend(self._evaluate_world_progress())
+        return lines
+
     def _active_quest_stage(self) -> QuestStageSpec | None:
         for stage in self.adventure.quest_stages:
             if stage.stage_id not in self.completed_stages:
@@ -438,6 +519,15 @@ class MudSessionEngine:
             nxt = self._active_quest_stage()
             if nxt is not None:
                 notes.append(f"[NEW OBJECTIVE] {nxt.title} — {nxt.objective}")
+
+        for aid in sorted(self.adventure.action_unlock_requirements):
+            unlocked, _ = self._is_action_unlocked(aid)
+            unlock_marker = f"__action_unlocked_{aid}"
+            if unlocked and unlock_marker not in self.story_flags:
+                self.story_flags.add(unlock_marker)
+                act = self.ruleset.actions.get(aid)
+                lbl = f"{act.label} ({aid})" if act is not None else aid
+                notes.append(f"[ABILITY UNLOCKED] {lbl} is now available!")
 
         if (
             self.adventure_outcome == "active"
@@ -894,6 +984,15 @@ class MudSessionEngine:
                 error=f"Unknown action '{action_token}'",
             )
 
+        unlocked, lock_msg = self._is_action_unlocked(act.action_id)
+        if not unlocked:
+            return self._make_turn_result(
+                raw=raw,
+                category="vm_action",
+                lines=(lock_msg or f"Action '{act.action_id}' is currently locked.",),
+                error="Action is locked.",
+            )
+
         target_id: str | None = None
         if args:
             target_id = self._resolve_entity_token(args[0])
@@ -912,7 +1011,46 @@ class MudSessionEngine:
                     self.state, self._current_room(), self.entity_rooms, self.active_entity_id
                 )
 
+        if (
+            target_id is not None
+            and target_id in self.defeated_npcs
+            and act.requires_target
+            and act.resolution_id is not None
+        ):
+            tgt_name = self.state.entities[target_id].name
+            return self._make_turn_result(
+                raw=raw,
+                category="vm_action",
+                lines=(f"{tgt_name} is already defeated.",),
+            )
+
+        if (
+            target_id is not None
+            and target_id in self._npc_specs
+            and target_id not in self.defeated_npcs
+            and act.requires_target
+            and act.resolution_id is not None
+        ):
+            npc_spec = self._npc_specs[target_id]
+            req_cond = npc_spec.vulnerable_only_if_actor_condition
+            if (
+                req_cond is not None
+                and req_cond not in self.state.entities[self.active_entity_id].conditions
+            ):
+                rebound_msg = (
+                    npc_spec.invulnerable_narrative
+                    or f"{npc_spec.name} is shielded unless '{req_cond}' is active!"
+                )
+                lines = [rebound_msg, *self._execute_npc_counter_attack(target_id)]
+                return self._make_turn_result(raw=raw, category="vm_action", lines=lines)
+
         use_manual = False if force_auto_roll else self.manual_roll_mode
+        pc_before = dict(self.state.entities[self.active_entity_id].pools)
+        tgt_before = (
+            dict(self.state.entities[target_id].pools)
+            if target_id is not None and target_id in self.state.entities
+            else None
+        )
         try:
             res = execute_action(
                 self.ruleset,
@@ -956,7 +1094,7 @@ class MudSessionEngine:
 
         self.pending_manual_action = None
         self._append_events(res.events, res.state)
-        lines: list[str] = [f"Executed '{act.label}' ({act.action_id})"]
+        lines = [f"Executed '{act.label}' ({act.action_id})"]
         if res.roll_result is not None:
             tier_txt = res.roll_result.tier_label or res.roll_result.tier_id or "resolved"
             lines.append(f"Roll: {res.roll_result.breakdown} -> {tier_txt}")
@@ -968,48 +1106,18 @@ class MudSessionEngine:
             if flavor:
                 lines.append(flavor)
 
+        if target_id is not None and tgt_before is not None and target_id != self.active_entity_id:
+            tgt_delta = self._format_pool_changes(target_id, tgt_before)
+            if tgt_delta:
+                lines.append(tgt_delta)
+        pc_delta = self._format_pool_changes(self.active_entity_id, pc_before)
+        if pc_delta:
+            lines.append(pc_delta)
+
         lines.extend(self._evaluate_world_progress())
 
-        # Reactive counter-attack if an active hostile/boss was targeted and survives
-        if (
-            target_id is not None
-            and target_id in self._npc_specs
-            and target_id not in self.defeated_npcs
-            and self.entity_rooms.get(target_id) == self._current_room().room_id
-            and self.adventure_outcome == "active"
-        ):
-            npc_spec = self._npc_specs[target_id]
-            if (
-                npc_spec.role in {"hostile", "boss"}
-                and npc_spec.counter_action_id is not None
-                and npc_spec.counter_action_id in self.ruleset.actions
-            ):
-                counter_act = self.ruleset.actions[npc_spec.counter_action_id]
-                try:
-                    c_res = execute_action(
-                        self.ruleset,
-                        self.state,
-                        target_id,
-                        counter_act.action_id,
-                        target_id=self.active_entity_id,
-                        manual_roll_mode=False,
-                        bypass_reactions=True,
-                    )
-                except (ValueError, KeyError, PermissionError):
-                    c_res = None
-                if c_res is not None and c_res.status != "manual_roll_required":
-                    self._append_events(c_res.events, c_res.state)
-                    if npc_spec.counter_narrative:
-                        lines.append(npc_spec.counter_narrative)
-                    if c_res.roll_result is not None:
-                        c_tier = (
-                            c_res.roll_result.tier_label or c_res.roll_result.tier_id or "resolved"
-                        )
-                        lines.append(
-                            f"{npc_spec.name} ({counter_act.label}): "
-                            f"{c_res.roll_result.breakdown} -> {c_tier}"
-                        )
-                    lines.extend(self._evaluate_world_progress())
+        if target_id is not None:
+            lines.extend(self._execute_npc_counter_attack(target_id))
 
         if self.state.clocks:
             clocks_str = ", ".join(f"{k}={v}" for k, v in sorted(self.state.clocks.items()))
@@ -1173,10 +1281,18 @@ class MudSessionEngine:
                 lines=(f"You have already resolved {prop.name}.",),
             )
         if prop.required_item_id and not self._pc_has_item(prop.required_item_id):
-            msg = prop.failure_text or f"Requires item '{prop.required_item_id}'."
+            msg = (
+                prop.missing_requirement_text
+                or prop.failure_text
+                or f"Requires item '{prop.required_item_id}'."
+            )
             return self._make_turn_result(raw=raw, category="observation", lines=(msg,))
         if prop.required_flag and prop.required_flag not in self.story_flags:
-            msg = prop.failure_text or f"Requires condition '{prop.required_flag}'."
+            msg = (
+                prop.missing_requirement_text
+                or prop.failure_text
+                or f"Requires condition '{prop.required_flag}'."
+            )
             return self._make_turn_result(raw=raw, category="observation", lines=(msg,))
 
         lines: list[str] = []
@@ -1197,6 +1313,7 @@ class MudSessionEngine:
                 if act.requires_target
                 else None
             )
+            pc_before = dict(self.state.entities[self.active_entity_id].pools)
             try:
                 res = execute_action(
                     self.ruleset,
@@ -1225,6 +1342,9 @@ class MudSessionEngine:
                 flavor = self._narrate_action_result(act.action_id, tier_id)
                 if flavor:
                     lines.append(flavor)
+            pc_delta = self._format_pool_changes(self.active_entity_id, pc_before)
+            if pc_delta:
+                lines.append(pc_delta)
             if prop.success_tier_ids:
                 succeeded = tier_id in prop.success_tier_ids
             else:
@@ -2104,9 +2224,16 @@ class MudSessionEngine:
         if cmd_word in {"turn", "spotlight"}:
             return self._handle_flow_cmd(raw, tokens)
         if cmd_word == "actions":
-            acts = ", ".join(
-                f"{aid} ({act.label})" for aid, act in sorted(self.ruleset.actions.items())
-            )
+            act_parts: list[str] = []
+            for aid, act in sorted(self.ruleset.actions.items()):
+                unlocked, _ = self._is_action_unlocked(aid)
+                if not unlocked:
+                    req = self.adventure.action_unlock_requirements[aid]
+                    hint = req.unlock_hint or "requires discovery"
+                    act_parts.append(f"{aid} ({act.label}) [LOCKED: {hint}]")
+                else:
+                    act_parts.append(f"{aid} ({act.label})")
+            acts = ", ".join(act_parts)
             return self._make_turn_result(
                 raw=raw,
                 category="meta",
