@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.2.6] - 2026-12-11
+
 ### Added
 - **Cohesive Multi-Stage Showcase Playable Demos (`sample_rulesets/showcase/*/adventure.json`, `backend/app/cli/`)**:
   - **Dedicated Adventure Modules per Showcase Ruleset**: Authored declarative `AdventureModuleSpec` scenarios (`adventure.json`) for all 3 showcase rulesets—*The Sunken Crypt of Ashfall* (`classic_d20_fantasy`), *The Lighthouse at Devil's Reef* (`grimdark_d100_investigative`), and *The Clockwork Train Heist* (`narrative_2d6_clocks`)—alongside `build_fallback_ashfall_adventure` for custom rulesets.
