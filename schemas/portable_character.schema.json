@@ -1,0 +1,1216 @@
+{
+  "$defs": {
+    "ActiveCondition": {
+      "additionalProperties": false,
+      "description": "Runtime status condition attached to an entity.",
+      "properties": {
+        "condition_id": {
+          "minLength": 1,
+          "title": "Condition Id",
+          "type": "string"
+        },
+        "remaining_turns": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remaining Turns"
+        }
+      },
+      "required": [
+        "condition_id"
+      ],
+      "title": "ActiveCondition",
+      "type": "object"
+    },
+    "ActiveDisguiseState": {
+      "additionalProperties": false,
+      "description": "Non-stat persona overlay masking name, portrait, tags & alias (ADR-0134).",
+      "properties": {
+        "alias_id": {
+          "minLength": 1,
+          "title": "Alias Id",
+          "type": "string"
+        },
+        "disguise_source": {
+          "default": "kit",
+          "enum": [
+            "apparel",
+            "kit",
+            "form",
+            "magical",
+            "digital"
+          ],
+          "title": "Disguise Source",
+          "type": "string"
+        },
+        "portrait_override_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Portrait Override Ref"
+        },
+        "presented_name": {
+          "minLength": 1,
+          "title": "Presented Name",
+          "type": "string"
+        },
+        "presented_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Presented Tags",
+          "type": "array"
+        },
+        "quality_score": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Quality Score"
+        },
+        "seen_through_by": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Seen Through By",
+          "type": "array"
+        },
+        "token_override_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Override Ref"
+        },
+        "voice_disguised": {
+          "default": false,
+          "title": "Voice Disguised",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "alias_id",
+        "presented_name"
+      ],
+      "title": "ActiveDisguiseState",
+      "type": "object"
+    },
+    "ActiveFormState": {
+      "additionalProperties": false,
+      "description": "Runtime state for an active alternate form or character transformation.",
+      "properties": {
+        "form_id": {
+          "minLength": 1,
+          "title": "Form Id",
+          "type": "string"
+        },
+        "form_pool_maxes": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Form Pool Maxes",
+          "type": "object"
+        },
+        "form_pools": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Form Pools",
+          "type": "object"
+        },
+        "gear_handling": {
+          "default": "merge_into_form",
+          "enum": [
+            "merge_into_form",
+            "keep_worn",
+            "drop_to_room"
+          ],
+          "title": "Gear Handling",
+          "type": "string"
+        },
+        "involuntary": {
+          "default": false,
+          "title": "Involuntary",
+          "type": "boolean"
+        },
+        "previous_form_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Previous Form Id"
+        },
+        "remaining_turns": {
+          "anyOf": [
+            {
+              "minimum": 1,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remaining Turns"
+        },
+        "source_entity_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Source Entity Id"
+        }
+      },
+      "required": [
+        "form_id"
+      ],
+      "title": "ActiveFormState",
+      "type": "object"
+    },
+    "CapacityRule": {
+      "additionalProperties": false,
+      "description": "Capacity constraints for a root character inventory or nested container item.",
+      "properties": {
+        "grid_height": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Grid Height",
+          "type": "integer"
+        },
+        "grid_width": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Grid Width",
+          "type": "integer"
+        },
+        "load_tiers": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Load Tiers",
+          "type": "object"
+        },
+        "max_slots": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Slots"
+        },
+        "max_weight": {
+          "anyOf": [
+            {
+              "minimum": 0.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Weight"
+        },
+        "max_weight_formula": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Max Weight Formula"
+        },
+        "mode": {
+          "default": "unlimited",
+          "enum": [
+            "weight",
+            "slots",
+            "grid_2d",
+            "abstract_load",
+            "unlimited"
+          ],
+          "title": "Mode",
+          "type": "string"
+        },
+        "selected_load_tier": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Selected Load Tier"
+        },
+        "weightless_children": {
+          "default": false,
+          "title": "Weightless Children",
+          "type": "boolean"
+        }
+      },
+      "title": "CapacityRule",
+      "type": "object"
+    },
+    "DisguisePreset": {
+      "additionalProperties": false,
+      "description": "Saved named persona bundle linking alias, tags, outfit preset, kit items & timing.",
+      "properties": {
+        "alias_id": {
+          "minLength": 1,
+          "title": "Alias Id",
+          "type": "string"
+        },
+        "disguise_source": {
+          "default": "kit",
+          "enum": [
+            "apparel",
+            "kit",
+            "form",
+            "magical",
+            "digital"
+          ],
+          "title": "Disguise Source",
+          "type": "string"
+        },
+        "don_action_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Don Action Id"
+        },
+        "don_duration_seconds": {
+          "anyOf": [
+            {
+              "minimum": 0,
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Don Duration Seconds"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "outfit_preset_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Outfit Preset Id"
+        },
+        "portrait_override_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Portrait Override Ref"
+        },
+        "presented_name": {
+          "minLength": 1,
+          "title": "Presented Name",
+          "type": "string"
+        },
+        "presented_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Presented Tags",
+          "type": "array"
+        },
+        "preset_id": {
+          "minLength": 1,
+          "title": "Preset Id",
+          "type": "string"
+        },
+        "required_item_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Item Ids",
+          "type": "array"
+        },
+        "token_override_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Override Ref"
+        },
+        "voice_disguised": {
+          "default": false,
+          "title": "Voice Disguised",
+          "type": "boolean"
+        },
+        "voice_modulator_profile_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Voice Modulator Profile Id"
+        }
+      },
+      "required": [
+        "preset_id",
+        "label",
+        "alias_id",
+        "presented_name"
+      ],
+      "title": "DisguisePreset",
+      "type": "object"
+    },
+    "EntityState": {
+      "additionalProperties": false,
+      "description": "Authoritative event-sourced state of a single character, creature, or object.",
+      "properties": {
+        "active_disguise": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActiveDisguiseState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "active_form": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/ActiveFormState"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "aura_modifiers": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "title": "Aura Modifiers",
+          "type": "object"
+        },
+        "available_forms": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Available Forms",
+          "type": "array"
+        },
+        "base_properties": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Base Properties",
+          "type": "object"
+        },
+        "conditions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ActiveCondition"
+          },
+          "title": "Conditions",
+          "type": "object"
+        },
+        "disguise_presets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/DisguisePreset"
+          },
+          "title": "Disguise Presets",
+          "type": "object"
+        },
+        "entity_id": {
+          "minLength": 1,
+          "title": "Entity Id",
+          "type": "string"
+        },
+        "granted_actions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Granted Actions",
+          "type": "array"
+        },
+        "is_player_controlled": {
+          "default": false,
+          "title": "Is Player Controlled",
+          "type": "boolean"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "pools": {
+          "additionalProperties": {
+            "type": "integer"
+          },
+          "title": "Pools",
+          "type": "object"
+        },
+        "stealth_score": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stealth Score"
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        }
+      },
+      "required": [
+        "entity_id",
+        "name"
+      ],
+      "title": "EntityState",
+      "type": "object"
+    },
+    "GridPlacement": {
+      "additionalProperties": false,
+      "description": "Top-left 2D cell coordinate inside a grid_2d container.",
+      "properties": {
+        "rotated": {
+          "default": false,
+          "title": "Rotated",
+          "type": "boolean"
+        },
+        "x": {
+          "minimum": 0,
+          "title": "X",
+          "type": "integer"
+        },
+        "y": {
+          "minimum": 0,
+          "title": "Y",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "x",
+        "y"
+      ],
+      "title": "GridPlacement",
+      "type": "object"
+    },
+    "InventoryGraphState": {
+      "additionalProperties": false,
+      "description": "Composable container graph plus universal anatomical apparel/equipment stacking.",
+      "properties": {
+        "attachment_nodes": {
+          "default": [
+            "main_hand",
+            "off_hand",
+            "utility_1",
+            "backpack"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Attachment Nodes",
+          "type": "array"
+        },
+        "attachments": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Attachments",
+          "type": "object"
+        },
+        "body_locations": {
+          "default": [
+            "head",
+            "face",
+            "neck",
+            "shoulders",
+            "torso",
+            "left_arm",
+            "right_arm",
+            "hands",
+            "waist",
+            "legs",
+            "feet"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Body Locations",
+          "type": "array"
+        },
+        "cosmetic_transmog_enabled": {
+          "default": false,
+          "title": "Cosmetic Transmog Enabled",
+          "type": "boolean"
+        },
+        "grid_placements": {
+          "additionalProperties": {
+            "$ref": "#/$defs/GridPlacement"
+          },
+          "title": "Grid Placements",
+          "type": "object"
+        },
+        "items": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ItemNode"
+          },
+          "title": "Items",
+          "type": "object"
+        },
+        "layer_order": {
+          "default": [
+            "base_undergarment",
+            "inner_clothing",
+            "mid_layer",
+            "protective_armor",
+            "outer_garment",
+            "accessory_and_cosmetic"
+          ],
+          "items": {
+            "type": "string"
+          },
+          "title": "Layer Order",
+          "type": "array"
+        },
+        "layering_mode": {
+          "default": "abstract_slots",
+          "enum": [
+            "abstract_slots",
+            "anatomical_layered"
+          ],
+          "title": "Layering Mode",
+          "type": "string"
+        },
+        "outfit_presets": {
+          "additionalProperties": {
+            "$ref": "#/$defs/OutfitPreset"
+          },
+          "title": "Outfit Presets",
+          "type": "object"
+        },
+        "parent_container": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Parent Container",
+          "type": "object"
+        },
+        "root_capacity": {
+          "$ref": "#/$defs/CapacityRule"
+        },
+        "transmog_overrides": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Transmog Overrides",
+          "type": "object"
+        },
+        "worn_items": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Worn Items",
+          "type": "array"
+        }
+      },
+      "title": "InventoryGraphState",
+      "type": "object"
+    },
+    "ItemNode": {
+      "additionalProperties": false,
+      "description": "Unified item, wearable garment/armor, attachment, or container node.",
+      "properties": {
+        "attachable_nodes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Attachable Nodes",
+          "type": "array"
+        },
+        "aura_active_when": {
+          "default": "equipped",
+          "enum": [
+            "equipped",
+            "carried"
+          ],
+          "title": "Aura Active When",
+          "type": "string"
+        },
+        "concealable": {
+          "default": false,
+          "title": "Concealable",
+          "type": "boolean"
+        },
+        "container_capacity": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/CapacityRule"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        },
+        "granted_actions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Granted Actions",
+          "type": "array"
+        },
+        "grid_height": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Grid Height",
+          "type": "integer"
+        },
+        "grid_width": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Grid Width",
+          "type": "integer"
+        },
+        "item_id": {
+          "minLength": 1,
+          "title": "Item Id",
+          "type": "string"
+        },
+        "load_cost": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Load Cost",
+          "type": "integer"
+        },
+        "name": {
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "origin_jurisdiction_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Origin Jurisdiction Id"
+        },
+        "owner_entity_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Owner Entity Id"
+        },
+        "passive_aura_modifiers": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              }
+            ]
+          },
+          "title": "Passive Aura Modifiers",
+          "type": "object"
+        },
+        "provenance_state": {
+          "default": "legitimate",
+          "enum": [
+            "legitimate",
+            "stolen",
+            "planted",
+            "contraband"
+          ],
+          "title": "Provenance State",
+          "type": "string"
+        },
+        "quantity": {
+          "default": 1,
+          "minimum": 1,
+          "title": "Quantity",
+          "type": "integer"
+        },
+        "slot_accessibility": {
+          "default": "pouched",
+          "enum": [
+            "open",
+            "pouched",
+            "worn_secure",
+            "concealed"
+          ],
+          "title": "Slot Accessibility",
+          "type": "string"
+        },
+        "slot_size": {
+          "default": 1,
+          "minimum": 0,
+          "title": "Slot Size",
+          "type": "integer"
+        },
+        "stolen_from_entity_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stolen From Entity Id"
+        },
+        "tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Tags",
+          "type": "array"
+        },
+        "template_id": {
+          "minLength": 1,
+          "title": "Template Id",
+          "type": "string"
+        },
+        "unit_weight": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Unit Weight",
+          "type": "number"
+        },
+        "wearable": {
+          "anyOf": [
+            {
+              "$ref": "#/$defs/WearableLayerSpec"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null
+        }
+      },
+      "required": [
+        "item_id",
+        "template_id",
+        "name"
+      ],
+      "title": "ItemNode",
+      "type": "object"
+    },
+    "OutfitPreset": {
+      "additionalProperties": false,
+      "description": "Saved named apparel and equipped loadout snapshot.",
+      "properties": {
+        "equipped_attachments": {
+          "additionalProperties": {
+            "type": "string"
+          },
+          "title": "Equipped Attachments",
+          "type": "object"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "preset_id": {
+          "minLength": 1,
+          "title": "Preset Id",
+          "type": "string"
+        },
+        "worn_item_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Worn Item Ids",
+          "type": "array"
+        }
+      },
+      "required": [
+        "preset_id",
+        "label"
+      ],
+      "title": "OutfitPreset",
+      "type": "object"
+    },
+    "PackageManifest": {
+      "additionalProperties": false,
+      "description": "Authoritative metadata header for portable Meddah archives.",
+      "properties": {
+        "authors": {
+          "default": [],
+          "description": "Package authors or maintainers.",
+          "items": {
+            "type": "string"
+          },
+          "title": "Authors",
+          "type": "array"
+        },
+        "description": {
+          "default": "",
+          "description": "Optional short description of the package contents.",
+          "title": "Description",
+          "type": "string"
+        },
+        "license": {
+          "default": "All Rights Reserved",
+          "description": "Creator license identifier for this user data package.",
+          "title": "License",
+          "type": "string"
+        },
+        "name": {
+          "description": "Human-readable package display name.",
+          "minLength": 1,
+          "title": "Name",
+          "type": "string"
+        },
+        "package_id": {
+          "description": "Stable slug identifier for the packaged resource.",
+          "minLength": 1,
+          "title": "Package Id",
+          "type": "string"
+        },
+        "package_type": {
+          "description": "Archive kind (.rpgrules, .rpgworld, .rpgcampaign, etc.).",
+          "enum": [
+            "ruleset",
+            "world",
+            "campaign",
+            "character",
+            "tileset",
+            "theme",
+            "profile",
+            "competition"
+          ],
+          "title": "Package Type",
+          "type": "string"
+        },
+        "ruleset_hash": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "description": "Optional SHA-256 hash of the bound source ruleset schema.",
+          "title": "Ruleset Hash"
+        },
+        "schema_version": {
+          "default": "0.1.0",
+          "description": "Semantic version of the package archive format.",
+          "title": "Schema Version",
+          "type": "string"
+        },
+        "version": {
+          "description": "Creator-assigned semantic version of this package.",
+          "minLength": 1,
+          "title": "Version",
+          "type": "string"
+        }
+      },
+      "required": [
+        "package_type",
+        "package_id",
+        "name",
+        "version"
+      ],
+      "title": "PackageManifest",
+      "type": "object"
+    },
+    "WearableLayerSpec": {
+      "additionalProperties": false,
+      "description": "Anatomical coverage and stacking semantics for clothing, cosmetics, gear, or armor.",
+      "properties": {
+        "appearance_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Appearance Tags",
+          "type": "array"
+        },
+        "climate_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Climate Tags",
+          "type": "array"
+        },
+        "conceals_inner_layers": {
+          "default": false,
+          "title": "Conceals Inner Layers",
+          "type": "boolean"
+        },
+        "covered_locations": {
+          "items": {
+            "type": "string"
+          },
+          "minItems": 1,
+          "title": "Covered Locations",
+          "type": "array"
+        },
+        "doff_action_cost": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Doff Action Cost",
+          "type": "integer"
+        },
+        "don_action_cost": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Don Action Cost",
+          "type": "integer"
+        },
+        "is_cosmetic_transmog": {
+          "default": false,
+          "title": "Is Cosmetic Transmog",
+          "type": "boolean"
+        },
+        "layer_id": {
+          "minLength": 1,
+          "title": "Layer Id",
+          "type": "string"
+        },
+        "mitigation_value": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            }
+          ],
+          "default": 0,
+          "title": "Mitigation Value"
+        }
+      },
+      "required": [
+        "layer_id",
+        "covered_locations"
+      ],
+      "title": "WearableLayerSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Self-contained `.rpgcharacter` archive payload preserving sheet, gear & history.",
+  "properties": {
+    "advancement_history": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Advancement History",
+      "type": "array"
+    },
+    "biography": {
+      "default": "",
+      "title": "Biography",
+      "type": "string"
+    },
+    "character_id": {
+      "minLength": 1,
+      "title": "Character Id",
+      "type": "string"
+    },
+    "entity": {
+      "$ref": "#/$defs/EntityState"
+    },
+    "inventory": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InventoryGraphState"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "name": {
+      "minLength": 1,
+      "title": "Name",
+      "type": "string"
+    },
+    "package_manifest": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/PackageManifest"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "portrait_ref": {
+      "default": "",
+      "title": "Portrait Ref",
+      "type": "string"
+    },
+    "source_ruleset_hash": {
+      "minLength": 1,
+      "title": "Source Ruleset Hash",
+      "type": "string"
+    },
+    "source_ruleset_id": {
+      "minLength": 1,
+      "title": "Source Ruleset Id",
+      "type": "string"
+    }
+  },
+  "required": [
+    "character_id",
+    "name",
+    "source_ruleset_id",
+    "source_ruleset_hash",
+    "entity"
+  ],
+  "title": "PortableCharacterPayload",
+  "type": "object"
+}

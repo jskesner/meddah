@@ -1,0 +1,119 @@
+{
+  "additionalProperties": false,
+  "description": "Single non-replayable provider usage record stored separately from events.",
+  "properties": {
+    "cached_tokens": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Cached Tokens",
+      "type": "integer"
+    },
+    "campaign_id": {
+      "minLength": 1,
+      "title": "Campaign Id",
+      "type": "string"
+    },
+    "category": {
+      "enum": [
+        "llm",
+        "image",
+        "tts"
+      ],
+      "title": "Category",
+      "type": "string"
+    },
+    "completion_tokens": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Completion Tokens",
+      "type": "integer"
+    },
+    "created_at_iso": {
+      "minLength": 1,
+      "title": "Created At Iso",
+      "type": "string"
+    },
+    "day_iso": {
+      "minLength": 1,
+      "title": "Day Iso",
+      "type": "string"
+    },
+    "entry_id": {
+      "minLength": 1,
+      "title": "Entry Id",
+      "type": "string"
+    },
+    "estimated_cost_usd": {
+      "default": 0.0,
+      "minimum": 0.0,
+      "title": "Estimated Cost Usd",
+      "type": "number"
+    },
+    "images_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Images Count",
+      "type": "integer"
+    },
+    "latency_ms": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Latency Ms",
+      "type": "integer"
+    },
+    "model": {
+      "minLength": 1,
+      "title": "Model",
+      "type": "string"
+    },
+    "prompt_tokens": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Prompt Tokens",
+      "type": "integer"
+    },
+    "provider": {
+      "minLength": 1,
+      "title": "Provider",
+      "type": "string"
+    },
+    "session_id": {
+      "default": "default",
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "task_id": {
+      "minLength": 1,
+      "title": "Task Id",
+      "type": "string"
+    },
+    "token_source": {
+      "default": "provider",
+      "enum": [
+        "provider",
+        "estimated"
+      ],
+      "title": "Token Source",
+      "type": "string"
+    },
+    "tts_chars": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Tts Chars",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "entry_id",
+    "campaign_id",
+    "provider",
+    "model",
+    "category",
+    "task_id",
+    "day_iso",
+    "created_at_iso"
+  ],
+  "title": "UsageLedgerEntry",
+  "type": "object"
+}
