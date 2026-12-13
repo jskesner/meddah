@@ -204,6 +204,7 @@ def _check_ast_self_target_refs(
             "disguise_quality",
             "stealth_score",
             "granted_actions",
+            "equipped",
         }
     )
     for ref in refs:

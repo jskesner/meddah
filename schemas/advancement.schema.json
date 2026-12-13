@@ -339,6 +339,15 @@
           ],
           "default": null,
           "title": "Wild Die Sides"
+        },
+        "zero_pool_mode": {
+          "default": "empty",
+          "enum": [
+            "empty",
+            "roll_two_take_lowest"
+          ],
+          "title": "Zero Pool Mode",
+          "type": "string"
         }
       },
       "title": "RandomizerSpec",

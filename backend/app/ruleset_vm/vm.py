@@ -26,9 +26,15 @@ from app.ruleset_vm.inventory_graph import (
     ProvenanceState,
     apply_outfit_preset,
     set_item_provenance,
+    sync_inventory_auras_to_entity,
     transfer_item_between_graphs,
 )
-from app.ruleset_vm.randomizers import DeckRuntimeState, RollResult, resolve_randomizer
+from app.ruleset_vm.randomizers import (
+    DeckRuntimeState,
+    RollResult,
+    evaluate_dice_formula,
+    resolve_randomizer,
+)
 from app.ruleset_vm.reaction_window import (
     ReactionWindowState,
     open_reaction_window,
@@ -196,6 +202,7 @@ class EntityState(BaseModel):
     tags: tuple[str, ...] = ()
     aura_modifiers: dict[str, int | float] = Field(default_factory=dict)
     granted_actions: tuple[str, ...] = ()
+    equipped_slots: dict[str, dict[str, ScalarValue]] = Field(default_factory=dict)
     available_forms: tuple[str, ...] = ()
     active_form: ActiveFormState | None = None
     active_disguise: ActiveDisguiseState | None = None
@@ -224,6 +231,7 @@ class ComputedEntityView(BaseModel):
     disguise_quality: int | float | None = None
     stealth_score: int | float | None = None
     granted_actions: tuple[str, ...] = ()
+    equipped_slots: dict[str, dict[str, ScalarValue]] = Field(default_factory=dict)
 
     def to_eval_context(self) -> dict[str, object]:
         """Convert entity view into AST formula evaluation dict."""
@@ -242,6 +250,7 @@ class ComputedEntityView(BaseModel):
             "disguise_quality": self.disguise_quality,
             "stealth_score": self.stealth_score,
             "granted_actions": list(self.granted_actions),
+            "equipped": dict(self.equipped_slots),
         }
         for prop_key, prop_val in self.properties.items():
             ctx[prop_key] = prop_val
@@ -270,6 +279,7 @@ VmEventType = Literal[
     "STEALTH_SCORE_UPDATED",
     "ITEM_TRANSFERRED",
     "ITEM_PROVENANCE_CHANGED",
+    "INVENTORY_EQUIPPED",
     "MISSING_NOTICE_TICKED",
     "COVERT_POLICY_UPDATED",
     "TIMED_ACTIVITY_UPDATED",
@@ -421,6 +431,7 @@ def compute_entity_view(ruleset: RulesetSchema, entity: EntityState) -> Computed
             "presented_name": presented_name,
             "disguise_quality": disguise_quality,
             "stealth_score": stealth_score,
+            "equipped": dict(entity.equipped_slots),
         }
         ctx.update(cur_props)
         for pool_k, pool_v in eff_pools.items():
@@ -526,6 +537,7 @@ def compute_entity_view(ruleset: RulesetSchema, entity: EntityState) -> Computed
         disguise_quality=disguise_quality,
         stealth_score=stealth_score,
         granted_actions=eff_actions,
+        equipped_slots=dict(entity.equipped_slots),
     )
 
 
@@ -1105,6 +1117,24 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
             }
         )
 
+    if event.event_type == "INVENTORY_EQUIPPED":
+        entity_id = str(payload["entity_id"])
+        next_inv = InventoryGraphState.model_validate(payload["inventory"])
+        next_invs = dict(state.entity_inventories)
+        next_invs[entity_id] = next_inv
+        updated_entities = dict(state.entities)
+        if entity_id in updated_entities:
+            updated_entities[entity_id] = sync_inventory_auras_to_entity(
+                updated_entities[entity_id], next_inv
+            )
+        return state.model_copy(
+            update={
+                "entities": updated_entities,
+                "entity_inventories": next_invs,
+                "event_seq": next_seq,
+            }
+        )
+
     # ACTION_EXECUTED serves as an immutable audit marker in the event stream
     _ = ruleset
     return state.model_copy(update={"event_seq": next_seq})
@@ -1314,6 +1344,38 @@ def _fire_form_reverted_hooks(
     )
 
 
+def _evaluate_effect_formula(
+    ruleset: RulesetSchema,
+    state: SceneState,
+    expr: str,
+    eval_ctx: dict[str, object],
+    *,
+    actor_id: str,
+    pending_events: list[VmEvent],
+) -> tuple[object, SceneState]:
+    """Evaluate an EffectSpec formula with deterministic roll() support synced to events."""
+    seed_default = next(iter(state.rng_streams.values())).seed if state.rng_streams else "scene"
+    rng_reg = SceneRngRegistry(seed_default, state.rng_streams)
+    eff_rng = rng_reg.stream("effects")
+    pos_before = eff_rng.position
+
+    def _roll(formula_str: str) -> int | float:
+        return evaluate_dice_formula(formula_str, eff_rng, eval_ctx)[2]
+
+    val = evaluate_formula(expr, eval_ctx, roll_fn=_roll)
+    cur_state = state
+    if eff_rng.position > pos_before:
+        rng_evt = VmEvent(
+            event_id=_next_event_id(cur_state, 0),
+            event_type="RNG_ADVANCED",
+            actor_id=actor_id,
+            payload={"stream_state": eff_rng.snapshot().model_dump(mode="json")},
+        )
+        pending_events.append(rng_evt)
+        cur_state = apply_event(ruleset, cur_state, rng_evt)
+    return val, cur_state
+
+
 def _resolve_effect_events(
     ruleset: RulesetSchema,
     state: SceneState,
@@ -1336,7 +1398,15 @@ def _resolve_effect_events(
     if effect.kind == "modify_pool":
         if scope_entity_id is None or scope_entity_id not in state.entities:
             return state
-        delta = _as_int_value(evaluate_formula(effect.formula, eval_ctx), "modify_pool delta")
+        raw_delta, state = _evaluate_effect_formula(
+            ruleset,
+            state,
+            effect.formula,
+            eval_ctx,
+            actor_id=event_actor,
+            pending_events=pending_events,
+        )
+        delta = _as_int_value(raw_delta, "modify_pool delta")
         ent = state.entities[scope_entity_id]
         form_def = ruleset.forms.get(ent.active_form.form_id) if ent.active_form else None
         policy: FormPoolSpec | None = (
@@ -1478,7 +1548,15 @@ def _resolve_effect_events(
     if effect.kind == "set_property":
         if scope_entity_id is None or scope_entity_id not in state.entities:
             return state
-        new_val = _as_scalar_value(evaluate_formula(effect.formula, eval_ctx), "set_property value")
+        raw_prop, state = _evaluate_effect_formula(
+            ruleset,
+            state,
+            effect.formula,
+            eval_ctx,
+            actor_id=event_actor,
+            pending_events=pending_events,
+        )
+        new_val = _as_scalar_value(raw_prop, "set_property value")
         evt = VmEvent(
             event_id=_next_event_id(state, 0),
             event_type="PROPERTY_SET",
@@ -1973,7 +2051,15 @@ def _resolve_effect_events(
         return apply_event(ruleset, state, evt)
 
     if effect.kind == "advance_clock":
-        delta = _as_int_value(evaluate_formula(effect.formula, eval_ctx), "clock delta")
+        raw_clk, state = _evaluate_effect_formula(
+            ruleset,
+            state,
+            effect.formula,
+            eval_ctx,
+            actor_id=event_actor,
+            pending_events=pending_events,
+        )
+        delta = _as_int_value(raw_clk, "clock delta")
         new_val = max(0, state.clocks.get(effect.target_key, 0) + delta)
         evt = VmEvent(
             event_id=_next_event_id(state, 0),
@@ -2304,6 +2390,10 @@ def execute_action(
                 "hits": roll_result.hits if roll_result.hits is not None else 0,
                 "heads": roll_result.heads_count if roll_result.heads_count is not None else 0,
                 "tails": roll_result.tails_count if roll_result.tails_count is not None else 0,
+                "raw_min": min(roll_result.raw_rolls) if roll_result.raw_rolls else 0,
+                "raw_max": max(roll_result.raw_rolls) if roll_result.raw_rolls else 0,
+                "kept_min": min(roll_result.kept_rolls) if roll_result.kept_rolls else 0,
+                "kept_max": max(roll_result.kept_rolls) if roll_result.kept_rolls else 0,
                 "symbols": roll_result.symbols,
                 "is_glitch": roll_result.is_glitch,
                 "tier_id": roll_result.tier_id,

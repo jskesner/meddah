@@ -4,19 +4,26 @@
     "tiers": [
       {
         "tier": 1,
-        "xp_required": 0
+        "xp_required": 0,
+        "property_bonuses": {
+          "level": 0
+        },
+        "pool_max_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "tier_1_novice"
+        ]
       },
       {
         "tier": 2,
         "xp_required": 300,
         "property_bonuses": {
-          "con_score": 0
+          "level": 1
         },
         "pool_max_bonuses": {
-          "vitality": 6,
-          "hit_dice": 1,
-          "spell_slots_1": 1
+          "hp": 6
         },
+        "granted_actions": [],
         "granted_tags": [
           "tier_2_veteran"
         ]
@@ -25,28 +32,179 @@
         "tier": 3,
         "xp_required": 900,
         "property_bonuses": {
-          "proficiency": 1
+          "level": 1
         },
         "pool_max_bonuses": {
-          "vitality": 6,
-          "hit_dice": 1,
+          "hp": 6,
           "spell_slots_1": 1
         },
+        "granted_actions": [],
         "granted_tags": [
-          "tier_3_champion"
+          "tier_3_archetype"
+        ]
+      },
+      {
+        "tier": 4,
+        "xp_required": 2700,
+        "property_bonuses": {
+          "level": 1,
+          "str_score": 2
+        },
+        "pool_max_bonuses": {
+          "hp": 6
+        },
+        "granted_actions": [],
+        "granted_tags": [
+          "tier_4_asi"
+        ]
+      },
+      {
+        "tier": 5,
+        "xp_required": 6500,
+        "property_bonuses": {
+          "level": 1
+        },
+        "pool_max_bonuses": {
+          "hp": 6
+        },
+        "granted_actions": [],
+        "granted_tags": [
+          "tier_5_extra_attack"
         ]
       }
     ],
     "archetype_options": [
       {
         "option_id": "battle_master",
-        "label": "Tactical Master",
-        "requires": "has_tag(@self, 'martial_training')",
+        "label": "Battle Master",
+        "requires": "has_tag(@self, 'class:fighter')",
         "property_bonuses": {
           "str_score": 1
         },
+        "granted_actions": [],
         "granted_tags": [
+          "subclass:battle_master",
           "maneuver_dice"
+        ]
+      },
+      {
+        "option_id": "berserker",
+        "label": "Berserker",
+        "requires": "has_tag(@self, 'class:barbarian')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:berserker"
+        ]
+      },
+      {
+        "option_id": "lore",
+        "label": "Lore",
+        "requires": "has_tag(@self, 'class:bard')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:lore"
+        ]
+      },
+      {
+        "option_id": "life",
+        "label": "Life",
+        "requires": "has_tag(@self, 'class:cleric')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:life"
+        ]
+      },
+      {
+        "option_id": "land",
+        "label": "Land",
+        "requires": "has_tag(@self, 'class:druid')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:land"
+        ]
+      },
+      {
+        "option_id": "champion",
+        "label": "Champion",
+        "requires": "has_tag(@self, 'class:fighter')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:champion"
+        ]
+      },
+      {
+        "option_id": "open-hand",
+        "label": "Open Hand",
+        "requires": "has_tag(@self, 'class:monk')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:open-hand"
+        ]
+      },
+      {
+        "option_id": "devotion",
+        "label": "Devotion",
+        "requires": "has_tag(@self, 'class:paladin')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:devotion"
+        ]
+      },
+      {
+        "option_id": "hunter",
+        "label": "Hunter",
+        "requires": "has_tag(@self, 'class:ranger')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:hunter"
+        ]
+      },
+      {
+        "option_id": "thief",
+        "label": "Thief",
+        "requires": "has_tag(@self, 'class:rogue')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:thief"
+        ]
+      },
+      {
+        "option_id": "draconic",
+        "label": "Draconic",
+        "requires": "has_tag(@self, 'class:sorcerer')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:draconic"
+        ]
+      },
+      {
+        "option_id": "fiend",
+        "label": "Fiend",
+        "requires": "has_tag(@self, 'class:warlock')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:fiend"
+        ]
+      },
+      {
+        "option_id": "evocation",
+        "label": "Evocation",
+        "requires": "has_tag(@self, 'class:wizard')",
+        "property_bonuses": {},
+        "granted_actions": [],
+        "granted_tags": [
+          "subclass:evocation"
         ]
       }
     ]

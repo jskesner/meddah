@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
-from app.ruleset_vm.ast_evaluator import evaluate_formula
+from app.ruleset_vm.ast_evaluator import ScalarValue, evaluate_formula
 
 if TYPE_CHECKING:
     from app.ruleset_vm.vm import EntityState
@@ -62,6 +62,10 @@ def _empty_item_dict() -> dict[str, ItemNode]:
 
 
 def _empty_preset_dict() -> dict[str, OutfitPreset]:
+    return {}
+
+
+def _empty_scalar_dict() -> dict[str, ScalarValue]:
     return {}
 
 
@@ -129,6 +133,7 @@ class ItemNode(BaseModel):
     wearable: WearableLayerSpec | None = None
     container_capacity: CapacityRule | None = None
     passive_aura_modifiers: dict[str, int | float] = Field(default_factory=_empty_aura_dict)
+    item_stats: dict[str, ScalarValue] = Field(default_factory=_empty_scalar_dict)
     aura_active_when: Literal["equipped", "carried"] = "equipped"
     granted_actions: tuple[str, ...] = ()
     tags: tuple[str, ...] = ()
@@ -721,16 +726,49 @@ def compute_active_auras(
     return modifiers, tuple(sorted(actions))
 
 
+def compute_equipped_slots(
+    graph: InventoryGraphState,
+) -> dict[str, dict[str, ScalarValue]]:
+    """Build read-only equipped slot stat map exposed to formulas as @self.equipped.<slot>."""
+
+    def _slot_payload(item: ItemNode) -> dict[str, ScalarValue]:
+        payload: dict[str, ScalarValue] = dict(item.item_stats)
+        payload["item_id"] = item.item_id
+        payload["template_id"] = item.template_id
+        payload["name"] = item.name
+        payload["mitigation_value"] = item.wearable.mitigation_value if item.wearable else 0
+        return payload
+
+    slots: dict[str, dict[str, ScalarValue]] = {}
+    for slot_id in sorted(graph.attachments):
+        item_id = graph.attachments[slot_id]
+        item = graph.items.get(item_id)
+        if item is not None:
+            slots[slot_id] = _slot_payload(item)
+
+    for item_id in graph.worn_items:
+        item = graph.items.get(item_id)
+        if item is None:
+            continue
+        payload = _slot_payload(item)
+        if item.wearable and item.wearable.covered_locations:
+            slots[item.wearable.covered_locations[0]] = payload
+        if (item.wearable and item.wearable.mitigation_value > 0) or ("armor" in item.tags):
+            slots["worn_armor"] = payload
+    return slots
+
+
 def sync_inventory_auras_to_entity(
     entity: EntityState,
     graph: InventoryGraphState,
 ) -> EntityState:
-    """Return updated EntityState carrying active item passive auras & granted actions."""
+    """Return updated EntityState carrying active item passive auras, stats & granted actions."""
     aura_mods, granted = compute_active_auras(graph)
     return entity.model_copy(
         update={
             "aura_modifiers": aura_mods,
             "granted_actions": granted,
+            "equipped_slots": compute_equipped_slots(graph),
         }
     )
 

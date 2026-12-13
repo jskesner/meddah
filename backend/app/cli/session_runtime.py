@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal, cast
@@ -469,7 +470,7 @@ class SessionRuntime:
     def _seed_compendium(self) -> None:
         from app.ingestion.models import CompendiumEntry, SourceCitation
 
-        entries = [
+        entries: list[CompendiumEntry] = [
             CompendiumEntry(
                 entry_id=f"act_{act.action_id}",
                 category="action",
@@ -484,6 +485,24 @@ class SessionRuntime:
             )
             for act in self.engine.ruleset.actions.values()
         ]
+        comp_candidates: list[Path] = []
+        if self.engine.campaign.ruleset_path:
+            comp_candidates.append(
+                Path(self.engine.campaign.ruleset_path).parent / "compendium.json"
+            )
+        comp_candidates.append(
+            Path(__file__).resolve().parents[3]
+            / "sample_rulesets"
+            / "showcase"
+            / self.engine.ruleset.manifest.package_id
+            / "compendium.json"
+        )
+        for comp_path in comp_candidates:
+            if comp_path.is_file():
+                raw_payload = json.loads(comp_path.read_text(encoding="utf-8"))
+                if isinstance(raw_payload, list):
+                    entries.extend(CompendiumEntry.model_validate(item) for item in raw_payload)
+                break
         if entries:
             self.compendium_index.upsert_entries(entries)
 

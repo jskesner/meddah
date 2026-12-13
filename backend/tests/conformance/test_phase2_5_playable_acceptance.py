@@ -106,6 +106,7 @@ SHOWCASE_ACTION_SCRIPT_BY_RULESET: dict[str, tuple[str, ...]] = {
         "search vent_grate",
         "north",
         "search dynamo_junction",
+        "search dynamo_junction",
         "use infiltrate_action",
         "use clear_stress_downtime",
         "clocks",

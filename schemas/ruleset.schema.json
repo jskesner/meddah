@@ -465,6 +465,13 @@
           "title": "Initiative Formula",
           "type": "string"
         },
+        "recovery_tiers": {
+          "additionalProperties": {
+            "$ref": "#/$defs/RecoveryTierSpec"
+          },
+          "title": "Recovery Tiers",
+          "type": "object"
+        },
         "turn_pool_resets": {
           "default": [],
           "items": {
@@ -1084,9 +1091,71 @@
           ],
           "default": null,
           "title": "Wild Die Sides"
+        },
+        "zero_pool_mode": {
+          "default": "empty",
+          "enum": [
+            "empty",
+            "roll_two_take_lowest"
+          ],
+          "title": "Zero Pool Mode",
+          "type": "string"
         }
       },
       "title": "RandomizerSpec",
+      "type": "object"
+    },
+    "RecoveryTierSpec": {
+      "additionalProperties": false,
+      "description": "Declarative ruleset rest or recovery cadence tier.",
+      "properties": {
+        "clears_non_persistent_conditions": {
+          "default": false,
+          "title": "Clears Non Persistent Conditions",
+          "type": "boolean"
+        },
+        "duration_seconds": {
+          "default": 300,
+          "minimum": 0,
+          "title": "Duration Seconds",
+          "type": "integer"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "optional_action_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Optional Action Id"
+        },
+        "resets_pools_matching": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Resets Pools Matching",
+          "type": "array"
+        },
+        "tier_id": {
+          "minLength": 1,
+          "title": "Tier Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "tier_id",
+        "label"
+      ],
+      "title": "RecoveryTierSpec",
       "type": "object"
     },
     "ResolutionMechanicBlock": {

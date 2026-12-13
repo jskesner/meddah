@@ -183,6 +183,29 @@
           "title": "Item Id",
           "type": "string"
         },
+        "item_stats": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Item Stats",
+          "type": "object"
+        },
         "load_cost": {
           "default": 0,
           "minimum": 0,

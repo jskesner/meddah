@@ -6,7 +6,7 @@ import json
 import re
 import stat
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path, PurePosixPath
 from typing import Literal, cast
 
@@ -16,6 +16,8 @@ from pydantic import BaseModel, ValidationError
 from app.ingestion.document_parser import DocumentParseError, parse_document_file
 from app.ingestion.models import (
     BlockCategory,
+    CompendiumCategory,
+    CompendiumEntry,
     DiffStatus,
     ExtractedTable,
     IngestionStagingJob,
@@ -927,3 +929,239 @@ def ingest_document_deterministically(
         proposals=tuple(final_proposals),
         warnings=tuple(warnings),
     )
+
+
+def _flatten_catalog_value(value: object) -> str:
+    """Convert nested scalar, sequence, or mapping values into deterministic prose."""
+    if value is None:
+        return ""
+    if isinstance(value, (str, int, float, bool)):
+        return str(value).strip()
+    if isinstance(value, list):
+        parts = [_flatten_catalog_value(item) for item in value]
+        return "\n".join(part for part in parts if part)
+    if isinstance(value, Mapping):
+        if "name" in value and isinstance(value["name"], str):
+            return value["name"].strip()
+        if "index" in value and isinstance(value["index"], str):
+            return value["index"].strip()
+        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+    return str(value).strip()
+
+
+def _flatten_structured_field(value: object) -> str:
+    """Convert structured record attributes into compact single-string field summaries."""
+    if value is None:
+        return ""
+    if isinstance(value, (str, int, float, bool)):
+        return str(value).strip()
+    if isinstance(value, list):
+        items = [_flatten_structured_field(item) for item in value]
+        return ", ".join(item for item in items if item)
+    if isinstance(value, Mapping):
+        if "name" in value and isinstance(value["name"], str):
+            return value["name"].strip()
+        return json.dumps(value, sort_keys=True, ensure_ascii=False)
+    return str(value).strip()
+
+
+def ingest_catalog_records(
+    records: Sequence[Mapping[str, object]],
+    *,
+    category: CompendiumCategory,
+    source_name: str,
+    source_kind: SourceKind = "json",
+    source_url: str | None = None,
+    id_field: str = "index",
+    title_field: str = "name",
+    body_fields: Sequence[str] = ("desc", "description"),
+    structured_keys: Sequence[str] = (),
+    tags: Sequence[str] = (),
+) -> list[CompendiumEntry]:
+    """Deterministically normalize structured catalog records into CompendiumEntry models."""
+    entries: list[CompendiumEntry] = []
+    seen_ids: dict[str, int] = {}
+    base_tags = tuple(dict.fromkeys([*(t.strip().lower() for t in tags if t.strip()), category]))
+
+    for idx, rec in enumerate(records, start=1):
+        raw_title = _flatten_catalog_value(rec.get(title_field))
+        raw_id = _flatten_catalog_value(rec.get(id_field)) or raw_title or f"entry_{idx}"
+        anchor = slugify_anchor(raw_id)
+        title = raw_title or raw_id
+        candidate_id = f"{category}_{anchor.replace('-', '_')}"
+        count = seen_ids.get(candidate_id, 0) + 1
+        seen_ids[candidate_id] = count
+        entry_id = candidate_id if count == 1 else f"{candidate_id}_{count}"
+
+        structured_fields: dict[str, str] = {}
+        for skey in structured_keys:
+            if skey in rec and rec[skey] is not None:
+                flat = _flatten_structured_field(rec[skey])
+                if flat:
+                    structured_fields[skey] = flat
+
+        body_parts: list[str] = []
+        for bfield in body_fields:
+            if bfield in rec and rec[bfield] is not None:
+                flat_body = _flatten_catalog_value(rec[bfield])
+                if flat_body:
+                    body_parts.append(flat_body)
+        body = "\n\n".join(body_parts).strip()
+        if not body and structured_fields:
+            body = "; ".join(f"{k}: {v}" for k, v in sorted(structured_fields.items()))
+
+        excerpt = re.sub(r"\s+", " ", body).strip()[:240]
+        citation = SourceCitation(
+            source_name=source_name,
+            source_kind=source_kind,
+            url=source_url,
+            anchor=anchor,
+            heading_path=(title,),
+            excerpt=excerpt,
+        )
+        content_hash = canonical_sha256(
+            {
+                "entry_id": entry_id,
+                "category": category,
+                "title": title,
+                "body": body,
+                "structured_fields": structured_fields,
+                "tags": list(base_tags),
+            }
+        )
+        entries.append(
+            CompendiumEntry(
+                entry_id=entry_id,
+                category=category,
+                title=title,
+                body=body,
+                tags=base_tags,
+                structured_fields=structured_fields,
+                citation=citation,
+                content_hash=content_hash,
+            )
+        )
+    return entries
+
+
+def extract_markdown_compendium_entries(
+    document: ParsedDocument,
+    *,
+    default_category: CompendiumCategory = "rule_note",
+    min_body_chars: int = 40,
+    heading_category_map: Mapping[str, CompendiumCategory] | None = None,
+    base_tags: Sequence[str] = (),
+) -> list[CompendiumEntry]:
+    """Walk ParsedDocument sections and tables into deduplicated CompendiumEntry records."""
+    entries: list[CompendiumEntry] = []
+    seen_ids: dict[str, int] = {}
+    cleaned_base_tags = [t.strip().lower() for t in base_tags if t.strip()]
+
+    for sec in document.sections:
+        heading = sec.heading.strip()
+        if not heading:
+            continue
+        body_blocks: list[str] = []
+        if sec.body.strip():
+            body_blocks.append(sec.body.strip())
+        for table in sec.tables:
+            rendered_rows = [" | ".join(table.headers)] if table.headers else []
+            rendered_rows.extend(" | ".join(row) for row in table.rows)
+            if rendered_rows:
+                prefix = f"[{table.title}] " if table.title else ""
+                body_blocks.append(prefix + "\n".join(rendered_rows))
+        body = "\n\n".join(body_blocks).strip()
+        if len(body) < min_body_chars:
+            continue
+
+        path_text = " / ".join((*sec.heading_path, heading)).lower()
+        category: CompendiumCategory = default_category
+        if heading_category_map:
+            for pattern, mapped_cat in heading_category_map.items():
+                if pattern.lower() in path_text:
+                    category = mapped_cat
+                    break
+
+        anchor = sec.anchor or slugify_anchor(heading)
+        candidate_id = f"{category}_{anchor.replace('-', '_')}"
+        count = seen_ids.get(candidate_id, 0) + 1
+        seen_ids[candidate_id] = count
+        entry_id = candidate_id if count == 1 else f"{candidate_id}_{count}"
+
+        structured_fields: dict[str, str] = {
+            "section_id": sec.section_id,
+            "level": str(sec.level),
+        }
+        if sec.heading_path:
+            structured_fields["heading_path"] = " > ".join(sec.heading_path)
+
+        tag_list = list(cleaned_base_tags)
+        tag_list.append(category)
+        if sec.heading_path:
+            tag_list.append(slugify_anchor(sec.heading_path[0]))
+        norm_tags = tuple(dict.fromkeys(tag_list))
+
+        excerpt = re.sub(r"\s+", " ", body).strip()[:240]
+        citation = SourceCitation(
+            source_name=document.source_name,
+            source_kind=document.source_kind,
+            page_number=sec.page_number,
+            url=sec.url,
+            anchor=anchor,
+            heading_path=sec.heading_path,
+            excerpt=excerpt,
+        )
+        content_hash = canonical_sha256(
+            {
+                "entry_id": entry_id,
+                "category": category,
+                "title": heading,
+                "body": body,
+                "structured_fields": structured_fields,
+                "tags": list(norm_tags),
+            }
+        )
+        entries.append(
+            CompendiumEntry(
+                entry_id=entry_id,
+                category=category,
+                title=heading,
+                body=body,
+                tags=norm_tags,
+                structured_fields=structured_fields,
+                citation=citation,
+                content_hash=content_hash,
+            )
+        )
+
+    if not document.sections and document.tables:
+        for idx, table in enumerate(document.tables, start=1):
+            rendered_rows = [" | ".join(table.headers)] if table.headers else []
+            rendered_rows.extend(" | ".join(row) for row in table.rows)
+            body = "\n".join(rendered_rows).strip()
+            if len(body) < min_body_chars:
+                continue
+            title = table.title.strip() or f"Table {idx}"
+            entry_id = f"table_{slugify_anchor(table.table_id).replace('-', '_')}"
+            norm_tags = tuple(dict.fromkeys([*cleaned_base_tags, "table"]))
+            content_hash = canonical_sha256(
+                {
+                    "entry_id": entry_id,
+                    "title": title,
+                    "body": body,
+                    "tags": list(norm_tags),
+                }
+            )
+            entries.append(
+                CompendiumEntry(
+                    entry_id=entry_id,
+                    category="table",
+                    title=title,
+                    body=body,
+                    tags=norm_tags,
+                    structured_fields={"table_id": table.table_id},
+                    citation=table.citation,
+                    content_hash=content_hash,
+                )
+            )
+    return entries

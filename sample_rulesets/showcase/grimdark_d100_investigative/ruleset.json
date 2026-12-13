@@ -3,98 +3,316 @@
     "schema_version": "0.1.0",
     "package_type": "ruleset",
     "package_id": "grimdark_d100_investigative",
-    "name": "Grimdark d100 Investigative",
-    "version": "0.1.0",
-    "description": "Original cosmic horror and mystery ruleset using percentile roll-under degrees of success, sanity, and skill ticks.",
+    "name": "Grimdark d100 Investigative (BRP ORC)",
+    "version": "0.6.0",
+    "description": "Basic Roleplaying Universal Game Engine (ORC License) investigative horror ruleset using percentile roll-under with Critical/Special/Regular/Failure/Fumble tiers, HP/Major Wound thresholds, Sanity checks, and usage-driven skill improvement ticks.",
     "authors": [
-      "Meddah Contributors"
+      "Chaosium Inc. (BRP ORC SRD)",
+      "Meddah Ingestion Pipeline"
     ],
-    "license": "CC0-1.0"
+    "license": "ORC License"
   },
   "declared_primitives": [
     "d100_roll_under",
-    "push_roll",
-    "sanity_track",
-    "resurrection_none",
     "skill_usage_ticks",
-    "freeform_investigation"
+    "sanity_spiral",
+    "resurrection_none",
+    "equipped_weapon_damage",
+    "recovery_tiers"
   ],
   "properties": {
+    "str_stat": {
+      "prop_id": "str_stat",
+      "label": "Strength (STR)",
+      "value_kind": "int",
+      "default_value": 11,
+      "min_value": 1,
+      "max_value": 30,
+      "category": "characteristic",
+      "tags": []
+    },
+    "con_stat": {
+      "prop_id": "con_stat",
+      "label": "Constitution (CON)",
+      "value_kind": "int",
+      "default_value": 12,
+      "min_value": 1,
+      "max_value": 30,
+      "category": "characteristic",
+      "tags": []
+    },
+    "siz_stat": {
+      "prop_id": "siz_stat",
+      "label": "Size (SIZ)",
+      "value_kind": "int",
+      "default_value": 12,
+      "min_value": 1,
+      "max_value": 30,
+      "category": "characteristic",
+      "tags": []
+    },
+    "int_stat": {
+      "prop_id": "int_stat",
+      "label": "Intelligence (INT)",
+      "value_kind": "int",
+      "default_value": 14,
+      "min_value": 1,
+      "max_value": 30,
+      "category": "characteristic",
+      "tags": []
+    },
+    "pow_stat": {
+      "prop_id": "pow_stat",
+      "label": "Power (POW)",
+      "value_kind": "int",
+      "default_value": 12,
+      "min_value": 1,
+      "max_value": 30,
+      "category": "characteristic",
+      "tags": []
+    },
+    "dex_stat": {
+      "prop_id": "dex_stat",
+      "label": "Dexterity (DEX)",
+      "value_kind": "int",
+      "default_value": 12,
+      "min_value": 1,
+      "max_value": 30,
+      "category": "characteristic",
+      "tags": []
+    },
+    "app_stat": {
+      "prop_id": "app_stat",
+      "label": "Appearance (APP)",
+      "value_kind": "int",
+      "default_value": 10,
+      "min_value": 1,
+      "max_value": 30,
+      "category": "characteristic",
+      "tags": []
+    },
+    "agility_pct": {
+      "prop_id": "agility_pct",
+      "label": "Agility Roll (%)",
+      "value_kind": "int",
+      "default_value": 60,
+      "min_value": 3,
+      "max_value": 99,
+      "category": "characteristic_roll",
+      "tags": []
+    },
+    "mind_pct": {
+      "prop_id": "mind_pct",
+      "label": "Idea Roll (%)",
+      "value_kind": "int",
+      "default_value": 70,
+      "min_value": 3,
+      "max_value": 99,
+      "category": "characteristic_roll",
+      "tags": []
+    },
+    "resolve_pct": {
+      "prop_id": "resolve_pct",
+      "label": "Luck / Resolve (%)",
+      "value_kind": "int",
+      "default_value": 60,
+      "min_value": 3,
+      "max_value": 99,
+      "category": "characteristic_roll",
+      "tags": []
+    },
+    "max_hp": {
+      "prop_id": "max_hp",
+      "label": "Hit Points Max",
+      "value_kind": "int",
+      "default_value": 12,
+      "formula": "max(1, floor((@self.con_stat + @self.siz_stat) / 2))",
+      "category": "derived",
+      "tags": []
+    },
+    "major_wound_threshold": {
+      "prop_id": "major_wound_threshold",
+      "label": "Major Wound Threshold",
+      "value_kind": "int",
+      "default_value": 6,
+      "formula": "max(1, floor(@self.max_hp / 2))",
+      "category": "derived",
+      "tags": []
+    },
+    "max_mp": {
+      "prop_id": "max_mp",
+      "label": "Power Points Max",
+      "value_kind": "int",
+      "default_value": 12,
+      "formula": "@self.pow_stat",
+      "category": "derived",
+      "tags": []
+    },
+    "max_sanity": {
+      "prop_id": "max_sanity",
+      "label": "Sanity Max",
+      "value_kind": "int",
+      "default_value": 60,
+      "formula": "min(99, @self.pow_stat * 5)",
+      "category": "derived",
+      "tags": []
+    },
+    "armor_class": {
+      "prop_id": "armor_class",
+      "label": "Armor Protection",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "exists(@self.equipped.worn_armor.armor_value) ? @self.equipped.worn_armor.armor_value : 0",
+      "category": "derived",
+      "tags": []
+    },
     "spot_hidden": {
       "prop_id": "spot_hidden",
-      "label": "Observe Clues",
+      "label": "Spot (%)",
+      "value_kind": "int",
+      "default_value": 65,
+      "min_value": 1,
+      "max_value": 99,
+      "category": "skill",
+      "tags": []
+    },
+    "library_use": {
+      "prop_id": "library_use",
+      "label": "Research / Library Use (%)",
+      "value_kind": "int",
+      "default_value": 60,
+      "min_value": 1,
+      "max_value": 99,
+      "category": "skill",
+      "tags": []
+    },
+    "stealth": {
+      "prop_id": "stealth",
+      "label": "Stealth (%)",
+      "value_kind": "int",
+      "default_value": 40,
+      "min_value": 1,
+      "max_value": 99,
+      "category": "skill",
+      "tags": []
+    },
+    "brawl": {
+      "prop_id": "brawl",
+      "label": "Brawl (%)",
       "value_kind": "int",
       "default_value": 50,
       "min_value": 1,
       "max_value": 99,
-      "category": "skill"
+      "category": "skill",
+      "tags": []
+    },
+    "firearms": {
+      "prop_id": "firearms",
+      "label": "Firearms (%)",
+      "value_kind": "int",
+      "default_value": 45,
+      "min_value": 1,
+      "max_value": 99,
+      "category": "skill",
+      "tags": []
+    },
+    "melee_weapon": {
+      "prop_id": "melee_weapon",
+      "label": "Melee Weapon (%)",
+      "value_kind": "int",
+      "default_value": 50,
+      "min_value": 1,
+      "max_value": 99,
+      "category": "skill",
+      "tags": []
+    },
+    "first_aid": {
+      "prop_id": "first_aid",
+      "label": "First Aid (%)",
+      "value_kind": "int",
+      "default_value": 45,
+      "min_value": 1,
+      "max_value": 99,
+      "category": "skill",
+      "tags": []
+    },
+    "listen": {
+      "prop_id": "listen",
+      "label": "Listen (%)",
+      "value_kind": "int",
+      "default_value": 50,
+      "min_value": 1,
+      "max_value": 99,
+      "category": "skill",
+      "tags": []
     },
     "occult": {
       "prop_id": "occult",
-      "label": "Occult Lore",
+      "label": "Knowledge (Occult) (%)",
       "value_kind": "int",
       "default_value": 35,
       "min_value": 1,
       "max_value": 99,
-      "category": "skill"
+      "category": "skill",
+      "tags": []
     },
-    "library_use": {
-      "prop_id": "library_use",
-      "label": "Archival Research",
+    "persuade": {
+      "prop_id": "persuade",
+      "label": "Persuade (%)",
       "value_kind": "int",
-      "default_value": 60,
+      "default_value": 45,
       "min_value": 1,
       "max_value": 99,
-      "category": "skill"
+      "category": "skill",
+      "tags": []
     },
-    "agility_pct": {
-      "prop_id": "agility_pct",
-      "label": "Reflex Rating",
+    "dodge": {
+      "prop_id": "dodge",
+      "label": "Dodge (%)",
       "value_kind": "int",
-      "default_value": 55,
+      "default_value": 40,
       "min_value": 1,
       "max_value": 99,
-      "category": "attribute"
-    },
-    "mind_pct": {
-      "prop_id": "mind_pct",
-      "label": "Cognition Rating",
-      "value_kind": "int",
-      "default_value": 60,
-      "min_value": 1,
-      "max_value": 99,
-      "category": "attribute"
-    },
-    "resolve_pct": {
-      "prop_id": "resolve_pct",
-      "label": "Resolve Rating",
-      "value_kind": "int",
-      "default_value": 55,
-      "min_value": 1,
-      "max_value": 99,
-      "category": "attribute"
+      "category": "skill",
+      "tags": []
     }
   },
   "resource_pools": {
-    "vitality": {
-      "pool_id": "vitality",
-      "label": "Wounds Capacity",
+    "hp": {
+      "pool_id": "hp",
+      "label": "Hit Points",
       "default_current": 12,
-      "max_formula": "14",
+      "max_formula": "@self.max_hp",
       "min_value": 0,
-      "reset_on": "medical_care"
+      "reset_on": "long_rest"
     },
     "sanity": {
       "pool_id": "sanity",
-      "label": "Lucidity",
-      "default_current": 55,
-      "max_formula": "99",
+      "label": "Sanity",
+      "default_current": 60,
+      "max_formula": "@self.max_sanity",
       "min_value": 0,
       "reset_on": "manual"
     },
+    "magic_points": {
+      "pool_id": "magic_points",
+      "label": "Power Points",
+      "default_current": 12,
+      "max_formula": "@self.max_mp",
+      "min_value": 0,
+      "reset_on": "short_rest"
+    },
+    "fatigue": {
+      "pool_id": "fatigue",
+      "label": "Fatigue",
+      "default_current": 0,
+      "max_formula": "@self.con_stat",
+      "min_value": 0,
+      "reset_on": "short_rest"
+    },
     "luck": {
       "pool_id": "luck",
-      "label": "Fortune",
+      "label": "Luck / Fate",
       "default_current": 50,
       "max_formula": "99",
       "min_value": 0,
@@ -102,64 +320,56 @@
     }
   },
   "resolutions": {
-    "d100_skill_check": {
-      "mech_id": "d100_skill_check",
-      "label": "Percentile Roll-Under Check",
+    "d100_spot_check": {
+      "mech_id": "d100_spot_check",
+      "label": "BRP d100 Spot Roll-Under",
       "randomizer": {
         "kind": "dice_formula",
-        "formula": "1d100"
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
       },
+      "modifier_formula": "0",
       "target_formula": "@self.spot_hidden",
+      "resolution_mode": "standard",
       "tiers": [
         {
           "tier_id": "critical",
-          "label": "Critical Success (01)",
-          "condition": "@roll.raw_max == 1",
+          "label": "Critical Success (<= 5%)",
+          "condition": "@roll.total <= max(1, floor(@roll.target / 20))",
           "effects": [
             {
               "kind": "advance_clock",
               "target_scope": "scene",
               "target_key": "clues_uncovered",
-              "formula": "2"
+              "formula": "2",
+              "forced": false
             }
           ]
         },
         {
-          "tier_id": "fumble",
-          "label": "Fumble (96-100)",
-          "condition": "@roll.raw_max >= 96",
-          "effects": [
-            {
-              "kind": "modify_pool",
-              "target_scope": "self",
-              "target_key": "sanity",
-              "formula": "-3"
-            }
-          ]
-        },
-        {
-          "tier_id": "extreme",
-          "label": "Extreme Success",
-          "condition": "@roll.total <= floor(@roll.target / 5)",
+          "tier_id": "special",
+          "label": "Special Success (<= 20%)",
+          "condition": "@roll.total <= max(1, floor(@roll.target / 5))",
           "effects": [
             {
               "kind": "advance_clock",
               "target_scope": "scene",
               "target_key": "clues_uncovered",
-              "formula": "2"
-            }
-          ]
-        },
-        {
-          "tier_id": "hard",
-          "label": "Hard Success",
-          "condition": "@roll.total <= floor(@roll.target / 2)",
-          "effects": [
-            {
-              "kind": "advance_clock",
-              "target_scope": "scene",
-              "target_key": "clues_uncovered",
-              "formula": "1"
+              "formula": "1",
+              "forced": false
             }
           ]
         },
@@ -172,7 +382,22 @@
               "kind": "advance_clock",
               "target_scope": "scene",
               "target_key": "clues_uncovered",
-              "formula": "1"
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "fumble",
+          "label": "Fumble (96-100)",
+          "condition": "@roll.total >= 96",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "sanity",
+              "formula": "-2",
+              "forced": false
             }
           ]
         },
@@ -180,111 +405,559 @@
           "tier_id": "failure",
           "label": "Failure",
           "condition": "true",
-          "effects": [
-            {
-              "kind": "modify_pool",
-              "target_scope": "self",
-              "target_key": "sanity",
-              "formula": "-1"
-            }
-          ]
+          "effects": []
         }
       ]
     },
     "d100_sanity_check": {
       "mech_id": "d100_sanity_check",
-      "label": "Lucidity Shock Check",
+      "label": "BRP Sanity Roll",
       "randomizer": {
         "kind": "dice_formula",
-        "formula": "1d100"
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
       },
+      "modifier_formula": "0",
       "target_formula": "@self.pools.sanity",
+      "resolution_mode": "standard",
       "tiers": [
         {
-          "tier_id": "steady",
-          "label": "Composure Held",
+          "tier_id": "composed",
+          "label": "Saved vs Horror",
           "condition": "@roll.total <= @roll.target",
           "effects": [
             {
               "kind": "modify_pool",
               "target_scope": "self",
               "target_key": "sanity",
-              "formula": "-1"
+              "formula": "-1",
+              "forced": false
             }
           ]
         },
         {
-          "tier_id": "shaken",
-          "label": "Acute Shock",
+          "tier_id": "fumble",
+          "label": "Panic / Fumble (96-100)",
+          "condition": "@roll.total >= 96",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "sanity",
+              "formula": "-roll('1d6')",
+              "forced": false
+            },
+            {
+              "kind": "add_condition",
+              "target_scope": "self",
+              "target_key": "shaken",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "shock",
+          "label": "Sanity Lost",
           "condition": "true",
           "effects": [
             {
               "kind": "modify_pool",
               "target_scope": "self",
               "target_key": "sanity",
-              "formula": "-5"
-            },
-            {
-              "kind": "add_condition",
-              "target_scope": "self",
-              "target_key": "bout_of_madness",
-              "formula": "1",
-              "duration_turns": 2
+              "formula": "-roll('1d4')",
+              "forced": false
             }
           ]
+        }
+      ]
+    },
+    "d100_brawl_roll": {
+      "mech_id": "d100_brawl_roll",
+      "label": "BRP Melee / Brawl Check",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.brawl",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "critical",
+          "label": "Critical Hit",
+          "condition": "@roll.total <= max(1, floor(@roll.target / 20))",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? (roll(@self.equipped.main_hand.damage_die) * 2) : roll('2d4')) - @target.armor_class)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Hit",
+          "condition": "@roll.total <= @roll.target",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? roll(@self.equipped.main_hand.damage_die) : roll('1d4')) - @target.armor_class)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "effects": []
+        }
+      ]
+    },
+    "d100_firearms_roll": {
+      "mech_id": "d100_firearms_roll",
+      "label": "BRP Firearms Check",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.firearms",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "special",
+          "label": "Impale / Special Shot",
+          "condition": "@roll.total <= max(1, floor(@roll.target / 5))",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? roll(@self.equipped.main_hand.damage_die) : roll('1d8')) + 3 - @target.armor_class)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Shot Lands",
+          "condition": "@roll.total <= @roll.target",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? roll(@self.equipped.main_hand.damage_die) : roll('1d8')) - @target.armor_class)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "effects": []
+        }
+      ]
+    },
+    "d100_first_aid_roll": {
+      "mech_id": "d100_first_aid_roll",
+      "label": "BRP First Aid Check",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.first_aid",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "success",
+          "label": "Treated Wound (+1d3 HP)",
+          "condition": "@roll.total <= @roll.target",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "hp",
+              "formula": "roll('1d3')",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "fail",
+          "label": "Treatment Failed",
+          "condition": "true",
+          "effects": []
+        }
+      ]
+    },
+    "d100_occult_roll": {
+      "mech_id": "d100_occult_roll",
+      "label": "BRP Occult / Library Check",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "max(@self.occult, @self.library_use)",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "success",
+          "label": "Lore Deciphered",
+          "condition": "@roll.total <= @roll.target",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "clues_uncovered",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "fail",
+          "label": "Obscured Reference",
+          "condition": "true",
+          "effects": []
         }
       ]
     }
   },
   "conditions": {
-    "bout_of_madness": {
-      "condition_id": "bout_of_madness",
-      "label": "Bout of Madness",
-      "description": "Overwhelmed by cosmic dread; calm methodical research is blocked.",
-      "blocks_tags": [
-        "calm_research"
-      ],
+    "shaken": {
+      "condition_id": "shaken",
+      "label": "Shaken",
+      "description": "Rattled by eldritch shock (-10% to investigation skills).",
+      "property_modifiers": {
+        "spot_hidden": "-10"
+      },
+      "blocks_tags": [],
+      "persistent_flag": false,
       "default_duration_turns": 2,
-      "visual_priority": 8
+      "visual_priority": 0
+    },
+    "major_wound": {
+      "condition_id": "major_wound",
+      "label": "Major Wound",
+      "description": "Single blow exceeded half max HP; persists across basic rest.",
+      "property_modifiers": {},
+      "blocks_tags": [
+        "strenuous"
+      ],
+      "persistent_flag": true,
+      "visual_priority": 0
+    },
+    "unconscious": {
+      "condition_id": "unconscious",
+      "label": "Unconscious",
+      "description": "Incapacitated at 0-2 HP or critical shock.",
+      "property_modifiers": {},
+      "blocks_tags": [
+        "action",
+        "reaction"
+      ],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
+    "temporary_insanity": {
+      "condition_id": "temporary_insanity",
+      "label": "Bout of Madness",
+      "description": "Lost 5+ Sanity in one shock.",
+      "property_modifiers": {
+        "library_use": "-15"
+      },
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "default_duration_turns": 3,
+      "visual_priority": 0
+    },
+    "indefinite_insanity": {
+      "condition_id": "indefinite_insanity",
+      "label": "Indefinite Insanity",
+      "description": "Long-term mental fracture requiring extended treatment.",
+      "property_modifiers": {},
+      "blocks_tags": [],
+      "persistent_flag": true,
+      "visual_priority": 0
     }
   },
   "actions": {
     "investigate_clue": {
       "action_id": "investigate_clue",
-      "label": "Inspect Evidence",
+      "label": "Spot & Examine Clues",
       "category": "action",
-      "resolution_id": "d100_skill_check",
+      "resolution_id": "d100_spot_check",
       "requires": "true",
-      "tags": [
-        "calm_research"
-      ]
-    },
-    "push_investigation": {
-      "action_id": "push_investigation",
-      "label": "Push Investigation",
-      "category": "action",
-      "resolution_id": "d100_skill_check",
-      "pool_costs": {
-        "luck": "5"
-      },
-      "modifier_override_formula": "-15",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
       "tags": [
         "investigation"
       ]
     },
+    "push_investigation": {
+      "action_id": "push_investigation",
+      "label": "Spend Luck to Press Investigation",
+      "category": "action",
+      "resolution_id": "d100_spot_check",
+      "requires": "@self.pools.luck >= 5",
+      "pool_costs": {
+        "luck": "5"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "tags": [
+        "investigation",
+        "luck_spend"
+      ]
+    },
     "witness_horror": {
       "action_id": "witness_horror",
-      "label": "Confront Unnatural Sight",
+      "label": "Witness Horror (Sanity Check)",
       "category": "action",
       "resolution_id": "d100_sanity_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
       "tags": [
-        "horror_save"
+        "sanity",
+        "horror"
+      ]
+    },
+    "brawl_attack": {
+      "action_id": "brawl_attack",
+      "label": "Close Strike (Brawl)",
+      "category": "action",
+      "resolution_id": "d100_brawl_roll",
+      "requires": "exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "combat"
+      ]
+    },
+    "firearms_shot": {
+      "action_id": "firearms_shot",
+      "label": "Firearms Shot",
+      "category": "action",
+      "resolution_id": "d100_firearms_roll",
+      "requires": "exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "combat",
+        "ranged"
+      ]
+    },
+    "first_aid_treat": {
+      "action_id": "first_aid_treat",
+      "label": "Apply First Aid",
+      "category": "action",
+      "resolution_id": "d100_first_aid_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "major_wound",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "unconscious",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "temporary_insanity",
+          "formula": "0",
+          "forced": false
+        }
+      ],
+      "tags": [
+        "action",
+        "healing"
+      ]
+    },
+    "dodge_reaction": {
+      "action_id": "dodge_reaction",
+      "label": "Dodge Incoming Blow",
+      "category": "reaction",
+      "requires": "true",
+      "pool_costs": {
+        "fatigue": "0"
+      },
+      "allow_reactions": false,
+      "trigger": "on_targeted",
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "add_condition",
+          "target_scope": "self",
+          "target_key": "shaken",
+          "formula": "1",
+          "forced": false
+        }
+      ],
+      "tags": [
+        "reaction",
+        "defense"
+      ]
+    },
+    "occult_research": {
+      "action_id": "occult_research",
+      "label": "Research Occult Lore",
+      "category": "action",
+      "resolution_id": "d100_occult_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "tags": [
+        "investigation",
+        "occult"
       ]
     }
   },
-  "event_hooks": {},
+  "event_hooks": {
+    "on_critical_sanity": {
+      "hook_id": "on_critical_sanity",
+      "event_name": "on_action_resolved",
+      "condition": "@self.pools.sanity <= 0 && !has_condition(@self, 'indefinite_insanity')",
+      "effects": [
+        {
+          "kind": "add_condition",
+          "target_scope": "self",
+          "target_key": "indefinite_insanity",
+          "formula": "1",
+          "forced": false
+        }
+      ]
+    }
+  },
+  "decks": {},
+  "forms": {},
   "flow_config": {
     "default_mode": "freeform",
-    "initiative_formula": "@self.agility_pct"
+    "initiative_formula": "@self.dex_stat",
+    "turn_pool_resets": [],
+    "recovery_tiers": {
+      "short_rest": {
+        "tier_id": "short_rest",
+        "label": "Short Breather (1h)",
+        "duration_seconds": 3600,
+        "resets_pools_matching": [
+          "short_rest"
+        ],
+        "clears_non_persistent_conditions": false
+      },
+      "long_rest": {
+        "tier_id": "long_rest",
+        "label": "Overnight Recuperation (8h)",
+        "duration_seconds": 28800,
+        "resets_pools_matching": [
+          "short_rest",
+          "long_rest"
+        ],
+        "clears_non_persistent_conditions": true
+      }
+    }
   }
 }

@@ -33,6 +33,7 @@ from app.ruleset_vm import (
     ActionBlock,
     DeterministicRngStream,
     DisguisePreset,
+    InventoryGraphState,
     RandomizerSpec,
     RulesetSchema,
     ScalarValue,
@@ -49,6 +50,7 @@ from app.ruleset_vm import (
     compute_entity_view,
     delay_turn,
     don_disguise_preset,
+    equip_to_node,
     execute_action,
     gm_trigger_time_skip,
     handoff_spotlight,
@@ -59,6 +61,7 @@ from app.ruleset_vm import (
     list_available_forms,
     list_disguise_presets,
     propose_time_skip,
+    remove_worn_item,
     replay_events,
     resolve_perceived_identity,
     resolve_randomizer,
@@ -70,7 +73,9 @@ from app.ruleset_vm import (
     start_round_initiative,
     state_hash,
     transfer_scene_item,
+    unequip_node,
     vote_on_time_skip,
+    wear_item,
 )
 
 _DIR_ALIASES: dict[str, str] = {
@@ -196,6 +201,8 @@ class MudSessionEngine:
             ruleset,
             self.adventure,
             actor_name=actor_name,
+            ruleset_path=eff_ruleset_path,
+            sample_rulesets_dir=sample_rulesets_dir,
         )
         if initial_state is None:
             init_state = initialize_scene_state(
@@ -427,14 +434,15 @@ class MudSessionEngine:
         if self.adventure_outcome != "active":
             return lines
         npc_spec = self._npc_specs[target_id]
+        combat_action_id = npc_spec.combat_action_id or npc_spec.counter_action_id
         if (
-            npc_spec.role not in {"hostile", "boss"}
-            or npc_spec.counter_action_id is None
-            or npc_spec.counter_action_id not in self.ruleset.actions
+            (npc_spec.role not in {"hostile", "boss"} and not npc_spec.retaliates_on_attack)
+            or combat_action_id is None
+            or combat_action_id not in self.ruleset.actions
         ):
             return lines
 
-        counter_act = self.ruleset.actions[npc_spec.counter_action_id]
+        counter_act = self.ruleset.actions[combat_action_id]
         pc_before = dict(self.state.entities[self.active_entity_id].pools)
         try:
             c_res = execute_action(
@@ -462,6 +470,9 @@ class MudSessionEngine:
         pc_delta = self._format_pool_changes(self.active_entity_id, pc_before)
         if pc_delta:
             lines.append(pc_delta)
+        fresh_pc = self.state.entities[self.active_entity_id]
+        if "dying" in fresh_pc.conditions or "incapacitated" in fresh_pc.conditions:
+            lines.append("CRITICAL: You are dying/incapacitated! Use 'use death_save' or seek aid.")
         lines.extend(self._evaluate_world_progress())
         return lines
 
@@ -1439,6 +1450,7 @@ class MudSessionEngine:
                 lines=(f"You are not carrying '{tok}'.",),
                 error=f"Unknown item '{tok}'",
             )
+        was_equipped = matched in inv.attachments.values() or matched in inv.worn_items
         if not self._transfer_inventory_item(self.active_entity_id, "__scene_stash__", matched):
             return self._make_turn_result(
                 raw=raw,
@@ -1446,6 +1458,10 @@ class MudSessionEngine:
                 lines=(f"Could not drop '{matched}'.",),
                 error="Item transfer failed",
             )
+        if was_equipped:
+            updated_inv = self.state.entity_inventories.get(self.active_entity_id)
+            if updated_inv is not None:
+                self._emit_inventory_equipped(updated_inv)
         room = self._current_room()
         self.item_locations[matched] = room.room_id
         spec = self._item_specs.get(matched)
@@ -1454,6 +1470,208 @@ class MudSessionEngine:
             category="inventory",
             lines=(f"Dropped {spec.name if spec else matched} ({matched}) in {room.name}.",),
         )
+
+    def _emit_inventory_equipped(self, next_inv: InventoryGraphState) -> None:
+        evt = VmEvent(
+            event_id=f"evt_{self.state.event_seq + 1:06d}",
+            event_type="INVENTORY_EQUIPPED",
+            actor_id=self.active_entity_id,
+            payload={
+                "entity_id": self.active_entity_id,
+                "inventory": next_inv.model_dump(mode="json"),
+            },
+        )
+        next_state = apply_event(self.ruleset, self.state, evt)
+        self._append_events((evt,), next_state)
+
+    def _handle_equip(self, raw: str, args: Sequence[str]) -> MudTurnResult:
+        inv = self.state.entity_inventories.get(self.active_entity_id)
+        if inv is None or not inv.items or not args:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=("Usage: equip <item_id> [slot]",),
+                error="Missing item",
+            )
+        requested_slot: str | None = None
+        if len(args) >= 2 and args[-1] in (*inv.attachment_nodes, "worn_armor"):
+            requested_slot = args[-1]
+            tok = " ".join(args[:-1])
+        else:
+            tok = " ".join(args)
+        matched = self._find_item_in_map(tok, inv.items)
+        if matched is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"You are not carrying '{tok}'.",),
+                error=f"Unknown item '{tok}'",
+            )
+        node = inv.items[matched]
+        try:
+            if (node.wearable is not None and requested_slot is None) or (
+                requested_slot == "worn_armor"
+            ):
+                next_inv = wear_item(inv, matched)
+                target_label = node.wearable.covered_locations[0] if node.wearable else "worn_armor"
+            else:
+                slot = requested_slot or (
+                    node.attachable_nodes[0] if node.attachable_nodes else "main_hand"
+                )
+                next_inv = equip_to_node(inv, matched, slot)
+                target_label = slot
+        except (KeyError, ValueError, PermissionError) as exc:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(str(exc),),
+                error=str(exc),
+            )
+        self._emit_inventory_equipped(next_inv)
+        return self._make_turn_result(
+            raw=raw,
+            category="inventory",
+            lines=(f"Equipped {node.name} ({matched}) -> {target_label}.",),
+        )
+
+    def _handle_unequip(self, raw: str, args: Sequence[str]) -> MudTurnResult:
+        inv = self.state.entity_inventories.get(self.active_entity_id)
+        if inv is None or not args:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=("Usage: unequip <item_id_or_slot>",),
+                error="Missing item or slot",
+            )
+        tok = " ".join(args)
+        if tok in inv.attachments:
+            detached_id = inv.attachments[tok]
+            next_inv = unequip_node(inv, tok)
+            self._emit_inventory_equipped(next_inv)
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"Unequipped {detached_id} from {tok}.",),
+            )
+        matched = self._find_item_in_map(tok, inv.items)
+        if matched is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"No equipped item or slot matches '{tok}'.",),
+                error=f"Unknown item or slot '{tok}'",
+            )
+        next_inv = inv
+        removed_from: list[str] = []
+        for slot, iid in list(inv.attachments.items()):
+            if iid == matched:
+                next_inv = unequip_node(next_inv, slot)
+                removed_from.append(slot)
+        if matched in next_inv.worn_items:
+            next_inv = remove_worn_item(next_inv, matched)
+            removed_from.append("worn")
+        if not removed_from:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"{inv.items[matched].name} ({matched}) is not currently equipped.",),
+                error="Item not equipped",
+            )
+        self._emit_inventory_equipped(next_inv)
+        return self._make_turn_result(
+            raw=raw,
+            category="inventory",
+            lines=(
+                f"Unequipped {inv.items[matched].name} ({matched}) from {', '.join(removed_from)}.",
+            ),
+        )
+
+    def _handle_wear(self, raw: str, args: Sequence[str]) -> MudTurnResult:
+        inv = self.state.entity_inventories.get(self.active_entity_id)
+        if inv is None or not inv.items or not args:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=("Usage: wear <item_id>",),
+                error="Missing item",
+            )
+        tok = " ".join(args)
+        matched = self._find_item_in_map(tok, inv.items)
+        if matched is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"You are not carrying '{tok}'.",),
+                error=f"Unknown item '{tok}'",
+            )
+        try:
+            next_inv = wear_item(inv, matched)
+        except (KeyError, ValueError, PermissionError) as exc:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(str(exc),),
+                error=str(exc),
+            )
+        self._emit_inventory_equipped(next_inv)
+        return self._make_turn_result(
+            raw=raw,
+            category="inventory",
+            lines=(f"You put on {inv.items[matched].name} ({matched}).",),
+        )
+
+    def _handle_doff(self, raw: str, args: Sequence[str]) -> MudTurnResult:
+        inv = self.state.entity_inventories.get(self.active_entity_id)
+        if inv is None or not inv.items or not args:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=("Usage: doff <item_id>",),
+                error="Missing item",
+            )
+        tok = " ".join(args)
+        matched = self._find_item_in_map(tok, inv.items)
+        if matched is None or matched not in inv.worn_items:
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"You are not wearing '{tok}'.",),
+                error=f"Not wearing '{tok}'",
+            )
+        next_inv = remove_worn_item(inv, matched)
+        self._emit_inventory_equipped(next_inv)
+        return self._make_turn_result(
+            raw=raw,
+            category="inventory",
+            lines=(f"You remove {inv.items[matched].name} ({matched}).",),
+        )
+
+    def _handle_gear(self, raw: str) -> MudTurnResult:
+        inv = self.state.entity_inventories.get(self.active_entity_id)
+        if inv is None:
+            return self._make_turn_result(
+                raw=raw, category="inventory", lines=("No inventory found.",)
+            )
+        lines: list[str] = ["Equipped Gear:"]
+        for slot in inv.attachment_nodes:
+            iid = inv.attachments.get(slot)
+            if iid and iid in inv.items:
+                item = inv.items[iid]
+                stats_str = ", ".join(f"{k}={v}" for k, v in sorted(item.item_stats.items()))
+                suffix = f" [{stats_str}]" if stats_str else ""
+                lines.append(f"  {slot}: {item.name} ({iid}){suffix}")
+            else:
+                lines.append(f"  {slot}: <empty>")
+        if inv.worn_items:
+            lines.append("Worn Apparel / Armor:")
+            for iid in inv.worn_items:
+                item = inv.items.get(iid)
+                if item is None:
+                    continue
+                layer = item.wearable.layer_id if item.wearable else "worn"
+                mit = item.wearable.mitigation_value if item.wearable else 0
+                lines.append(f"  {layer}: {item.name} ({iid}) [mitigation={mit}]")
+        return self._make_turn_result(raw=raw, category="inventory", lines=lines)
 
     def _use_item(self, raw: str, item_id: str, seat_id: str) -> MudTurnResult:
         spec = self._item_specs.get(item_id)
@@ -1533,7 +1751,7 @@ class MudSessionEngine:
                 lines.append(f"[{direction}] {gate.locked_description}")
         return self._make_turn_result(raw=raw, category="movement", lines=lines)
 
-    def _handle_rest(self, raw: str, seat_id: str) -> MudTurnResult:
+    def _handle_rest(self, raw: str, seat_id: str, args: Sequence[str] = ()) -> MudTurnResult:
         room = self._current_room()
         for eid in sorted(self.state.entities):
             if eid == self.active_entity_id or _is_internal_entity(eid):
@@ -1549,12 +1767,44 @@ class MudSessionEngine:
                     error="Cannot rest near active threat",
                 )
 
+        tier_map = self.ruleset.flow_config.recovery_tiers
+        tiers = tuple(tier_map.values())
+        selected_tier = None
+        if tiers:
+            if args:
+                req = "_".join(a.lower() for a in args)
+                selected_tier = tier_map.get(req)
+                if selected_tier is None:
+                    for t in tiers:
+                        if t.tier_id.lower() == req or t.label.lower() == " ".join(args).lower():
+                            selected_tier = t
+                            break
+                if selected_tier is None:
+                    for t in tiers:
+                        if req in t.tier_id.lower() or args[0].lower() in t.label.lower():
+                            selected_tier = t
+                            break
+                if selected_tier is None:
+                    avail = ", ".join(f"{t.tier_id} ({t.label})" for t in tiers)
+                    return self._make_turn_result(
+                        raw=raw,
+                        category="time_control",
+                        lines=(f"Unknown rest tier '{' '.join(args)}'. Available: {avail}",),
+                        error="Unknown rest tier",
+                    )
+            else:
+                selected_tier = tier_map.get("short_rest") or next(
+                    (t for t in tiers if t.tier_id == "short_rest"),
+                    tiers[0],
+                )
+
+        duration_seconds = selected_tier.duration_seconds if selected_tier is not None else 300
         ts_res = advance_world_time(
             self.ruleset,
             self.state,
-            300,
+            duration_seconds,
             actor_seat_id=seat_id,
-            reason="mud_rest",
+            reason=f"mud_rest:{selected_tier.tier_id}" if selected_tier is not None else "mud_rest",
         )
         self._append_events(ts_res.events, ts_res.state)
 
@@ -1562,7 +1812,10 @@ class MudSessionEngine:
         view = compute_entity_view(self.ruleset, pc_ent)
         pool_updates: dict[str, int] = {}
         for pid, pdef in sorted(self.ruleset.resource_pools.items()):
-            if pdef.reset_on == "manual":
+            if selected_tier is not None:
+                if pdef.reset_on not in selected_tier.resets_pools_matching:
+                    continue
+            elif pdef.reset_on == "manual":
                 continue
             cur_val = pc_ent.pools.get(pid, 0)
             if (
@@ -1577,28 +1830,44 @@ class MudSessionEngine:
                 max_val = raw_max if raw_max is not None else cur_val
                 if cur_val < max_val:
                     pool_updates[pid] = max_val
-        active_conds = tuple(sorted(pc_ent.conditions))
-        if pool_updates or active_conds:
+
+        should_clear_conds = (
+            selected_tier.clears_non_persistent_conditions if selected_tier is not None else True
+        )
+        clearable_conds: tuple[str, ...] = ()
+        if should_clear_conds:
+            clearable_conds = tuple(
+                sorted(
+                    cid
+                    for cid in pc_ent.conditions
+                    if not (
+                        (cdef := self.ruleset.conditions.get(cid)) is not None
+                        and cdef.persistent_flag
+                    )
+                )
+            )
+        if pool_updates or clearable_conds:
             next_state, evt = apply_sheet_override(
                 self.ruleset,
                 self.state,
                 entity_id=self.active_entity_id,
                 pool_overrides=pool_updates,
-                remove_conditions=active_conds,
+                remove_conditions=clearable_conds,
                 actor_seat_id=seat_id,
                 reason="mud_rest_recovery",
             )
             self._append_events((evt,), next_state)
 
+        tier_desc = f" [{selected_tier.label}]" if selected_tier is not None else ""
         lines: list[str] = [
-            f"You catch your breath safely in {room.name} (+300s). "
+            f"You rest safely{tier_desc} in {room.name} (+{duration_seconds}s). "
             f"WorldTime={self.state.elapsed_world_seconds}s."
         ]
         if pool_updates:
             pools_fmt = ", ".join(f"{k}={v}" for k, v in sorted(pool_updates.items()))
             lines.append(f"Recovered pools: {pools_fmt}")
-        if active_conds:
-            lines.append(f"Cleared conditions: {', '.join(active_conds)}")
+        if clearable_conds:
+            lines.append(f"Cleared conditions: {', '.join(clearable_conds)}")
         lines.extend(self._evaluate_world_progress())
         return self._make_turn_result(raw=raw, category="time_control", lines=lines)
 
@@ -2273,10 +2542,20 @@ class MudSessionEngine:
             return self._handle_take(raw, tokens[1:])
         if cmd_word == "drop":
             return self._handle_drop(raw, tokens[1:])
+        if cmd_word in {"equip", "wield", "ready"}:
+            return self._handle_equip(raw, tokens[1:])
+        if cmd_word in {"unequip", "stow"}:
+            return self._handle_unequip(raw, tokens[1:])
+        if cmd_word in {"wear", "don"}:
+            return self._handle_wear(raw, tokens[1:])
+        if cmd_word in {"doff", "remove"}:
+            return self._handle_doff(raw, tokens[1:])
+        if cmd_word in {"gear", "loadout", "equipment"}:
+            return self._handle_gear(raw)
         if cmd_word == "unlock":
             return self._handle_unlock(raw, tokens[1:])
         if cmd_word in {"rest", "recover", "camp"}:
-            return self._handle_rest(raw, eff_seat)
+            return self._handle_rest(raw, eff_seat, tokens[1:])
         if cmd_word in {"search", "investigate", "open"}:
             room = self._current_room()
             rem_tok = " ".join(

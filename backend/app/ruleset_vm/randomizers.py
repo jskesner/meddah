@@ -162,6 +162,15 @@ def _evaluate_dice_formula(
     return tuple(raw_rolls), tuple(kept_rolls), running_total, " ".join(desc_parts)
 
 
+def evaluate_dice_formula(
+    formula: str,
+    rng: DeterministicRngStream,
+    eval_ctx: Mapping[str, object],
+) -> tuple[tuple[int, ...], tuple[int, ...], int | float, str]:
+    """Public alias for deterministic dice formula evaluation."""
+    return _evaluate_dice_formula(formula, rng, eval_ctx)
+
+
 def _resolve_dice_pool(
     spec: RandomizerSpec,
     rng: DeterministicRngStream,
@@ -172,6 +181,17 @@ def _resolve_dice_pool(
         evaluate_formula(spec.pool_size_formula, eval_ctx), "pool_size_formula"
     )
     pool_count = max(0, min(int(pool_count_val) + int(modifier_value), _MAX_DICE_PER_TERM))
+    if pool_count == 0 and spec.zero_pool_mode == "roll_two_take_lowest":
+        rolls = [rng.randint(1, spec.die_sides) for _ in range(2)]
+        kept = (min(rolls),)
+        hits = sum(1 for r in kept if r >= spec.success_threshold)
+        symbols: list[str] = []
+        if spec.face_symbols:
+            for r in kept:
+                symbols.extend(spec.face_symbols.get(r, ()))
+        desc = f"0d{spec.die_sides}(2kl1){rolls} -> kept {kept[0]}"
+        return tuple(rolls), kept, hits, False, tuple(symbols), desc
+
     rolls = [rng.randint(1, spec.die_sides) for _ in range(pool_count)]
     hits = sum(1 for r in rolls if r >= spec.success_threshold)
     glitch_count = sum(1 for r in rolls if r == spec.glitch_face)
@@ -368,6 +388,8 @@ def resolve_randomizer(
 
     raw_min = min(raw_rolls) if raw_rolls else 0
     raw_max = max(raw_rolls) if raw_rolls else 0
+    kept_min = min(kept_rolls) if kept_rolls else 0
+    kept_max = max(kept_rolls) if kept_rolls else 0
     roll_ctx: dict[str, object] = {
         "total": total,
         "modifier": modifier_value,
@@ -378,6 +400,8 @@ def resolve_randomizer(
         "is_glitch": is_glitch,
         "raw_min": raw_min,
         "raw_max": raw_max,
+        "kept_min": kept_min,
+        "kept_max": kept_max,
         "symbols": symbols,
         "drawn_cards": drawn_cards,
     }

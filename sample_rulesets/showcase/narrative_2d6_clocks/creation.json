@@ -1,69 +1,100 @@
 {
   "starting_pools": {
     "stress": 0,
+    "trauma": 0,
     "armor_uses": 1,
+    "coin": 2,
     "playbook_xp": 0
   },
   "steps": [
     {
       "kind": "package_pick",
-      "step_id": "choose_playbook",
-      "label": "Choose Scoundrel Playbook",
+      "step_id": "playbook_pick",
+      "label": "Choose Blades in the Dark Playbook",
       "options": [
         {
           "option_id": "cutter",
-          "label": "Cutter Enforcer",
+          "label": "Cutter",
           "property_bonuses": {
-            "prowl": 1
+            "skirmish": 2,
+            "command": 1
           },
           "granted_tags": [
-            "playbook_cutter"
-          ],
-          "granted_actions": [
-            "infiltrate_action",
-            "resist_consequence"
+            "playbook:cutter"
+          ]
+        },
+        {
+          "option_id": "hound",
+          "label": "Hound",
+          "property_bonuses": {
+            "hunt": 2,
+            "survey": 1
+          },
+          "granted_tags": [
+            "playbook:hound"
+          ]
+        },
+        {
+          "option_id": "leech",
+          "label": "Leech",
+          "property_bonuses": {
+            "tinker": 2,
+            "wreck": 1
+          },
+          "granted_tags": [
+            "playbook:leech"
           ]
         },
         {
           "option_id": "lurk",
-          "label": "Lurk Infiltrator",
+          "label": "Lurk",
           "property_bonuses": {
             "prowl": 1,
             "finesse": 1
           },
           "granted_tags": [
-            "playbook_lurk"
-          ],
-          "granted_actions": [
-            "infiltrate_action"
-          ]
-        },
-        {
-          "option_id": "whisper",
-          "label": "Whisper Arcanist",
-          "property_bonuses": {
-            "attune": 2
-          },
-          "granted_tags": [
-            "playbook_whisper"
+            "playbook:lurk"
           ]
         },
         {
           "option_id": "slide",
-          "label": "Slide Manipulator",
+          "label": "Slide",
           "property_bonuses": {
+            "consort": 1,
             "sway": 2
           },
           "granted_tags": [
-            "playbook_slide"
+            "playbook:slide"
+          ]
+        },
+        {
+          "option_id": "spider",
+          "label": "Spider",
+          "property_bonuses": {
+            "consort": 2,
+            "study": 1
+          },
+          "granted_tags": [
+            "playbook:spider"
+          ]
+        },
+        {
+          "option_id": "whisper",
+          "label": "Whisper",
+          "property_bonuses": {
+            "attune": 2,
+            "study": 1
+          },
+          "granted_tags": [
+            "playbook:whisper"
           ]
         }
       ]
     },
     {
       "kind": "array_assign",
-      "step_id": "assign_action_ratings",
-      "label": "Assign Scoundrel Ratings",
+      "step_id": "action_dots_array",
+      "label": "Assign Starting Action Dots",
       "target_properties": [
         "prowl",
         "finesse",

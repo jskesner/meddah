@@ -15,7 +15,7 @@
             "dex_score": 12
           },
           "pools": {
-            "vitality": 14,
+            "hp": 14,
             "reaction_token": 1,
             "spell_slots_1": 2
           }
@@ -28,7 +28,7 @@
             "dex_score": 14
           },
           "pools": {
-            "vitality": 12,
+            "hp": 12,
             "reaction_token": 1,
             "spell_slots_1": 2
           }
@@ -64,7 +64,7 @@
               "warded_shield"
             ],
             "derived_properties": {
-              "armor_rating": 16
+              "armor_class": 16
             }
           }
         },
@@ -86,7 +86,7 @@
             "dex_score": 10
           },
           "pools": {
-            "vitality": 8
+            "hp": 8
           }
         },
         {
@@ -96,7 +96,7 @@
             "dex_score": 10
           },
           "pools": {
-            "vitality": 4,
+            "hp": 4,
             "reaction_token": 0,
             "spell_slots_1": 0
           }
@@ -108,7 +108,7 @@
             "wis_score": 16
           },
           "pools": {
-            "vitality": 12
+            "hp": 12
           }
         }
       ],
@@ -133,7 +133,7 @@
         "entities": {
           "pc_vane": {
             "pools": {
-              "vitality": 0
+              "hp": 0
             },
             "lacks_conditions": [
               "dying"

@@ -1,0 +1,15 @@
+{
+  "package_id": "grimdark_d100_investigative",
+  "source_title": "Basic Roleplaying: Universal Game Engine (ORC Edition)",
+  "license": "ORC License",
+  "attribution": "This product includes material from Basic Roleplaying: Universal Game Engine SRD (ORC Edition) published by Chaosium Inc., licensed under the ORC License (https://paizo.com/orclicense).",
+  "compendium_count": 350,
+  "sources": [
+    {
+      "name": "BRP UGE ORC.md",
+      "url": "https://raw.githubusercontent.com/raleel/basic-roleplaying-UGE/main/BRP%20UGE%20ORC.md",
+      "bytes": 1428551,
+      "sha256": "eb2449b81bebfa1530bbc716916e84f18d26cc6118f3111fee6603d2d24e32e7"
+    }
+  ]
+}

@@ -528,6 +528,32 @@
           "title": "Entity Id",
           "type": "string"
         },
+        "equipped_slots": {
+          "additionalProperties": {
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "integer"
+                },
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "type": "object"
+          },
+          "title": "Equipped Slots",
+          "type": "object"
+        },
         "granted_actions": {
           "default": [],
           "items": {
@@ -802,6 +828,29 @@
           "minLength": 1,
           "title": "Item Id",
           "type": "string"
+        },
+        "item_stats": {
+          "additionalProperties": {
+            "anyOf": [
+              {
+                "type": "integer"
+              },
+              {
+                "type": "number"
+              },
+              {
+                "type": "boolean"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "title": "Item Stats",
+          "type": "object"
         },
         "load_cost": {
           "default": 0,

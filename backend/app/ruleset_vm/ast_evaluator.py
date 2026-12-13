@@ -603,9 +603,15 @@ WHITELISTED_FUNCTIONS: dict[str, Callable[[Sequence[object]], object]] = {
 
 
 class _Evaluator:
-    def __init__(self, context: Mapping[str, object], limits: EvalLimits) -> None:
+    def __init__(
+        self,
+        context: Mapping[str, object],
+        limits: EvalLimits,
+        roll_fn: Callable[[str], int | float] | None = None,
+    ) -> None:
         self._context = context
         self._limits = limits
+        self._roll_fn = roll_fn
         self._ops = 0
         self._start = time.perf_counter()
 
@@ -718,6 +724,21 @@ class _Evaluator:
                 raise
             return resolved is not None
 
+        if node.func_name == "roll":
+            _require_arity("roll", node.args, 1)
+            raw_expr = self.eval_node(node.args[0])
+            if not isinstance(raw_expr, str) or not raw_expr.strip():
+                raise FormulaError(
+                    "RPG-E1005",
+                    f"roll() expects a non-empty dice formula string, got {raw_expr!r}",
+                )
+            if self._roll_fn is None:
+                raise FormulaError(
+                    "RPG-E1005",
+                    "roll() is only permitted inside effect formulas with an active RNG stream",
+                )
+            return self._roll_fn(raw_expr)
+
         fn = WHITELISTED_FUNCTIONS.get(node.func_name)
         if fn is None:
             raise FormulaError(
@@ -731,11 +752,12 @@ def evaluate_formula(
     expr: str,
     context: Mapping[str, object] | None = None,
     limits: EvalLimits | None = None,
+    roll_fn: Callable[[str], int | float] | None = None,
 ) -> object:
     """Safely parse and evaluate an AST formula against a read-only context mapping."""
     active_limits = limits or EvalLimits()
     ast_root = parse_formula(expr, max_depth=active_limits.max_depth)
-    evaluator = _Evaluator(context or {}, active_limits)
+    evaluator = _Evaluator(context or {}, active_limits, roll_fn=roll_fn)
     return evaluator.eval_node(ast_root)
 
 
