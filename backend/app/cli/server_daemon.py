@@ -21,7 +21,73 @@ from typing import cast
 
 from app.cli.campaign_store import HeadlessLibraryStore
 from app.cli.models import MudTurnResult
+from app.media import GpuInventorySpec, plan_gpu_allocation
 from app.ruleset_vm import SeatRole
+from app.safety import AccessibilityProfile
+
+_DEFAULT_WEB_DIST_DIR: Path = Path(__file__).resolve().parents[3] / "desktop" / "dist"
+_WEB_CONTENT_TYPES: dict[str, str] = {
+    ".html": "text/html; charset=utf-8",
+    ".js": "application/javascript; charset=utf-8",
+    ".mjs": "application/javascript; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".svg": "image/svg+xml",
+    ".json": "application/json; charset=utf-8",
+    ".png": "image/png",
+    ".ico": "image/x-icon",
+    ".woff2": "font/woff2",
+}
+_BUILTIN_THEMES: tuple[str, ...] = (
+    "obsidian_grimdark",
+    "arcane_grimoire",
+    "classic_phosphor_mud",
+    "cyberpunk_neon_hud",
+    "astral_sci_fi_glass",
+    "clean_daylight_tabletop",
+)
+
+
+def _resolve_web_static_asset(dist_dir: Path, request_path: str) -> tuple[bytes, str] | None:
+    root = dist_dir.resolve()
+    if not root.is_dir():
+        return None
+    clean = urllib.parse.unquote(request_path.split("?", 1)[0].split("#", 1)[0]).lstrip("/")
+    if not clean:
+        clean = "index.html"
+    if ".." in [seg for seg in clean.split("/") if seg]:
+        return None
+    candidate = (root / clean).resolve()
+    if not candidate.is_relative_to(root):
+        return None
+    if candidate.is_file():
+        mime = _WEB_CONTENT_TYPES.get(candidate.suffix.lower(), "application/octet-stream")
+        return candidate.read_bytes(), mime
+    if "." not in Path(clean).name:
+        index_file = (root / "index.html").resolve()
+        if index_file.is_file() and index_file.is_relative_to(root):
+            return index_file.read_bytes(), _WEB_CONTENT_TYPES[".html"]
+    return None
+
+
+def _default_bootstrap_payload(store: HeadlessLibraryStore) -> dict[str, object]:
+    st = store.session_status()
+    gpu_plan = plan_gpu_allocation(
+        GpuInventorySpec(),
+        ai_provider_configured=(store.ai_provider != "none"),
+    )
+    return {
+        "protocol_version": "1.0",
+        "server_mode": store.server_mode,
+        "ai_provider": store.ai_provider,
+        "active_campaign_id": st.active_campaign_id,
+        "themes": list(_BUILTIN_THEMES),
+        "default_theme": "obsidian_grimdark",
+        "hardware_tier": gpu_plan.hardware_tier,
+        "default_image_backend": gpu_plan.default_image_backend,
+        "default_tts_backend": gpu_plan.default_tts_backend,
+        "accessibility": AccessibilityProfile().model_dump(mode="json"),
+    }
+
 
 _WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
 
@@ -479,12 +545,26 @@ class MeddahHeadlessServer:
             writer.close()
             return
 
+        if method == "GET" and path == "/api/v1/bootstrap":
+            bootstrap = _default_bootstrap_payload(self.store)
+            await self._send_http(writer, 200, "OK", json.dumps(bootstrap).encode("utf-8"))
+            writer.close()
+            return
+
         if method == "GET" and self.serve_web_client:
+            dist_dir = self.web_client_dir or _DEFAULT_WEB_DIST_DIR
+            resolved_asset = _resolve_web_static_asset(dist_dir, path)
+            if resolved_asset is not None:
+                asset_bytes, asset_mime = resolved_asset
+                await self._send_http(writer, 200, "OK", asset_bytes, content_type=asset_mime)
+                writer.close()
+                return
             html = (
                 b"<!doctype html><html><head><title>Meddah Headless Server</title></head>"
-                b"<body><h1>Meddah Headless Server v0.2.5</h1>"
-                b"<p>Unified Browser Web Client bundle attaches in Phase 6; use `meddah attach` "
-                b"or WebSocket <code>/ws/mud</code> now.</p></body></html>"
+                b"<body><h1>Meddah Headless Server</h1>"
+                b"<p>Build desktop/dist via <code>npm run build</code> in desktop/ to serve "
+                b"the Unified Browser Web Client, or connect via <code>meddah attach</code> "
+                b"or WebSocket <code>/ws/mud</code>.</p></body></html>"
             )
             await self._send_http(writer, 200, "OK", html, content_type="text/html; charset=utf-8")
             writer.close()

@@ -85,3 +85,29 @@ jobs:
 
       - name: Run Full Backend Test Suite
         run: uv run --directory backend pytest
+
+  desktop-quality:
+    name: Desktop TypeScript, WCAG 2.2 AA & Vite Build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: "npm"
+          cache-dependency-path: "desktop/package-lock.json"
+
+      - name: Install desktop dependencies
+        run: npm ci --prefix desktop
+
+      - name: Run TypeScript typecheck
+        run: npm --prefix desktop run typecheck
+
+      - name: Run Vitest & axe-core WCAG 2.2 AA gate
+        run: npm --prefix desktop test
+
+      - name: Build Unified Web Client bundle
+        run: npm --prefix desktop run build
