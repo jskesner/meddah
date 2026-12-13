@@ -1,10 +1,41 @@
-"""Layer 2: Deterministic GM Director, Dialogue Broker, Stunts, Solo Oracle & Deed Ledger."""
+"""Layer 2: Deterministic & AI GM Directors, Routers, RAW Mercy, Dialogue & Quest Engine."""
 
+from app.agents.ai_fallback_router import (
+    FALLBACK_STATUS_BADGE,
+    AiFallbackRouter,
+    CircuitState,
+    ProviderCircuitStatus,
+    RoutedLlmResult,
+)
+from app.agents.ai_fallback_router import (
+    MODULE_MANIFEST as AI_FALLBACK_ROUTER_MANIFEST,
+)
+from app.agents.ai_gm import (
+    MODULE_MANIFEST as AI_GM_MANIFEST,
+)
+from app.agents.ai_gm import (
+    AiGmOrchestrator,
+    AiGmProposalEnvelope,
+    AiGmTurnResult,
+    AiToolCall,
+    AiToolName,
+    PlaystyleToneProfile,
+    compile_session_recap,
+)
 from app.agents.canonical_deed_ledger import (
     MODULE_MANIFEST as CANONICAL_DEED_LEDGER_MANIFEST,
 )
 from app.agents.canonical_deed_ledger import (
     CanonicalDeedLedger,
+)
+from app.agents.context_budget import (
+    MODULE_MANIFEST as CONTEXT_BUDGET_MANIFEST,
+)
+from app.agents.context_budget import (
+    AssembledMicroPrompt,
+    ContextBudgetConfig,
+    ContextSectionInput,
+    assemble_micro_prompt,
 )
 from app.agents.contracts import (
     CoGmAutomationMode,
@@ -47,12 +78,102 @@ from app.agents.deterministic_gm_director import (
     roll_meaning_table,
     score_tactical_actions,
 )
+from app.agents.gm_difficulty_and_mercy_director import (
+    MODULE_MANIFEST as GM_MERCY_MANIFEST,
+)
+from app.agents.gm_difficulty_and_mercy_director import (
+    AntiTpkDecision,
+    AntiTpkPolicy,
+    BehindScreenRollDecision,
+    EncounterScalingDecision,
+    EncounterScalingMode,
+    EnemyRuthlessness,
+    EnemyTargetingDecision,
+    GmDifficultyConfig,
+    GmStylePresetId,
+    HintAndWarningDecision,
+    HintPolicy,
+    RollFudgingPolicy,
+    build_gm_preset_config,
+    evaluate_anti_tpk,
+    evaluate_behind_screen_roll,
+    evaluate_blunder_and_hints,
+    evaluate_encounter_scaling,
+    evaluate_enemy_targeting_doctrine,
+)
 from app.agents.improvised_stunt_resolver import (
     MODULE_MANIFEST as IMPROVISED_STUNT_MANIFEST,
 )
 from app.agents.improvised_stunt_resolver import (
     match_freeform_intent,
     resolve_improvised_stunt,
+)
+from app.agents.llm_router import (
+    MODULE_MANIFEST as LLM_ROUTER_MANIFEST,
+)
+from app.agents.llm_router import (
+    AiTier,
+    LlmProviderConfig,
+    LlmProviderName,
+    LlmRequest,
+    LlmResponse,
+    LlmRouter,
+    LlmTransport,
+    OllamaHttpTransport,
+    parse_tolerant_json_envelope,
+)
+from app.agents.local_llm_queue import (
+    MODULE_MANIFEST as LOCAL_LLM_QUEUE_MANIFEST,
+)
+from app.agents.local_llm_queue import (
+    LocalLlmQueue,
+    QueuedLlmJob,
+    QueueJobStatus,
+)
+from app.agents.prompt_manager import (
+    MODULE_MANIFEST as PROMPT_MANAGER_MANIFEST,
+)
+from app.agents.prompt_manager import (
+    PromptLibrary,
+    PromptRenderResult,
+    PromptTemplateSpec,
+    parse_prompt_markdown,
+)
+from app.agents.quest_director import (
+    MODULE_MANIFEST as QUESTS_MODULE_MANIFEST,
+)
+from app.agents.quest_director import (
+    AbandonmentProposal,
+    AbandonmentStatus,
+    CampaignArcPlan,
+    CampaignStructureMode,
+    ClueMatrixLintIssue,
+    ClueSourceKind,
+    ClueSourceSpec,
+    CompanionStakeTier,
+    EpisodeBeat,
+    EpisodeBlueprint,
+    FrontThreatSpec,
+    MysteryClueMatrix,
+    MysteryRevelationSpec,
+    QuestGraph,
+    QuestObjectiveSpec,
+    QuestStageSpec,
+    QuestStatus,
+    QuestTier,
+    TriggerKind,
+    advance_episode_beat,
+    advance_front_threat,
+    discover_clue_source,
+    evaluate_quest_trigger,
+    finalize_quest_abandonment,
+    gm_override_abandonment,
+    lint_three_clue_matrix,
+    player_safe_quest_view,
+    propose_emergent_quest,
+    propose_quest_abandonment,
+    resolve_companion_confrontation,
+    vote_quest_abandonment,
 )
 
 AGENTS_PHASE4A_MODULE_MANIFESTS = (
@@ -62,15 +183,64 @@ AGENTS_PHASE4A_MODULE_MANIFESTS = (
     DETERMINISTIC_GM_DIRECTOR_MANIFEST,
 )
 
+AGENTS_PHASE4B_MODULE_MANIFESTS = (
+    PROMPT_MANAGER_MANIFEST,
+    CONTEXT_BUDGET_MANIFEST,
+    LLM_ROUTER_MANIFEST,
+    LOCAL_LLM_QUEUE_MANIFEST,
+    AI_FALLBACK_ROUTER_MANIFEST,
+    GM_MERCY_MANIFEST,
+    AI_GM_MANIFEST,
+    QUESTS_MODULE_MANIFEST,
+)
+
+AGENTS_MODULE_MANIFESTS = (
+    *AGENTS_PHASE4A_MODULE_MANIFESTS,
+    *AGENTS_PHASE4B_MODULE_MANIFESTS,
+)
+
 __all__ = [
+    "AGENTS_MODULE_MANIFESTS",
     "AGENTS_PHASE4A_MODULE_MANIFESTS",
+    "AGENTS_PHASE4B_MODULE_MANIFESTS",
+    "AI_FALLBACK_ROUTER_MANIFEST",
+    "AI_GM_MANIFEST",
     "CANONICAL_DEED_LEDGER_MANIFEST",
+    "CONTEXT_BUDGET_MANIFEST",
     "DETERMINISTIC_DIALOGUE_MANIFEST",
     "DETERMINISTIC_GM_DIRECTOR_MANIFEST",
+    "FALLBACK_STATUS_BADGE",
+    "GM_MERCY_MANIFEST",
     "IMPROVISED_STUNT_MANIFEST",
+    "LLM_ROUTER_MANIFEST",
+    "LOCAL_LLM_QUEUE_MANIFEST",
+    "PROMPT_MANAGER_MANIFEST",
+    "QUESTS_MODULE_MANIFEST",
+    "AbandonmentProposal",
+    "AbandonmentStatus",
+    "AiFallbackRouter",
+    "AiGmOrchestrator",
+    "AiGmProposalEnvelope",
+    "AiGmTurnResult",
+    "AiTier",
+    "AiToolCall",
+    "AiToolName",
+    "AntiTpkDecision",
+    "AntiTpkPolicy",
+    "AssembledMicroPrompt",
+    "BehindScreenRollDecision",
+    "CampaignArcPlan",
+    "CampaignStructureMode",
     "CanonicalDeedLedger",
+    "CircuitState",
+    "ClueMatrixLintIssue",
+    "ClueSourceKind",
+    "ClueSourceSpec",
     "CoGmAutomationMode",
     "CoGmDomain",
+    "CompanionStakeTier",
+    "ContextBudgetConfig",
+    "ContextSectionInput",
     "DeedFact",
     "DeedValence",
     "DeterministicDialogueBroker",
@@ -81,23 +251,81 @@ __all__ = [
     "DialogueTopicChip",
     "DirectorTurnResponse",
     "DispositionTier",
+    "EncounterScalingDecision",
+    "EncounterScalingMode",
+    "EnemyRuthlessness",
+    "EnemyTargetingDecision",
+    "EpisodeBeat",
+    "EpisodeBlueprint",
     "EpisodicMemorySummary",
+    "FrontThreatSpec",
+    "GmDifficultyConfig",
+    "GmStylePresetId",
+    "HintAndWarningDecision",
+    "HintPolicy",
+    "LlmProviderConfig",
+    "LlmProviderName",
+    "LlmRequest",
+    "LlmResponse",
+    "LlmRouter",
+    "LlmTransport",
+    "LocalLlmQueue",
     "MeaningRollResult",
     "MemoryProvenance",
     "MemoryTier",
+    "MysteryClueMatrix",
+    "MysteryRevelationSpec",
     "NpcDialogueProfile",
     "NpcKnowledgeEntry",
+    "OllamaHttpTransport",
     "OracleFateResult",
     "OracleFateVerdict",
     "OracleOdds",
+    "PlaystyleToneProfile",
+    "PromptLibrary",
+    "PromptRenderResult",
+    "PromptTemplateSpec",
+    "ProviderCircuitStatus",
+    "QuestGraph",
+    "QuestObjectiveSpec",
+    "QuestStageSpec",
+    "QuestStatus",
+    "QuestTier",
+    "QueueJobStatus",
+    "QueuedLlmJob",
+    "RollFudgingPolicy",
     "RollPromptProposal",
+    "RoutedLlmResult",
     "StuntOutcomeKind",
     "StuntResolutionResult",
     "TacticalActionScore",
+    "TriggerKind",
+    "advance_episode_beat",
+    "advance_front_threat",
+    "assemble_micro_prompt",
+    "build_gm_preset_config",
+    "compile_session_recap",
+    "discover_clue_source",
     "disposition_tier_for_score",
+    "evaluate_anti_tpk",
+    "evaluate_behind_screen_roll",
+    "evaluate_blunder_and_hints",
+    "evaluate_encounter_scaling",
+    "evaluate_enemy_targeting_doctrine",
+    "evaluate_quest_trigger",
+    "finalize_quest_abandonment",
+    "gm_override_abandonment",
+    "lint_three_clue_matrix",
     "match_freeform_intent",
+    "parse_prompt_markdown",
+    "parse_tolerant_json_envelope",
+    "player_safe_quest_view",
+    "propose_emergent_quest",
+    "propose_quest_abandonment",
+    "resolve_companion_confrontation",
     "resolve_improvised_stunt",
     "roll_fate_oracle",
     "roll_meaning_table",
     "score_tactical_actions",
+    "vote_quest_abandonment",
 ]

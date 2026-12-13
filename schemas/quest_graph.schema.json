@@ -1,0 +1,258 @@
+{
+  "$defs": {
+    "QuestObjectiveSpec": {
+      "additionalProperties": false,
+      "description": "Single deterministic or narrative milestone inside a quest stage.",
+      "properties": {
+        "completed": {
+          "default": false,
+          "title": "Completed",
+          "type": "boolean"
+        },
+        "description": {
+          "minLength": 1,
+          "title": "Description",
+          "type": "string"
+        },
+        "objective_id": {
+          "minLength": 1,
+          "title": "Objective Id",
+          "type": "string"
+        },
+        "optional": {
+          "default": false,
+          "title": "Optional",
+          "type": "boolean"
+        },
+        "target_poi_node_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Target Poi Node Id"
+        },
+        "trigger_kind": {
+          "enum": [
+            "kill",
+            "item",
+            "room",
+            "clock",
+            "rp_milestone"
+          ],
+          "title": "Trigger Kind",
+          "type": "string"
+        },
+        "trigger_target": {
+          "minLength": 1,
+          "title": "Trigger Target",
+          "type": "string"
+        }
+      },
+      "required": [
+        "objective_id",
+        "description",
+        "trigger_kind",
+        "trigger_target"
+      ],
+      "title": "QuestObjectiveSpec",
+      "type": "object"
+    },
+    "QuestStageSpec": {
+      "additionalProperties": false,
+      "description": "Branching stage node in a hierarchical QuestGraph.",
+      "properties": {
+        "fail_forward_stage_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fail Forward Stage Id"
+        },
+        "hidden_gm_notes": {
+          "default": "",
+          "title": "Hidden Gm Notes",
+          "type": "string"
+        },
+        "is_terminal_failure": {
+          "default": false,
+          "title": "Is Terminal Failure",
+          "type": "boolean"
+        },
+        "is_terminal_success": {
+          "default": false,
+          "title": "Is Terminal Success",
+          "type": "boolean"
+        },
+        "next_stage_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Next Stage Id"
+        },
+        "objectives": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/QuestObjectiveSpec"
+          },
+          "title": "Objectives",
+          "type": "array"
+        },
+        "player_summary": {
+          "default": "",
+          "title": "Player Summary",
+          "type": "string"
+        },
+        "stage_id": {
+          "minLength": 1,
+          "title": "Stage Id",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "stage_id",
+        "title"
+      ],
+      "title": "QuestStageSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Branching, Fog-of-War-safe quest state machine linked to world POIs.",
+  "properties": {
+    "completed_stage_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Completed Stage Ids",
+      "type": "array"
+    },
+    "current_stage_id": {
+      "minLength": 1,
+      "title": "Current Stage Id",
+      "type": "string"
+    },
+    "giver_npc_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Giver Npc Id"
+    },
+    "linked_poi_node_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Linked Poi Node Ids",
+      "type": "array"
+    },
+    "locked_by_gm": {
+      "default": false,
+      "title": "Locked By Gm",
+      "type": "boolean"
+    },
+    "quest_id": {
+      "minLength": 1,
+      "title": "Quest Id",
+      "type": "string"
+    },
+    "reward_currency": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Reward Currency",
+      "type": "integer"
+    },
+    "reward_items": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Reward Items",
+      "type": "array"
+    },
+    "stages": {
+      "additionalProperties": {
+        "$ref": "#/$defs/QuestStageSpec"
+      },
+      "title": "Stages",
+      "type": "object"
+    },
+    "stakeholder_entity_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Stakeholder Entity Ids",
+      "type": "array"
+    },
+    "stakeholder_faction_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Stakeholder Faction Ids",
+      "type": "array"
+    },
+    "status": {
+      "default": "active",
+      "enum": [
+        "active",
+        "completed",
+        "abandoned",
+        "failed"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "tier": {
+      "default": "side_quest",
+      "enum": [
+        "main_arc",
+        "major_quest",
+        "side_quest",
+        "rumor_lead"
+      ],
+      "title": "Tier",
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "quest_id",
+    "title",
+    "current_stage_id"
+  ],
+  "title": "QuestGraph",
+  "type": "object"
+}

@@ -1,0 +1,72 @@
+{
+  "additionalProperties": false,
+  "description": "Parsed YAML-front-matter prompt template with SHA-256 provenance hash.",
+  "properties": {
+    "content_hash": {
+      "minLength": 1,
+      "title": "Content Hash",
+      "type": "string"
+    },
+    "is_user_override": {
+      "default": false,
+      "title": "Is User Override",
+      "type": "boolean"
+    },
+    "max_tokens": {
+      "default": 4096,
+      "minimum": 64,
+      "title": "Max Tokens",
+      "type": "integer"
+    },
+    "model_overrides": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Model Overrides",
+      "type": "object"
+    },
+    "output_schema_name": {
+      "default": "",
+      "title": "Output Schema Name",
+      "type": "string"
+    },
+    "prompt_id": {
+      "minLength": 1,
+      "title": "Prompt Id",
+      "type": "string"
+    },
+    "required_variables": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Required Variables",
+      "type": "array"
+    },
+    "section_weights": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Section Weights",
+      "type": "object"
+    },
+    "template_body": {
+      "minLength": 1,
+      "title": "Template Body",
+      "type": "string"
+    },
+    "version": {
+      "minLength": 1,
+      "title": "Version",
+      "type": "string"
+    }
+  },
+  "required": [
+    "prompt_id",
+    "version",
+    "template_body",
+    "content_hash"
+  ],
+  "title": "PromptTemplateSpec",
+  "type": "object"
+}

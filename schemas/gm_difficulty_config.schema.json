@@ -1,0 +1,98 @@
+{
+  "additionalProperties": false,
+  "description": "Granular 5-lever GM referee policy defaulting strictly to Rules as Written (RAW).",
+  "properties": {
+    "allow_boss_fudging": {
+      "default": false,
+      "title": "Allow Boss Fudging",
+      "type": "boolean"
+    },
+    "anti_tpk_override": {
+      "default": false,
+      "title": "Anti Tpk Override",
+      "type": "boolean"
+    },
+    "anti_tpk_policy": {
+      "default": "raw_no_intervention",
+      "enum": [
+        "raw_no_intervention",
+        "fail_forward_capture",
+        "villain_objective_exit",
+        "diegetic_miracle_debt"
+      ],
+      "title": "Anti Tpk Policy",
+      "type": "string"
+    },
+    "encounter_scaling": {
+      "default": "static_raw",
+      "enum": [
+        "static_raw",
+        "bounded_regional_band",
+        "party_balanced_budget"
+      ],
+      "title": "Encounter Scaling",
+      "type": "string"
+    },
+    "enemy_ruthlessness": {
+      "default": "archetype_authentic_raw",
+      "enum": [
+        "archetype_authentic_raw",
+        "wargame_ruthless",
+        "tabletop_cinematic",
+        "pulp_forgiving"
+      ],
+      "title": "Enemy Ruthlessness",
+      "type": "string"
+    },
+    "fudge_rolls": {
+      "default": false,
+      "title": "Fudge Rolls",
+      "type": "boolean"
+    },
+    "hint_policy": {
+      "default": "raw_checks_only",
+      "enum": [
+        "raw_checks_only",
+        "diegetic_nudges",
+        "progressive_on_demand"
+      ],
+      "title": "Hint Policy",
+      "type": "string"
+    },
+    "lethality_warning_margin": {
+      "default": 3,
+      "minimum": 1,
+      "title": "Lethality Warning Margin",
+      "type": "integer"
+    },
+    "preset_id": {
+      "default": "rules_as_written",
+      "enum": [
+        "rules_as_written",
+        "balanced_tabletop",
+        "story_first_merciful",
+        "tactical_challenge"
+      ],
+      "title": "Preset Id",
+      "type": "string"
+    },
+    "roll_fudging_policy": {
+      "default": "open_raw",
+      "enum": [
+        "open_raw",
+        "hidden_honest",
+        "merciful_gm_screen"
+      ],
+      "title": "Roll Fudging Policy",
+      "type": "string"
+    },
+    "stall_turn_threshold": {
+      "default": 3,
+      "minimum": 1,
+      "title": "Stall Turn Threshold",
+      "type": "integer"
+    }
+  },
+  "title": "GmDifficultyConfig",
+  "type": "object"
+}
