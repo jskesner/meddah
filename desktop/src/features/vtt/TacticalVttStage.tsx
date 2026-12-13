@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
+import type { SessionSnapshot } from "../../services/types.ts";
 import type { TimeOfDaySlot } from "../../themes/types.ts";
 import { PixiCanvasOverlay } from "./PixiCanvasOverlay.tsx";
 import { TurnOrderStrip } from "./TurnOrderStrip.tsx";
@@ -63,11 +64,15 @@ export function TacticalVttStage({
   highContrast,
   dualEncoding,
   lutTintColor,
+  liveVtt,
+  onVttAction,
 }: {
   timeOfDay: TimeOfDaySlot;
   highContrast: boolean;
   dualEncoding: boolean;
   lutTintColor: string;
+  liveVtt?: SessionSnapshot["vtt"] | null;
+  onVttAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
 }) {
   const [scene, setScene] = useState<VttSceneState>(() => createInitialVttScene());
   const [initiative, setInitiative] = useState<TurnInitiativeEntry[]>(() =>
@@ -117,6 +122,22 @@ export function TacticalVttStage({
 
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const cellRefs = useRef<Record<string, HTMLDivElement | null>>({});
+
+  useEffect(() => {
+    if (!liveVtt?.annotations || liveVtt.annotations.length === 0) return;
+    setScene((prev) => ({
+      ...prev,
+      annotations: liveVtt.annotations.map((ann, idx) => ({
+        annotationId: ann.annotation_id || `live_ann_${idx}`,
+        authorSeatId: ann.gm_only ? "gm" : "seat_1",
+        kind: "sticky_pin",
+        x: ann.x,
+        y: ann.y,
+        label: ann.label,
+        gmOnly: Boolean(ann.gm_only),
+      })),
+    }));
+  }, [liveVtt]);
 
   // Modern Web Guidance toolbar roving-tabindex fallback when native focusgroup is unavailable
   useEffect(() => {
@@ -254,6 +275,9 @@ export function TacticalVttStage({
     const msg = `${seatDisplay} pinged cell (${cx}, ${cy}).`;
     setStatusMessage(msg);
     announce(msg);
+    if (onVttAction) {
+      void onVttAction("ping", { x: cx, y: cy, camera_pull: cameraPull });
+    }
   }
 
   function placeStickyPin(cx: number, cy: number) {
@@ -277,6 +301,9 @@ export function TacticalVttStage({
     const msg = `Placed ${gmOnly ? "GM-only " : ""}pin "${label}" at (${cx}, ${cy}).`;
     setStatusMessage(msg);
     announce(msg);
+    if (onVttAction) {
+      void onVttAction("add_annotation", { x: cx, y: cy, label, gm_only: gmOnly });
+    }
   }
 
   function handleActivateCell(cx: number, cy: number) {
@@ -392,6 +419,16 @@ export function TacticalVttStage({
       const msg = `Rescaled map via 2-point caliper to ${formatScalePillLabel(nextScale)}.`;
       setStatusMessage(msg);
       announce(msg);
+      if (onVttAction) {
+        void onVttAction("caliper_rescale", {
+          x1: caliperP1[0],
+          y1: caliperP1[1],
+          x2: caliperP2[0],
+          y2: caliperP2[1],
+          known_distance: known,
+          distance_unit: caliperUnit,
+        });
+      }
     } catch (err) {
       setCaliperError(err instanceof Error ? err.message : "Invalid caliper calibration.");
     }
@@ -409,6 +446,9 @@ export function TacticalVttStage({
     const msg = cryptDoorOpen ? "Closed crypt door (LoS sealed)." : "Opened crypt door (LoS clear).";
     setStatusMessage(msg);
     announce(msg);
+    if (onVttAction) {
+      void onVttAction("toggle_door", { wall_id: "wall_crypt_door" });
+    }
   }
 
   const visibleInitiativeOrder = useMemo(
@@ -559,6 +599,9 @@ export function TacticalVttStage({
                 ...prev,
                 scale: { ...prev.scale, ...SCALE_PRESET_CONFIGS[preset] },
               }));
+              if (onVttAction) {
+                void onVttAction("set_scale_preset", { scale_preset: preset });
+              }
             }}
           >
             <option value="skirmish">Skirmish (5 ft)</option>

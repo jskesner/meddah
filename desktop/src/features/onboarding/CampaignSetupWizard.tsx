@@ -4,10 +4,10 @@ import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
 export interface OnboardingConfig {
   playMode: "solo" | "gmless_coop" | "hosted_multiplayer" | "headless_remote";
   hardwareTier: "tier_a" | "tier_b" | "tier_c";
-  rulesetId: "classic_d20_fantasy" | "grimdark_d100_investigative" | "narrative_2d6_clocks";
+  rulesetId: string;
   moduleProfile: "minimal" | "classic_tabletop" | "full_simulation" | "custom";
   paradigm: "serialized_epic" | "episodic" | "west_marches";
-  worldStarter: "ashfall_crypt" | "devils_reef" | "clockwork_train" | "blank_sandbox";
+  worldStarter: string;
   contentRating: "everyone" | "teen" | "mature" | "custom";
   lines: string[];
   characterName: string;
@@ -29,10 +29,12 @@ const TRIGGER_OPTIONS = ["Arachnophobia", "Body Horror", "Claustrophobia"] as co
 
 export function CampaignSetupWizard({
   open,
+  availableRulesets,
   onComplete,
   onClose,
 }: {
   open: boolean;
+  availableRulesets?: readonly { package_id: string; name: string }[];
   onComplete: (config: OnboardingConfig) => void;
   onClose: () => void;
 }) {
@@ -155,13 +157,23 @@ export function CampaignSetupWizard({
                 onChange={(e) =>
                   setConfig((prev) => ({
                     ...prev,
-                    rulesetId: e.target.value as OnboardingConfig["rulesetId"],
+                    rulesetId: e.target.value,
                   }))
                 }
               >
-                <option value="classic_d20_fantasy">Classic d20 Fantasy</option>
-                <option value="grimdark_d100_investigative">Grimdark d100 Investigative</option>
-                <option value="narrative_2d6_clocks">Narrative 2d6 Clocks</option>
+                {availableRulesets && availableRulesets.length > 0 ? (
+                  availableRulesets.map((rs) => (
+                    <option key={rs.package_id} value={rs.package_id}>
+                      {rs.name}
+                    </option>
+                  ))
+                ) : (
+                  <>
+                    <option value="classic_d20_fantasy">Classic d20 Fantasy</option>
+                    <option value="grimdark_d100_investigative">Grimdark d100 Investigative</option>
+                    <option value="narrative_2d6_clocks">Narrative 2d6 Clocks</option>
+                  </>
+                )}
               </select>
             </div>
             <div className="field-group">

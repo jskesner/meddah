@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
+import type { SessionSnapshot } from "../../services/types.ts";
 
 const WORLD_SUBTABS = [
   { id: "world_dungeon", label: "World & Multi-Floor Dungeon" },
@@ -40,7 +41,15 @@ const DISPOSITION_RANK: Record<DialogueChip["minDisposition"], number> = {
 const MEANING_ACTIONS = ["Reveal", "Fortify", "Deceive", "Restore", "Uncover"];
 const MEANING_THEMES = ["Oath", "Relic", "Crypt", "Shadow", "Beacon"];
 
-export function WorldAndDirectorStudio() {
+export function WorldAndDirectorStudio({
+  liveStudios,
+  onStudioAction,
+  onDirectorAction,
+}: {
+  liveStudios?: SessionSnapshot["studios"] | null;
+  onStudioAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
+  onDirectorAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
+} = {}) {
   const [subTab, setSubTab] = useState<string>("world_dungeon");
 
   // World / Dungeon Graph + Copy-on-Write overlay state
@@ -104,6 +113,22 @@ export function WorldAndDirectorStudio() {
   // Linter state
   const [findings, setFindings] = useState<LinterFinding[]>([]);
 
+  useEffect(() => {
+    if (!liveStudios) return;
+    setOverlayEdits(liveStudios.overlay_version);
+    if (liveStudios.world_nodes.length > 0) {
+      setRooms(
+        liveStudios.world_nodes.map((n, idx) => ({
+          id: n.node_id,
+          name: n.name,
+          floorIndex: idx === 0 ? 0 : idx,
+          zStratum: n.z_stratum || "Z0",
+          exits: [],
+        })),
+      );
+    }
+  }, [liveStudios]);
+
   const roomNameId = useId();
   const roomFloorId = useId();
   const npcSelectId = useId();
@@ -134,15 +159,28 @@ export function WorldAndDirectorStudio() {
         doubles ? " [Random Complication Triggered!]" : ""
       }`,
     );
+    if (onDirectorAction) {
+      void onDirectorAction("fate_oracle", {
+        question: oracleQuestion,
+        odds: oracleOdds,
+        chaos_factor: chaosFactor,
+      });
+    }
   }
 
   function rollMeaning() {
     const action = MEANING_ACTIONS[oracleSeed % MEANING_ACTIONS.length];
     const theme = MEANING_THEMES[(oracleSeed + chaosFactor) % MEANING_THEMES.length];
     setMeaningOutput(`Meaning Oracle: ${action} + ${theme}`);
+    if (onDirectorAction) {
+      void onDirectorAction("meaning_table", {});
+    }
   }
 
   function runConsistencyLinter() {
+    if (onDirectorAction) {
+      void onDirectorAction("run_linter", {});
+    }
     const exitErrors: LinterFinding[] = [];
     for (const room of rooms) {
       if (room.exits.length === 0) {
@@ -201,6 +239,9 @@ export function WorldAndDirectorStudio() {
                     onClick={() => {
                       setBakedMessage(`Baked ${overlayEdits} overlay edit(s) to .rpgworld base.`);
                       setOverlayEdits(0);
+                      if (onStudioAction) {
+                        void onStudioAction("bake_world_overlay", {});
+                      }
                     }}
                   >
                     Bake to Base Template
@@ -256,6 +297,12 @@ export function WorldAndDirectorStudio() {
                         },
                       ]);
                       setOverlayEdits((n) => n + 1);
+                      if (onStudioAction) {
+                        void onStudioAction("add_world_room", {
+                          node_id: id,
+                          name: newRoomName.trim(),
+                        });
+                      }
                       setNewRoomName("");
                     }}
                   >
