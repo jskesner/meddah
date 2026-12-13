@@ -65,6 +65,7 @@ export function TacticalVttStage({
   dualEncoding,
   lutTintColor,
   liveVtt,
+  pendingReaction,
   onVttAction,
 }: {
   timeOfDay: TimeOfDaySlot;
@@ -72,6 +73,7 @@ export function TacticalVttStage({
   dualEncoding: boolean;
   lutTintColor: string;
   liveVtt?: SessionSnapshot["vtt"] | null;
+  pendingReaction?: SessionSnapshot["mud"]["pending_reaction"] | null;
   onVttAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
 }) {
   const [scene, setScene] = useState<VttSceneState>(() => createInitialVttScene());
@@ -124,19 +126,56 @@ export function TacticalVttStage({
   const cellRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useEffect(() => {
-    if (!liveVtt?.annotations || liveVtt.annotations.length === 0) return;
-    setScene((prev) => ({
-      ...prev,
-      annotations: liveVtt.annotations.map((ann, idx) => ({
-        annotationId: ann.annotation_id || `live_ann_${idx}`,
-        authorSeatId: ann.gm_only ? "gm" : "seat_1",
-        kind: "sticky_pin",
-        x: ann.x,
-        y: ann.y,
-        label: ann.label,
-        gmOnly: Boolean(ann.gm_only),
-      })),
-    }));
+    if (!liveVtt) return;
+    if (liveVtt.annotations && liveVtt.annotations.length > 0) {
+      setScene((prev) => ({
+        ...prev,
+        annotations: liveVtt.annotations.map((ann, idx) => ({
+          annotationId: ann.annotation_id || `live_ann_${idx}`,
+          authorSeatId: ann.gm_only ? "gm" : "seat_1",
+          kind: "sticky_pin",
+          x: ann.x,
+          y: ann.y,
+          label: ann.label,
+          gmOnly: Boolean(ann.gm_only),
+        })),
+      }));
+    }
+    const flow = liveVtt.flow_state as
+      | {
+          mode?: FlowMode;
+          round_number?: number;
+          turn_order?: string[];
+          initiative_scores?: Record<string, number>;
+          active_entity_id?: string | null;
+          delayed_entities?: string[];
+        }
+      | undefined;
+    if (flow && flow.mode) {
+      setFlowMode(flow.mode);
+      if (typeof flow.round_number === "number" && flow.round_number > 0) {
+        setRoundNumber(flow.round_number);
+      }
+      if (Array.isArray(flow.turn_order) && flow.turn_order.length > 0) {
+        const delayedSet = new Set(flow.delayed_entities ?? []);
+        const mapped: TurnInitiativeEntry[] = flow.turn_order.map((eid) => ({
+          entityId: eid,
+          label: eid,
+          factionDisposition: eid.startsWith("pc") ? "ally" : "hostile",
+          initiative: Number(flow.initiative_scores?.[eid] ?? 10),
+          reactionAvailable: true,
+          delayed: delayedSet.has(eid),
+          readying: false,
+          conditions: [],
+          hiddenFromPlayers: false,
+        }));
+        setInitiative(mapped);
+        if (flow.active_entity_id) {
+          const idx = mapped.findIndex((m) => m.entityId === flow.active_entity_id);
+          if (idx >= 0) setActiveTurnIdx(idx);
+        }
+      }
+    }
   }, [liveVtt]);
 
   // Modern Web Guidance toolbar roving-tabindex fallback when native focusgroup is unavailable
@@ -989,9 +1028,34 @@ export function TacticalVttStage({
         flowMode={flowMode}
         perspective={perspective}
         tokensById={scene.tokens}
-        onFlowModeChange={setFlowMode}
-        onNextTurn={() => stepTurn(1)}
+        pendingReaction={pendingReaction ?? null}
+        onFlowModeChange={(nextMode) => {
+          setFlowMode(nextMode);
+          if (onVttAction) {
+            void onVttAction("set_flow_mode", { mode: nextMode });
+          }
+        }}
+        onNextTurn={() => {
+          stepTurn(1);
+          if (onVttAction) {
+            void onVttAction("advance_turn", {});
+          }
+        }}
         onPrevTurn={() => stepTurn(-1)}
+        onStartInitiative={
+          onVttAction
+            ? () => {
+                void onVttAction("start_initiative", {});
+              }
+            : undefined
+        }
+        onHandoffSpotlight={
+          onVttAction
+            ? (entityId) => {
+                void onVttAction("handoff_spotlight", { entity_id: entityId });
+              }
+            : undefined
+        }
         onToggleReaction={(entityId) =>
           setInitiative((prev) =>
             prev.map((item) =>
@@ -1001,13 +1065,16 @@ export function TacticalVttStage({
             ),
           )
         }
-        onToggleDelay={(entityId) =>
+        onToggleDelay={(entityId) => {
           setInitiative((prev) =>
             prev.map((item) =>
               item.entityId === entityId ? { ...item, delayed: !item.delayed } : item,
             ),
-          )
-        }
+          );
+          if (onVttAction) {
+            void onVttAction("delay_turn", { entity_id: entityId });
+          }
+        }}
         onToggleReady={(entityId) =>
           setInitiative((prev) =>
             prev.map((item) =>

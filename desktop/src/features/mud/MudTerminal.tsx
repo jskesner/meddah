@@ -35,6 +35,12 @@ export function MudTerminal({
   timeSkip,
   commsChannels,
   languages,
+  pendingManualRoll,
+  pendingReaction,
+  aliases,
+  onSubmitManualRoll,
+  onCancelManualRoll,
+  onRespondReaction,
   onSubmitCommand,
   onToggleBookmark,
   onVoteTimeSkip,
@@ -45,6 +51,21 @@ export function MudTerminal({
   timeSkip: TimeSkipProposalState | null;
   commsChannels?: readonly { id: CommsChannelId; label: string }[];
   languages?: readonly string[];
+  pendingManualRoll?: {
+    action_id: string;
+    formula?: string;
+    modifier_formula?: string;
+    target_formula?: string;
+  } | null;
+  pendingReaction?: {
+    window_id: string;
+    pending_action_id: string;
+    prompts: Array<{ target_id: string; eligible_reaction_ids: string[] }>;
+  } | null;
+  aliases?: Record<string, string>;
+  onSubmitManualRoll?: (total: number) => void;
+  onCancelManualRoll?: () => void;
+  onRespondReaction?: (choice: string) => void;
   onSubmitCommand: (command: string, channel: CommsChannelId, language: string) => void;
   onToggleBookmark: (entryId: string) => void;
   onVoteTimeSkip: (vote: TimeSkipVote) => void;
@@ -64,6 +85,7 @@ export function MudTerminal({
   const [commsChannel, setCommsChannel] = useState<CommsChannelId>("say");
   const [language, setLanguage] = useState("Common");
   const [commandInput, setCommandInput] = useState("");
+  const [manualRollInput, setManualRollInput] = useState("15");
   const [history, setHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [activityInput, setActivityInput] = useState("");
@@ -75,6 +97,7 @@ export function MudTerminal({
   const langId = useId();
   const cmdId = useId();
   const activityId = useId();
+  const manualRollId = useId();
 
   const filtered = filterMudEntries(entries, channelFilter, searchQuery);
 
@@ -245,6 +268,90 @@ export function MudTerminal({
             </ul>
           )}
         </div>
+      )}
+
+      {pendingManualRoll && (
+        <div className="timeskip-banner" role="region" aria-label="Manual Roll Prompt">
+          <div className="timeskip-header">
+            <strong>Manual Roll Required:</strong> {pendingManualRoll.action_id} (
+            {pendingManualRoll.formula ?? "dice"} mod {pendingManualRoll.modifier_formula ?? "0"} vs{" "}
+            {pendingManualRoll.target_formula ?? "none"})
+          </div>
+          <div className="timeskip-actions">
+            <label htmlFor={manualRollId}>Tabletop Roll Total</label>
+            <input
+              id={manualRollId}
+              type="number"
+              value={manualRollInput}
+              onChange={(e) => setManualRollInput(e.target.value)}
+            />
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                const parsed = Number(manualRollInput);
+                const val = Number.isFinite(parsed) ? parsed : 10;
+                onSubmitManualRoll?.(val);
+                announce(`Submitted manual roll total ${val}`);
+              }}
+            >
+              Submit Roll
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onCancelManualRoll?.()}
+            >
+              Cancel Roll
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingReaction && (
+        <div className="timeskip-banner" role="region" aria-label="Reaction Window Prompt">
+          <div className="timeskip-header">
+            <strong>Reaction Opportunity Before {pendingReaction.pending_action_id}:</strong>{" "}
+            {pendingReaction.prompts.map((p) => p.target_id).join(", ")}
+          </div>
+          <div className="timeskip-actions">
+            {Array.from(
+              new Set(pendingReaction.prompts.flatMap((p) => p.eligible_reaction_ids)),
+            ).map((rid) => (
+              <button
+                key={rid}
+                type="button"
+                className="btn btn-primary"
+                onClick={() => onRespondReaction?.(rid)}
+              >
+                React: {rid}
+              </button>
+            ))}
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onRespondReaction?.("decline")}
+            >
+              Decline Reaction
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onRespondReaction?.("timeout")}
+            >
+              Timeout
+            </button>
+          </div>
+        </div>
+      )}
+
+      {aliases && Object.keys(aliases).length > 0 && (
+        <p className="vtt-muted-note">
+          Aliases:{" "}
+          {Object.entries(aliases)
+            .map(([k, v]) => `${k} -> ${v}`)
+            .join(" | ")}
+        </p>
       )}
 
       <ul className="mud-stream" aria-label="MUD Log Stream">

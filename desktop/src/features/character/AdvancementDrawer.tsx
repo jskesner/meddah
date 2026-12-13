@@ -6,6 +6,8 @@ export function AdvancementDrawer({
   level,
   xp,
   advancements,
+  liveAdvancement,
+  lastDiff,
   onCommitAdvancement,
   onClose,
 }: {
@@ -13,7 +15,14 @@ export function AdvancementDrawer({
   level: number;
   xp: number;
   advancements: readonly AdvancementOption[];
-  onCommitAdvancement: (advancementId: string) => void;
+  liveAdvancement?: {
+    paradigm: string;
+    options: Array<Record<string, unknown>>;
+    ticked_skills: string[];
+    applied_ids: string[];
+  } | null;
+  lastDiff?: Record<string, unknown> | null;
+  onCommitAdvancement: (advancementId: string, paradigm?: string) => void;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -41,6 +50,8 @@ export function AdvancementDrawer({
 
   if (!open) return null;
 
+  const liveOptions = liveAdvancement?.options ?? [];
+
   return (
     <dialog
       ref={dialogRef}
@@ -61,34 +72,79 @@ export function AdvancementDrawer({
 
         <p>
           Current Level: <strong>{level}</strong> · Available XP: <strong>{xp}</strong>
+          {liveAdvancement && (
+            <>
+              {" "}
+              · Active Paradigm: <strong>{liveAdvancement.paradigm}</strong>
+            </>
+          )}
         </p>
 
-        <ul className="drawer-list">
-          {advancements.map((adv) => {
-            const canAfford = xp >= adv.xpCost;
-            return (
-              <li key={adv.id} className="mud-log-row">
-                <div>
-                  <strong>{adv.name}</strong> ({adv.kind} · {adv.xpCost} XP · Req:{" "}
-                  {adv.prerequisite})
-                  <div>{adv.summary}</div>
-                </div>
-                {adv.applied ? (
-                  <span className="status-pill">Applied</span>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    disabled={!canAfford}
-                    onClick={() => onCommitAdvancement(adv.id)}
-                  >
-                    Commit {adv.name}
-                  </button>
-                )}
-              </li>
-            );
-          })}
-        </ul>
+        {lastDiff && (
+          <div className="vtt-inspector-card" role="status" aria-label="Before and After Diff">
+            <strong>Last Applied Diff:</strong>{" "}
+            <code>{JSON.stringify(lastDiff)}</code>
+          </div>
+        )}
+
+        {liveAdvancement && liveOptions.length > 0 ? (
+          <ul className="drawer-list" aria-label="Ruleset Progression Options">
+            {liveOptions.map((opt) => {
+              const optId = String(opt.id ?? "advance");
+              const optLabel = String(opt.label ?? optId);
+              const optParadigm = String(opt.paradigm ?? liveAdvancement.paradigm);
+              const eligible = opt.eligible !== false;
+              const isApplied = liveAdvancement.applied_ids.includes(optId);
+              return (
+                <li key={optId} className="mud-log-row">
+                  <div>
+                    <strong>{optLabel}</strong> ({optParadigm})
+                    {opt.detail ? <div className="vtt-muted-note">{String(opt.detail)}</div> : null}
+                  </div>
+                  {isApplied ? (
+                    <span className="status-pill">Applied</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!eligible}
+                      onClick={() => onCommitAdvancement(optId, optParadigm)}
+                    >
+                      Commit {optLabel}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <ul className="drawer-list">
+            {advancements.map((adv) => {
+              const canAfford = xp >= adv.xpCost;
+              return (
+                <li key={adv.id} className="mud-log-row">
+                  <div>
+                    <strong>{adv.name}</strong> ({adv.kind} · {adv.xpCost} XP · Req:{" "}
+                    {adv.prerequisite})
+                    <div>{adv.summary}</div>
+                  </div>
+                  {adv.applied ? (
+                    <span className="status-pill">Applied</span>
+                  ) : (
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      disabled={!canAfford}
+                      onClick={() => onCommitAdvancement(adv.id)}
+                    >
+                      Commit {adv.name}
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+          </ul>
+        )}
       </div>
     </dialog>
   );

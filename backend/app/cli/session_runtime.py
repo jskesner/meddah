@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import base64
 import dataclasses
+import hashlib
 import json
+import tempfile
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal, cast
@@ -76,18 +78,22 @@ from app.media import (
 )
 from app.mud_parser import (
     ChannelPresetRegistry,
+    ClientCommandAliases,
     CommandActionPipeline,
     CommandActorContext,
     CommandAuthorRole,
     CommandPayload,
     CommandResolutionStep,
+    CommunicationMediumBlock,
     CustomCommandRegistry,
     CustomEmoteBlock,
     CustomMudCommandBlock,
     LanguageBlock,
+    ListenerAcousticState,
     ListenerLanguageProfile,
     execute_custom_command,
     filter_message_for_listener,
+    render_emote,
     resolve_diegetic_transmission,
 )
 from app.mud_parser.diegetic_comms import SpeakerAcousticState
@@ -99,42 +105,95 @@ from app.multiplayer import (
 )
 from app.multiplayer import SeatRecord as MultiplayerSeatRecord
 from app.ruleset_vm import (
+    CLASSIC_TABLETOP_PROFILE,
+    COVERT_OPS_MODULE_MANIFEST,
+    MINIMAL_PROFILE,
+    TIME_SKIP_MODULE_MANIFEST,
+    AdvancementGraphSpec,
+    CreationGraphSpec,
     DeterministicRngStream,
     DisguisePreset,
     EntityState,
+    FlowMode,
+    InventoryGraphState,
     LevelTierGrant,
     LevelUpParadigmSpec,
+    MeddahModuleManifest,
+    ModuleOverrideEvent,
+    ModuleProfile,
+    ModuleProvides,
+    ModuleRegistry,
     PropertyBlock,
     RandomizerSpec,
     ReactionWindowState,
     RulesetSchema,
+    SafeBoundary,
     ScalarValue,
+    SceneRngRegistry,
     SceneState,
     SeatRole,
     TimeSkipVoteChoice,
+    VmEvent,
+    XpStoreEntry,
+    advance_turn,
+    apply_outfit_preset,
+    apply_package_pick,
+    apply_playbook_triggers,
+    apply_point_buy,
     apply_sheet_override,
+    apply_standard_array,
     apply_tier_up,
     blow_disguise,
     check_tier_up_eligible,
+    complete_diegetic_training,
     compute_entity_view,
+    compute_visible_appearance,
+    delay_turn,
     don_disguise_preset,
+    equip_to_node,
     evaluate_formula,
     explain_ast_deterministically,
+    extract_references,
+    finalize_character,
+    handoff_spotlight,
     is_pillar_active,
     list_available_forms,
     list_disguise_presets,
+    mark_skill_tick,
+    match_concept_to_creation_draft,
+    move_item,
     open_reaction_window,
     propose_time_skip,
+    purchase_xp_store_item,
+    remove_worn_item,
     resolve_perceived_identity,
     resolve_randomizer,
+    resolve_skill_improvement_pass,
     revert_form,
     save_disguise_preset,
+    save_outfit_preset,
     schedule_concurrent_activity,
     set_awareness_level,
+    set_transmog_override,
     shift_into_form,
+    start_creation_session,
+    start_round_initiative,
+    step_lifepath_term,
     submit_reaction_response,
+    sync_inventory_auras_to_entity,
+    unequip_node,
     vote_on_time_skip,
+    wear_item,
 )
+from app.ruleset_vm.advancement import (
+    LifepathChainStepSpec,
+    PackagePickStepSpec,
+    PointBuyStepSpec,
+    RandomRollStepSpec,
+    StandardArrayStepSpec,
+    muster_out_lifepath,
+)
+from app.ruleset_vm.module_registry import SubOptionValue
 from app.safety import (
     AccessibilityProfile,
     AnonymousSessionSafetyContract,
@@ -151,6 +210,7 @@ from app.safety import (
 from app.storage import (
     CampaignEventStore,
     CampaignPins,
+    CharacterImportReport,
     ChronicleLogEntry,
     ChronicleStore,
     CodexCategory,
@@ -162,7 +222,9 @@ from app.storage import (
     JournalTier,
     SessionLifecycleManager,
     UsageLedgerStore,
+    export_character_package,
     export_character_sheet,
+    import_character_package,
 )
 from app.storage.event_store import utc_now_iso
 from app.vtt import (
@@ -277,6 +339,15 @@ class SessionRuntime:
             }
         ]
         self._applied_advancements: set[str] = set()
+        self.module_registry = self._build_default_module_registry()
+        self.can_toggle_campaign_modules_seats: set[str] = set()
+        self.module_override_events: list[dict[str, object]] = []
+        self.seat_aliases: dict[str, ClientCommandAliases] = {}
+        self.seat_language_profiles: dict[str, ListenerLanguageProfile] = {}
+        self._log_language_meta: dict[str, dict[str, object]] = {}
+        self.mediums: dict[str, CommunicationMediumBlock] = self._build_default_mediums()
+        self.pending_character_imports: dict[str, dict[str, object]] = {}
+        self.creation_spec, self.advancement_spec = self._load_creation_and_advancement_specs()
 
         # Layer 1 world_gen
         self.world_template = self._build_world_template()
@@ -367,6 +438,883 @@ class SessionRuntime:
 
         self._seed_adventure_extensions()
         self._sync_room_maps_with_engine()
+
+    def _build_default_module_registry(self) -> ModuleRegistry:
+        reg = ModuleRegistry()
+        manifests = (
+            COVERT_OPS_MODULE_MANIFEST,
+            TIME_SKIP_MODULE_MANIFEST,
+            MeddahModuleManifest(
+                module_id="gm_director",
+                spec_section="1.5",
+                label="Deterministic & AI GM Director",
+                provides=ModuleProvides(
+                    commands=("hint", "briefing", "quest"),
+                    ui_panels=("director_deck", "quest_tracker"),
+                    studio_editors=("director_console",),
+                ),
+            ),
+            MeddahModuleManifest(
+                module_id="tactical_vtt",
+                spec_section="1.6",
+                label="Tactical 2.5D VTT & Initiative Stage",
+                provides=ModuleProvides(
+                    commands=("turn", "spotlight"),
+                    ui_panels=("tactical_vtt_stage", "turn_order_strip"),
+                ),
+            ),
+            MeddahModuleManifest(
+                module_id="rest_downtime",
+                spec_section="1.5.7",
+                label="Rest Tiers & Downtime Recovery",
+                provides=ModuleProvides(commands=("rest",)),
+            ),
+            MeddahModuleManifest(
+                module_id="loot",
+                spec_section="1.4",
+                label="Inventory Containers, Apparel Layers & Outfits",
+                provides=ModuleProvides(
+                    commands=("inv", "equip", "unequip", "wear", "doff", "outfit", "gear"),
+                    ui_panels=("inventory_apparel_panel",),
+                ),
+            ),
+            MeddahModuleManifest(
+                module_id="quests",
+                spec_section="1.5.4",
+                label="Quest Ledger, Clocks & World Chronology",
+                provides=ModuleProvides(
+                    commands=("quest", "clocks"),
+                    ui_panels=("journal_codex_drawer",),
+                ),
+            ),
+            MeddahModuleManifest(
+                module_id="companions",
+                spec_section="1.5.2",
+                label="Dialogue Broker & Companion Awareness",
+                provides=ModuleProvides(commands=("talk", "ask")),
+            ),
+            MeddahModuleManifest(
+                module_id="safety_accessibility",
+                spec_section="1.11",
+                label="Lines/Veils, X-Card & Accessibility",
+                provides=ModuleProvides(ui_panels=("safety_drawer",)),
+            ),
+            MeddahModuleManifest(
+                module_id="diegetic_comms",
+                spec_section="1.8.4",
+                label="Diegetic Comms, Languages & Acoustic Gating",
+                provides=ModuleProvides(
+                    commands=("say", "whisper", "shout", "alias", "unalias"),
+                    ui_panels=("comms_channels_bar",),
+                ),
+            ),
+            MeddahModuleManifest(
+                module_id="advancement_studio",
+                spec_section="1.1.7",
+                label="5-Paradigm Character Progression",
+                provides=ModuleProvides(ui_panels=("advancement_drawer",)),
+            ),
+            MeddahModuleManifest(
+                module_id="character_builder",
+                spec_section="1.1.7",
+                label="Creation Wizard, Session-Zero Matcher & Archives",
+                provides=ModuleProvides(ui_panels=("character_builder_modal",)),
+            ),
+            MeddahModuleManifest(
+                module_id="manual_dice_mode",
+                spec_section="1.2.4",
+                label="Physical Tabletop Dice Prompt Mode",
+                provides=ModuleProvides(commands=("manual-roll",)),
+                scope="player_local",
+            ),
+        )
+        for mf in manifests:
+            reg.register(mf)
+        default_profile = ModuleProfile(
+            profile_id="session_default",
+            label="Meddah Live Default",
+            description="Classic Tabletop + Time Skips, Comms, Creation & Progression.",
+            enabled_modules=(
+                *CLASSIC_TABLETOP_PROFILE.enabled_modules,
+                "covert_ops",
+                "synchronized_time_skip",
+                "diegetic_comms",
+                "advancement_studio",
+                "character_builder",
+            ),
+        )
+        reg.apply_profile(default_profile)
+        return reg
+
+    def _build_default_mediums(self) -> dict[str, CommunicationMediumBlock]:
+        return {
+            "tuned_comms": CommunicationMediumBlock(
+                medium_id="tuned_comms",
+                label="Tuned Signal Link",
+                topology="tuned_frequency",
+                mud_verbs=("radio", "comm", "vox"),
+                audibility_mode="audible_speech",
+                requires_vocal_speech=True,
+            ),
+            "mental_link": CommunicationMediumBlock(
+                medium_id="mental_link",
+                label="Mental Link",
+                topology="mental_link",
+                mud_verbs=("telepathy", "send"),
+                audibility_mode="silent_mental_or_text",
+                requires_vocal_speech=False,
+                requires_mental_action=True,
+                telepathic_comprehension_mode="universal_conceptual",
+            ),
+            "courier": CommunicationMediumBlock(
+                medium_id="courier",
+                label="Sealed Courier Dispatch",
+                topology="async_courier",
+                mud_verbs=("dispatch", "post"),
+                audibility_mode="silent_mental_or_text",
+                requires_vocal_speech=False,
+                requires_somatic_input=True,
+                travel_turns_per_hop=1,
+            ),
+        }
+
+    def _resolve_ruleset_dir(self) -> Path | None:
+        raw_path = self.engine.campaign.ruleset_path
+        if raw_path:
+            cand = Path(raw_path).parent
+            if cand.is_dir():
+                return cand
+        pkg = self.engine.ruleset.manifest.package_id
+        repo_cand = Path(__file__).resolve().parents[3] / "sample_rulesets" / "showcase" / pkg
+        if repo_cand.is_dir():
+            return repo_cand
+        return None
+
+    def _load_creation_and_advancement_specs(
+        self,
+    ) -> tuple[CreationGraphSpec, AdvancementGraphSpec]:
+        rs_dir = self._resolve_ruleset_dir()
+        creation: CreationGraphSpec | None = None
+        advancement: AdvancementGraphSpec | None = None
+        if rs_dir is not None:
+            creation_path = rs_dir / "creation.json"
+            if creation_path.is_file():
+                creation = CreationGraphSpec.model_validate_json(
+                    creation_path.read_text(encoding="utf-8")
+                )
+            adv_path = rs_dir / "advancement.json"
+            if adv_path.is_file():
+                advancement = AdvancementGraphSpec.model_validate_json(
+                    adv_path.read_text(encoding="utf-8")
+                )
+        if creation is None:
+            num_props = tuple(
+                pid
+                for pid, prop in sorted(self.engine.ruleset.properties.items())
+                if prop.formula is None and prop.value_kind in {"int", "float"}
+            )
+            creation = CreationGraphSpec(
+                starting_pools={
+                    pid: int(pool.default_current)
+                    for pid, pool in sorted(self.engine.ruleset.resource_pools.items())
+                    if isinstance(pool.default_current, int)
+                },
+                steps=(),
+            )
+            _ = num_props
+        if advancement is None:
+            advancement = AdvancementGraphSpec(
+                level_up=LevelUpParadigmSpec(
+                    tiers=(
+                        LevelTierGrant(
+                            tier=2,
+                            xp_required=0,
+                            pool_max_bonuses={},
+                        ),
+                    )
+                )
+            )
+        return creation, advancement
+
+    def _active_advancement_paradigm(self) -> str:
+        spec = self.advancement_spec
+        if spec.skill_ticks is not None:
+            return "skill_usage_ticks"
+        if spec.playbook_triggers is not None:
+            return "playbook_triggers"
+        if spec.xp_store is not None:
+            return "xp_store"
+        if spec.diegetic_training is not None:
+            return "diegetic_training"
+        return "level_up_graph"
+
+    def _build_advancement_options_payload(self, entity: EntityState) -> dict[str, object]:
+        spec = self.advancement_spec
+        paradigm = self._active_advancement_paradigm()
+        options: list[dict[str, object]] = []
+        ticked_skills: list[str] = []
+        if paradigm == "skill_usage_ticks" and spec.skill_ticks is not None:
+            prefix = spec.skill_ticks.tick_tag_prefix
+            ticked_skills = sorted(
+                t.removeprefix(prefix) for t in entity.tags if t.startswith(prefix)
+            )
+            for pid in ticked_skills:
+                pdef = self.engine.ruleset.properties.get(pid)
+                options.append(
+                    {
+                        "id": pid,
+                        "label": pdef.label if pdef else pid,
+                        "paradigm": paradigm,
+                        "eligible": True,
+                        "detail": f"Current={entity.base_properties.get(pid, 0)}",
+                    }
+                )
+        elif paradigm == "playbook_triggers" and spec.playbook_triggers is not None:
+            pb = spec.playbook_triggers
+            for trig in pb.triggers:
+                options.append(
+                    {
+                        "id": trig,
+                        "label": trig.replace("_", " ").title(),
+                        "paradigm": paradigm,
+                        "eligible": True,
+                        "xp_clock": entity.pools.get(pb.xp_clock_pool_id, 0),
+                        "threshold": pb.advancement_threshold,
+                    }
+                )
+        elif paradigm == "xp_store" and spec.xp_store is not None:
+            for eid_opt, entry in sorted(spec.xp_store.entries.items()):
+                options.append(
+                    {
+                        "id": eid_opt,
+                        "label": entry.label,
+                        "paradigm": paradigm,
+                        "cost_formula": entry.cost_formula,
+                        "eligible": True,
+                    }
+                )
+        elif paradigm == "diegetic_training" and spec.diegetic_training is not None:
+            for tid, tech in sorted(spec.diegetic_training.techniques.items()):
+                options.append(
+                    {
+                        "id": tid,
+                        "label": tech.label,
+                        "paradigm": paradigm,
+                        "currency_cost": tech.currency_cost,
+                        "eligible": True,
+                    }
+                )
+        elif spec.level_up is not None:
+            eligible_tier = check_tier_up_eligible(entity, spec.level_up)
+            eligible_tiers = {eligible_tier} if eligible_tier is not None else set()
+            for grant in spec.level_up.tiers:
+                options.append(
+                    {
+                        "id": f"tier_{grant.tier}",
+                        "tier": grant.tier,
+                        "label": f"Tier {grant.tier}",
+                        "paradigm": "level_up_graph",
+                        "xp_required": grant.xp_required,
+                        "eligible": grant.tier in eligible_tiers,
+                    }
+                )
+        return {
+            "paradigm": paradigm,
+            "spec": spec.model_dump(mode="json"),
+            "options": options,
+            "ticked_skills": ticked_skills,
+            "applied_ids": sorted(self._applied_advancements),
+        }
+
+    def _apply_inventory_graph_event(
+        self,
+        eid: str,
+        next_inv: InventoryGraphState,
+        *,
+        audit_action: str,
+        detail: str,
+    ) -> dict[str, object]:
+        evt = VmEvent(
+            event_id=self.engine._next_event_id(),
+            event_type="INVENTORY_EQUIPPED",
+            actor_id=eid,
+            payload={
+                "entity_id": eid,
+                "inventory": next_inv.model_dump(mode="json"),
+            },
+        )
+        self.engine._apply_new_event(evt)
+        self.sheet_audit_log.insert(
+            0,
+            {
+                "id": f"audit_{len(self.sheet_audit_log) + 1}",
+                "action": audit_action,
+                "detail": detail,
+            },
+        )
+        updated_inv = self.engine.state.entity_inventories.get(eid, next_inv)
+        return {
+            "inventory": updated_inv.model_dump(mode="json"),
+            "appearance": compute_visible_appearance(updated_inv).model_dump(mode="json"),
+        }
+
+    def _apply_imported_character(self, eid: str, report: CharacterImportReport) -> None:
+        imp = report.character.entity
+        cur = self.engine.state.entities[eid]
+        merged = cur.model_copy(
+            update={
+                "name": imp.name,
+                "base_properties": dict(imp.base_properties),
+                "pools": dict(imp.pools),
+                "tags": tuple(sorted(set(imp.tags))),
+                "granted_actions": tuple(sorted(set(imp.granted_actions))),
+            }
+        )
+        ents = dict(self.engine.state.entities)
+        ents[eid] = merged
+        self.engine.state = self.engine.state.model_copy(update={"entities": ents})
+        if report.character.inventory is not None:
+            evt = VmEvent(
+                event_id=self.engine._next_event_id(),
+                event_type="INVENTORY_EQUIPPED",
+                actor_id=eid,
+                payload={
+                    "entity_id": eid,
+                    "inventory": report.character.inventory.model_dump(mode="json"),
+                },
+            )
+            self.engine._apply_new_event(evt)
+        self.sheet_audit_log.insert(
+            0,
+            {
+                "id": f"audit_{len(self.sheet_audit_log) + 1}",
+                "action": "CHARACTER_IMPORTED",
+                "detail": f"Imported '{imp.name}' ({report.hash_match})",
+            },
+        )
+
+    def _is_module_active(self, module_id: str) -> bool:
+        statuses = self.module_registry.resolve_all(self.engine.ruleset.declared_primitives)
+        snap = statuses.get(module_id)
+        return snap is not None and snap.state == "active"
+
+    def _record_skill_tick_from_turn(self, turn: MudTurnResult) -> None:
+        st_spec = self.advancement_spec.skill_ticks
+        if st_spec is None or turn.category != "vm_action" or turn.error:
+            return
+        eid = self.engine.active_entity_id
+        ent = self.engine.state.entities.get(eid)
+        if ent is None:
+            return
+        tokens = turn.command_raw.strip().split()
+        if not tokens:
+            return
+        act_tok = tokens[1] if tokens[0].lower() == "use" and len(tokens) > 1 else tokens[0]
+        act = self.engine._pick_action(act_tok)
+        if act is None:
+            return
+        refs: set[str] = set()
+        for expr in (act.requires, act.modifier_override_formula, act.target_override_formula):
+            if expr:
+                refs.update(extract_references(expr))
+        if act.resolution_id and act.resolution_id in self.engine.ruleset.resolutions:
+            res_blk = self.engine.ruleset.resolutions[act.resolution_id]
+            for expr in (res_blk.modifier_formula, res_blk.target_formula):
+                if expr:
+                    refs.update(extract_references(expr))
+        ticked_tags: list[str] = []
+        for ref in sorted(refs):
+            if not ref.startswith("@self."):
+                continue
+            prop_id = ref.removeprefix("@self.").split(".")[0]
+            prop_blk = self.engine.ruleset.properties.get(prop_id)
+            if prop_blk is None or prop_blk.formula is not None:
+                continue
+            if prop_blk.value_kind not in {"int", "float"}:
+                continue
+            ticked = mark_skill_tick(ent, prop_id, tick_tag_prefix=st_spec.tick_tag_prefix)
+            if ticked.tags != ent.tags:
+                new_tag = next((t for t in ticked.tags if t not in ent.tags), None)
+                if new_tag:
+                    ticked_tags.append(new_tag)
+                ent = ticked
+        if ticked_tags:
+            evt = VmEvent(
+                event_id=self.engine._next_event_id(),
+                event_type="CHARACTER_ADVANCED",
+                actor_id=eid,
+                payload={
+                    "entity_id": eid,
+                    "property_updates": {},
+                    "pool_updates": {},
+                    "added_tags": ticked_tags,
+                    "removed_tags": [],
+                    "added_actions": [],
+                    "reason": "skill_usage_tick",
+                },
+            )
+            self.engine._apply_new_event(evt)
+
+    def _module_list_payload(self) -> dict[str, object]:
+        declared = self.engine.ruleset.declared_primitives
+        statuses = self.module_registry.resolve_all(declared)
+        manifests = self.module_registry.manifests()
+        items: list[dict[str, object]] = []
+        for mod_id in sorted(manifests):
+            mf = manifests[mod_id]
+            st = statuses[mod_id]
+            items.append(
+                {
+                    **st.model_dump(mode="json"),
+                    "label": mf.label,
+                    "spec_section": mf.spec_section,
+                    "scope": mf.scope,
+                    "requires_primitives": list(mf.requires_primitives),
+                    "requires_any_primitive": list(mf.requires_any_primitive),
+                    "requires_modules": list(mf.requires_modules),
+                    "provides": mf.provides.model_dump(mode="json"),
+                }
+            )
+        return {
+            "modules": items,
+            "active_provides": self.module_registry.active_provides(declared).model_dump(
+                mode="json"
+            ),
+            "pending_overrides": [
+                ev.model_dump(mode="json") for ev in self.module_registry.pending_overrides()
+            ],
+            "delegated_seats": sorted(self.can_toggle_campaign_modules_seats),
+            "override_history": list(self.module_override_events[-20:]),
+        }
+
+    def handle_module_action(
+        self,
+        action: str,
+        params: Mapping[str, object],
+        *,
+        seat_id: str,
+        seat_role: SeatRole,
+    ) -> dict[str, object]:
+        """Manage §1.0 ModuleRegistry states, profiles, boundaries & sandbox previews."""
+        is_admin = seat_id == "seat_host" or seat_role == "host"
+        delegated = seat_id in self.can_toggle_campaign_modules_seats
+
+        if action == "list":
+            return self._module_list_payload()
+
+        if action == "sandbox_preview":
+            mod_id = str(params["module_id"])
+            enabled = bool(params.get("enabled", True))
+            sb = self.module_registry.clone_sandbox()
+            sb.set_enabled(mod_id, enabled)
+            declared = self.engine.ruleset.declared_primitives
+            return {
+                "module_id": mod_id,
+                "enabled": enabled,
+                "dependent_modules": list(sb.dependent_modules(mod_id)),
+                "statuses": {
+                    k: v.model_dump(mode="json") for k, v in sb.resolve_all(declared).items()
+                },
+            }
+
+        if action == "export_profile":
+            declared = self.engine.ruleset.declared_primitives
+            statuses = self.module_registry.resolve_all(declared)
+            enabled = tuple(sorted(k for k, v in statuses.items() if v.enabled_requested))
+            profile_sub_opts: dict[str, dict[str, SubOptionValue]] = {
+                k: dict(v.sub_options) for k, v in statuses.items() if v.sub_options
+            }
+            prof = ModuleProfile(
+                profile_id=str(
+                    params.get("profile_id", f"{self.engine.campaign.campaign_id}_profile")
+                ),
+                label=str(params.get("label", f"{self.engine.campaign.name} Modules")),
+                description=str(params.get("description", "Exported Meddah .rpgprofile")),
+                enabled_modules=enabled,
+                sub_options=profile_sub_opts,
+            )
+            return {
+                "filename": f"{prof.profile_id}.rpgprofile",
+                "profile": prof.model_dump(mode="json"),
+            }
+
+        if action == "toggle":
+            mod_id = str(params["module_id"])
+            enabled = bool(params["enabled"])
+            if not self.module_registry.check_toggle_permission(
+                mod_id,
+                seat_role=seat_role,
+                is_server_admin=is_admin,
+                can_toggle_campaign_modules=delegated,
+            ):
+                raise PermissionError(
+                    f"Seat '{seat_id}' ({seat_role}) lacks permission to toggle module '{mod_id}'."
+                )
+            raw_sub = params.get("sub_options")
+            sub_opts: dict[str, SubOptionValue] = (
+                {str(k): v for k, v in raw_sub.items() if isinstance(v, (str, bool, int))}
+                if isinstance(raw_sub, Mapping)
+                else {}
+            )
+            raw_boundary = str(params.get("boundary", "immediate"))
+            boundary: SafeBoundary = (
+                cast(SafeBoundary, raw_boundary)
+                if raw_boundary
+                in {"next_scene_rest_or_session", "end_of_current_turn", "immediate"}
+                else "immediate"
+            )
+            cp = self.engine.create_checkpoint(label=f"module_toggle_{mod_id}")
+            if boundary == "immediate":
+                self.module_registry.set_enabled(mod_id, enabled, sub_options=sub_opts or None)
+                if mod_id == "manual_dice_mode":
+                    self.engine.manual_roll_mode = enabled
+                evt = VmEvent(
+                    event_id=self.engine._next_event_id(),
+                    event_type="MODULE_OVERRIDE",
+                    actor_id=seat_id,
+                    payload={
+                        "module_id": mod_id,
+                        "enabled": enabled,
+                        "sub_options": sub_opts,
+                        "boundary": boundary,
+                        "reason": str(params.get("reason", "ui_toggle")),
+                    },
+                )
+                self.engine._apply_new_event(evt)
+                self.module_override_events.append(
+                    {
+                        "module_id": mod_id,
+                        "enabled": enabled,
+                        "boundary": boundary,
+                        "seat_id": seat_id,
+                        "checkpoint_id": cp.checkpoint_id,
+                        "applied": True,
+                    }
+                )
+            else:
+                self.module_registry.queue_override(
+                    ModuleOverrideEvent(
+                        module_id=mod_id,
+                        enabled=enabled,
+                        sub_options=sub_opts,
+                        boundary=boundary,
+                        actor_seat_id=seat_id,
+                        reason=str(params.get("reason", "queued_toggle")),
+                    ),
+                    seat_role=seat_role,
+                    is_server_admin=is_admin,
+                    can_toggle_campaign_modules=delegated,
+                )
+                self.module_override_events.append(
+                    {
+                        "module_id": mod_id,
+                        "enabled": enabled,
+                        "boundary": boundary,
+                        "seat_id": seat_id,
+                        "checkpoint_id": cp.checkpoint_id,
+                        "applied": False,
+                    }
+                )
+            return {
+                **self._module_list_payload(),
+                "checkpoint_id": cp.checkpoint_id,
+            }
+
+        if seat_role not in {"host", "gm", "co_gm"} and not is_admin:
+            raise PermissionError(f"Module action '{action}' requires Host/GM permission.")
+
+        if action == "flush_boundary":
+            raw_b = str(params.get("boundary", "end_of_current_turn"))
+            boundary = (
+                cast(SafeBoundary, raw_b)
+                if raw_b in {"next_scene_rest_or_session", "end_of_current_turn", "immediate"}
+                else "end_of_current_turn"
+            )
+            flushed = self.module_registry.flush_boundary(boundary)
+            for ov in flushed:
+                if ov.module_id == "manual_dice_mode":
+                    self.engine.manual_roll_mode = ov.enabled
+                evt = VmEvent(
+                    event_id=self.engine._next_event_id(),
+                    event_type="MODULE_OVERRIDE",
+                    actor_id=seat_id,
+                    payload={
+                        "module_id": ov.module_id,
+                        "enabled": ov.enabled,
+                        "sub_options": dict(ov.sub_options),
+                        "boundary": ov.boundary,
+                        "reason": ov.reason,
+                    },
+                )
+                self.engine._apply_new_event(evt)
+            return {
+                **self._module_list_payload(),
+                "flushed_count": len(flushed),
+            }
+
+        if action == "apply_profile":
+            preset = str(params.get("profile_id", "classic_tabletop"))
+            cp = self.engine.create_checkpoint(label=f"module_profile_{preset}")
+            if preset in {"minimal", "theater_of_mind_minimal"}:
+                self.module_registry.apply_profile(MINIMAL_PROFILE)
+            elif preset == "classic_tabletop":
+                self.module_registry.apply_profile(CLASSIC_TABLETOP_PROFILE)
+            elif isinstance(params.get("profile"), Mapping):
+                prof = ModuleProfile.model_validate(params["profile"])
+                self.module_registry.apply_profile(prof)
+            else:
+                raise KeyError(f"Unknown module profile '{preset}'.")
+            return {**self._module_list_payload(), "checkpoint_id": cp.checkpoint_id}
+
+        if action == "import_profile":
+            raw_prof = params.get("profile")
+            if isinstance(raw_prof, str):
+                prof = ModuleProfile.model_validate_json(raw_prof)
+            elif isinstance(raw_prof, Mapping):
+                prof = ModuleProfile.model_validate(raw_prof)
+            else:
+                raise ValueError("Missing valid 'profile' JSON object.")
+            cp = self.engine.create_checkpoint(label=f"import_profile_{prof.profile_id}")
+            self.module_registry.apply_profile(prof)
+            return {**self._module_list_payload(), "checkpoint_id": cp.checkpoint_id}
+
+        if action == "set_toggle_delegation":
+            target_seat = str(params["seat_id"])
+            if bool(params.get("allow", True)):
+                self.can_toggle_campaign_modules_seats.add(target_seat)
+            else:
+                self.can_toggle_campaign_modules_seats.discard(target_seat)
+            return self._module_list_payload()
+
+        raise KeyError(f"Unknown module action '{action}'.")
+
+    def execute_mud_command(
+        self,
+        raw_command: str,
+        *,
+        seat_id: str = "seat_host",
+        seat_role: SeatRole = "gm",
+        channel: str | None = None,
+        language: str | None = None,
+    ) -> MudTurnResult:
+        """Execute a MUD turn with personal aliases, custom commands/emotes & diegetic comms."""
+        raw = raw_command.strip()
+        aliases = self.seat_aliases.get(seat_id, ClientCommandAliases())
+
+        if raw:
+            tokens = raw.split()
+            head = tokens[0].lower().lstrip("/")
+            if head in {"alias", "aliases"}:
+                if len(tokens) == 1:
+                    items = [f"{k} => {v}" for k, v in sorted(aliases.aliases.items())]
+                    res = self.engine._make_turn_result(
+                        raw=raw,
+                        category="meta",
+                        lines=tuple(items)
+                        or ("No personal aliases defined. Usage: alias <k> = <cmd>",),
+                    )
+                    self.record_mud_turn(res, seat_id=seat_id)
+                    return res
+                body = raw[len(tokens[0]) :].strip()
+                if "=" in body:
+                    k_part, v_part = body.split("=", 1)
+                else:
+                    parts = body.split(None, 1)
+                    if len(parts) < 2:
+                        raise ValueError("Usage: alias <name> = <expansion template>")
+                    k_part, v_part = parts[0], parts[1]
+                aliases = aliases.define_alias(k_part, v_part)
+                self.seat_aliases[seat_id] = aliases
+                res = self.engine._make_turn_result(
+                    raw=raw,
+                    category="meta",
+                    lines=(
+                        f"Saved personal alias '{k_part.strip().lower()}' => '{v_part.strip()}'.",
+                    ),
+                )
+                self.record_mud_turn(res, seat_id=seat_id)
+                return res
+            if head == "unalias" and len(tokens) >= 2:
+                aliases = aliases.remove_alias(tokens[1])
+                self.seat_aliases[seat_id] = aliases
+                res = self.engine._make_turn_result(
+                    raw=raw,
+                    category="meta",
+                    lines=(f"Removed alias '{tokens[1].strip().lower()}'.",),
+                )
+                self.record_mud_turn(res, seat_id=seat_id)
+                return res
+
+        expanded = aliases.expand(raw) if raw else raw
+        exp_tokens = expanded.split() if expanded else []
+        exp_head = exp_tokens[0].lower().lstrip("/") if exp_tokens else ""
+
+        if exp_head and self.command_registry.resolve_command(exp_head) is not None:
+            eid = self.engine.active_entity_id
+            ent = self.engine.state.entities[eid]
+            view = compute_entity_view(self.engine.ruleset, ent)
+            cur_rm = self.engine.entity_rooms.get(eid, self.engine.adventure.start_room_id)
+            actor_ctx = CommandActorContext(
+                actor_id=eid,
+                actor_name=view.presented_name or ent.name,
+                is_host=(seat_role == "host" or seat_id == "seat_host"),
+                is_gm=(seat_role in {"host", "gm", "co_gm"}),
+                room_id=cur_rm,
+                in_combat=(self.engine.state.flow.mode == "round_initiative"),
+                tags=ent.tags,
+                conditions=view.conditions,
+                pools=dict(view.pools),
+                properties={
+                    k: v
+                    for k, v in view.properties.items()
+                    if isinstance(v, (int, float, bool, str))
+                },
+            )
+            tgt_id: str | None = None
+            tgt_name: str | None = None
+            if len(exp_tokens) > 1:
+                tgt_id = self.engine._resolve_entity_token(exp_tokens[1])
+                if tgt_id is not None and tgt_id in self.engine.state.entities:
+                    tgt_name = self.engine.state.entities[tgt_id].name
+            exec_res = execute_custom_command(
+                self.command_registry,
+                exp_head,
+                actor_ctx,
+                target_id=tgt_id,
+                target_name=tgt_name,
+            )
+            out_lines: list[str] = []
+            if exec_res.blocked_reason:
+                out_lines.append(exec_res.blocked_reason)
+            if exec_res.pending_confirmation is not None:
+                out_lines.append(exec_res.pending_confirmation.prompt_text)
+            for eff in exec_res.effects:
+                if eff.actor_text:
+                    out_lines.append(eff.actor_text)
+                elif eff.room_text:
+                    out_lines.append(eff.room_text)
+            res = self.engine._make_turn_result(
+                raw=expanded,
+                category="custom_command",
+                lines=tuple(out_lines)
+                or (f"Executed custom command '{exp_head}' ({exec_res.status}).",),
+                error=exec_res.blocked_reason,
+            )
+            self.record_mud_turn(res, seat_id=seat_id, speaker_name=actor_ctx.actor_name)
+            return res
+
+        if exp_head and exp_head in self.command_registry.emotes:
+            eid = self.engine.active_entity_id
+            ent = self.engine.state.entities[eid]
+            spec = self.command_registry.emotes[exp_head].to_emote_spec()
+            tgt_id = (
+                self.engine._resolve_entity_token(exp_tokens[1]) if len(exp_tokens) > 1 else None
+            )
+            tgt_name = self.engine.state.entities[tgt_id].name if tgt_id else None
+            persp = render_emote(spec, actor_name=ent.name, target_name=tgt_name)
+            res = self.engine._make_turn_result(
+                raw=expanded,
+                category="emote",
+                lines=(persp.to_actor,),
+            )
+            self.record_mud_turn(res, seat_id=seat_id, speaker_name=ent.name)
+            return res
+
+        if exp_head in {"say", "whisper", "shout", "radio", "comm", "telepathy", "send"} or (
+            language is not None and exp_tokens
+        ):
+            speech_body = expanded[len(exp_tokens[0]) :].strip() if exp_tokens else expanded
+            eid = self.engine.active_entity_id
+            ent = self.engine.state.entities[eid]
+            view = compute_entity_view(self.engine.ruleset, ent)
+            cur_rm_id = self.engine.entity_rooms.get(eid, self.engine.adventure.start_room_id)
+            cur_rm = self.engine.rooms[cur_rm_id]
+            lang_blk = self.languages.get(language) if language else None
+            medium = self.mediums.get(channel) if channel else None
+            if medium is None and exp_head in {"radio", "comm"}:
+                medium = self.mediums.get("tuned_comms")
+            elif medium is None and exp_head in {"telepathy", "send"}:
+                medium = self.mediums.get("mental_link")
+
+            speaker_state = SpeakerAcousticState(
+                entity_id=eid,
+                name=view.presented_name or ent.name,
+                room_id=cur_rm_id,
+                conditions=view.conditions,
+                capability_tags=ent.tags,
+                blocked_capabilities=tuple(
+                    cast(Literal["vocal", "somatic", "mental"], b)
+                    for b in view.blocked_tags
+                    if b in {"vocal", "somatic", "mental"}
+                ),
+            )
+            listener_states = [
+                ListenerAcousticState(
+                    seat_id=s_id,
+                    entity_id=s_prof.entity_id,
+                    room_id=cur_rm_id,
+                    language_profile=s_prof,
+                )
+                for s_id, s_prof in self.seat_language_profiles.items()
+            ]
+            comm_res = resolve_diegetic_transmission(
+                speaker_state,
+                speech_body or "...",
+                listeners=listener_states,
+                medium=medium,
+                registry=self.channel_registry,
+                channel_query=channel,
+                speaker_location_id=cur_rm.room_id,
+                language=lang_blk,
+                all_languages=self.languages,
+            )
+            if not comm_res.delivered:
+                err_txt = comm_res.muffled_struggle_notice or (
+                    f"Transmission blocked: {comm_res.blocked_reason}"
+                )
+                res = self.engine._make_turn_result(
+                    raw=expanded,
+                    category="communication",
+                    lines=(err_txt,),
+                    error=comm_res.blocked_reason,
+                )
+                self.record_mud_turn(res, seat_id=seat_id, speaker_name=speaker_state.name)
+                return res
+
+            lang_prefix = f" [{lang_blk.label}]" if lang_blk else ""
+            ch_prefix = f"[{channel}] " if channel else ""
+            verb_lbl = exp_head or "say"
+            rendered = f'{ch_prefix}{speaker_state.name} ({verb_lbl}){lang_prefix}: "{speech_body}"'
+            res = self.engine._make_turn_result(
+                raw=expanded,
+                category="communication",
+                lines=(rendered,),
+            )
+            lang_meta = (
+                {
+                    "speaker_name": speaker_state.name,
+                    "plaintext": speech_body,
+                    "language_id": lang_blk.language_id,
+                    "speech_verb": exp_head or "says",
+                }
+                if lang_blk is not None
+                else None
+            )
+            self.record_mud_turn(
+                res,
+                seat_id=seat_id,
+                speaker_name=speaker_state.name,
+                language_meta=lang_meta,
+            )
+            return res
+
+        res = self.engine.execute_command(
+            expanded,
+            seat_id=seat_id,
+            seat_role=seat_role,
+        )
+        self.record_mud_turn(res, seat_id=seat_id)
+        return res
 
     def _init_event_store(self) -> None:
         pins = CampaignPins(
@@ -773,9 +1721,11 @@ class SessionRuntime:
         *,
         seat_id: str = "seat_host",
         speaker_name: str = "Narrator",
+        language_meta: Mapping[str, object] | None = None,
     ) -> None:
-        """Index one MUD turn into Chronicle FTS5, Deed Ledger & 2.5D VTT token sync."""
+        """Index one MUD turn into Chronicle FTS5, Deed Ledger, skill ticks & VTT sync."""
         self._log_counter += 1
+        log_id = f"log_{self._log_counter:06d}_{turn.event_seq}"
         raw_text = "\n".join(turn.output_lines) if turn.output_lines else f"> {turn.command_raw}"
         safety_res = self.safety_pipeline.filter_narrative_output(
             raw_text,
@@ -783,12 +1733,12 @@ class SessionRuntime:
         )
         channel: Literal["ic_narrative", "combat_rolls", "comms_whispers", "ooc_system"] = (
             "comms_whispers"
-            if turn.category in {"comms", "emote"}
+            if turn.category in {"comms", "communication", "emote"}
             else ("ooc_system" if turn.category == "meta" else "ic_narrative")
         )
         self.chronicle_store.append_log(
             ChronicleLogEntry(
-                log_id=f"log_{self._log_counter:06d}_{turn.event_seq}",
+                log_id=log_id,
                 campaign_id=self.engine.campaign.campaign_id,
                 event_seq=turn.event_seq,
                 channel=channel,
@@ -798,6 +1748,8 @@ class SessionRuntime:
                 created_at_iso=utc_now_iso(seq=self._log_counter),
             )
         )
+        if language_meta is not None:
+            self._log_language_meta[log_id] = dict(language_meta)
         self.deed_ledger.record_deed(
             DeedFact(
                 deed_id=f"deed_{self._log_counter:06d}_{turn.event_seq}",
@@ -812,6 +1764,7 @@ class SessionRuntime:
                 created_at_iso=utc_now_iso(seq=self._log_counter),
             )
         )
+        self._record_skill_tick_from_turn(turn)
         self.ambient_ticker.record_player_activity(turn.current_room_id)
         self._sync_room_maps_with_engine()
         _ = seat_id
@@ -896,11 +1849,43 @@ class SessionRuntime:
             self.engine.state.elapsed_world_seconds,
             high_contrast_mode=self.accessibility.high_contrast,
         )
-        chronicle_logs = self.chronicle_store.search_logs(
+        raw_logs = self.chronicle_store.search_logs(
             seat_id=seat.seat_id,
             is_gm=is_gm_view,
             limit=50,
         )
+        chronicle_logs: list[ChronicleLogEntry] = []
+        seat_lang_profile = self.seat_language_profiles.get(
+            seat.seat_id,
+            ListenerLanguageProfile(
+                seat_id=seat.seat_id,
+                entity_id=(
+                    seat.controlled_entity_ids[0]
+                    if seat.controlled_entity_ids
+                    else self.engine.active_entity_id
+                ),
+                fluent_languages=("common",),
+            ),
+        )
+        for entry in raw_logs:
+            meta = self._log_language_meta.get(entry.log_id)
+            if not is_gm_view and meta is not None:
+                lang_id = str(meta.get("language_id", ""))
+                lang_blk = self.languages.get(lang_id)
+                if lang_blk is not None:
+                    filtered_msg = filter_message_for_listener(
+                        str(meta.get("speaker_name", entry.speaker_name)),
+                        str(meta.get("plaintext", entry.text)),
+                        lang_blk,
+                        seat_lang_profile,
+                        all_languages=self.languages,
+                        speech_verb=str(meta.get("speech_verb", "says")),
+                    )
+                    chronicle_logs.append(
+                        entry.model_copy(update={"text": filtered_msg.rendered_text})
+                    )
+                    continue
+            chronicle_logs.append(entry)
         handouts = self.handout_store.list_handouts_for_seat(
             seat_id=seat.seat_id,
             is_gm=is_gm_view,
@@ -1008,16 +1993,52 @@ class SessionRuntime:
                 "npcs": [],
             }
 
+        inv_appearance = (
+            compute_visible_appearance(inv).model_dump(mode="json") if inv is not None else None
+        )
+        seat_alias_map = self.seat_aliases.get(seat.seat_id, ClientCommandAliases()).aliases
+        adv_options_payload = self._build_advancement_options_payload(lead_ent)
+        pending_imports_list = (
+            [dict(v) for v in self.pending_character_imports.values()] if is_gm_view else []
+        )
+        capabilities_payload: list[dict[str, object]] = []
+        for a in self.engine.ruleset.actions.values():
+            unlocked, lock_msg = self.engine._is_action_unlocked(a.action_id)
+            capabilities_payload.append(
+                {
+                    **a.model_dump(mode="json"),
+                    "unlocked": unlocked,
+                    "lock_reason": lock_msg or None,
+                }
+            )
+        module_payload = self._module_list_payload()
+        can_toggle_campaign = (
+            seat.seat_role == "host"
+            or seat.is_server_admin
+            or seat.seat_id == "seat_host"
+            or (
+                seat.seat_role in {"gm", "co_gm"}
+                and (
+                    seat.seat_id in self.can_toggle_campaign_modules_seats
+                    or seat.can_toggle_campaign_modules
+                )
+            )
+        )
+
         return {
             "campaign": {
                 **self.engine.campaign.model_dump(mode="json"),
                 "recommended_theme": self.engine.adventure.recommended_theme,
                 "default_time_of_day": self.engine.adventure.default_time_of_day,
-                "flow_mode": self.engine.adventure.flow_mode,
+                "flow_mode": self.engine.state.flow.mode,
                 "ai_provider": self.ai_provider,
                 "active_room_id": cur_room_id,
                 "active_room_name": cur_room.name,
                 "adventure_outcome": self.engine.adventure_outcome,
+            },
+            "modules": {
+                **module_payload,
+                "can_toggle_campaign_modules": can_toggle_campaign,
             },
             "mud": {
                 "logs": [entry.model_dump(mode="json") for entry in chronicle_logs],
@@ -1025,9 +2046,25 @@ class SessionRuntime:
                 "custom_commands": [
                     c.model_dump(mode="json") for c in self.command_registry.commands.values()
                 ],
+                "custom_emotes": [
+                    e.model_dump(mode="json") for e in self.command_registry.emotes.values()
+                ],
                 "channels": [
                     p.model_dump(mode="json") for p in self.channel_registry.presets.values()
                 ],
+                "aliases": dict(seat_alias_map),
+                "interactive_reactions_enabled": self.engine.interactive_reactions_enabled,
+                "pending_reaction": (
+                    self.engine.state.pending_reaction.model_dump(mode="json")
+                    if self.engine.state.pending_reaction is not None
+                    else None
+                ),
+                "manual_roll_mode": self.engine.manual_roll_mode,
+                "pending_manual_roll": (
+                    dict(self.engine.pending_manual_action)
+                    if self.engine.pending_manual_action is not None
+                    else None
+                ),
             },
             "timepiece": {
                 "elapsed_world_seconds": self.engine.state.elapsed_world_seconds,
@@ -1050,9 +2087,16 @@ class SessionRuntime:
                 "name": lead_view.presented_name or lead_ent.name,
                 "true_name": lead_ent.name,
                 "properties": dict(lead_view.properties),
+                "property_defs": [
+                    p.model_dump(mode="json") for p in self.engine.ruleset.properties.values()
+                ],
                 "pools": dict(lead_view.pools),
                 "pool_maxes": dict(lead_view.pool_maxes),
+                "pool_defs": [
+                    p.model_dump(mode="json") for p in self.engine.ruleset.resource_pools.values()
+                ],
                 "conditions": list(lead_view.conditions),
+                "tags": list(lead_ent.tags),
                 "active_form_id": lead_view.active_form_id,
                 "available_forms": [
                     f.model_dump(mode="json")
@@ -1072,9 +2116,11 @@ class SessionRuntime:
                     for p in list_disguise_presets(self.engine.state, lead_ent.entity_id)
                 ],
                 "inventory": inv.model_dump(mode="json") if inv else None,
-                "capabilities": [
-                    a.model_dump(mode="json") for a in self.engine.ruleset.actions.values()
-                ],
+                "appearance": inv_appearance,
+                "capabilities": capabilities_payload,
+                "creation_graph": self.creation_spec.model_dump(mode="json"),
+                "advancement": adv_options_payload,
+                "pending_character_imports": pending_imports_list,
                 "reaction_available": self.reaction_available,
                 "reaction_policies": dict(self.reaction_policies),
                 "disable_player_facing_rolls": self.disable_player_facing_rolls,
@@ -1285,6 +2331,81 @@ class SessionRuntime:
             self._room_maps[cur_room_id] = updated_map
             return {"token": tok.model_dump(mode="json")}
 
+        if action == "set_flow_mode":
+            raw_mode = str(params.get("mode", "freeform"))
+            flow_mode: FlowMode = (
+                cast(FlowMode, raw_mode)
+                if raw_mode in {"freeform", "round_initiative", "popcorn_spotlight"}
+                else "freeform"
+            )
+            next_flow = self.engine.state.flow.model_copy(update={"mode": flow_mode})
+            evt = VmEvent(
+                event_id=self.engine._next_event_id(),
+                event_type="FLOW_UPDATED",
+                actor_id=seat_id,
+                payload={"flow": next_flow.model_dump(mode="json")},
+            )
+            self.engine._apply_new_event(evt)
+            return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
+
+        if action == "start_initiative":
+            ctxs = {
+                eid: compute_entity_view(self.engine.ruleset, ent).to_eval_context()
+                for eid, ent in sorted(self.engine.state.entities.items())
+                if not eid.startswith("__")
+            }
+            rng = DeterministicRngStream(
+                seed=f"{self.engine.campaign.scene_seed}:init:{self.engine.state.event_seq}",
+                stream_name="initiative",
+            )
+            next_flow = start_round_initiative(self.engine.ruleset, ctxs, rng)
+            evt = VmEvent(
+                event_id=self.engine._next_event_id(),
+                event_type="FLOW_UPDATED",
+                actor_id=seat_id,
+                payload={"flow": next_flow.model_dump(mode="json")},
+            )
+            self.engine._apply_new_event(evt)
+            return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
+
+        if action == "advance_turn":
+            next_flow = advance_turn(self.engine.state.flow)
+            evt = VmEvent(
+                event_id=self.engine._next_event_id(),
+                event_type="FLOW_UPDATED",
+                actor_id=seat_id,
+                payload={"flow": next_flow.model_dump(mode="json")},
+            )
+            self.engine._apply_new_event(evt)
+            return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
+
+        if action == "delay_turn":
+            tid = str(params.get("entity_id", self.engine.active_entity_id))
+            next_flow = delay_turn(self.engine.state.flow, tid)
+            evt = VmEvent(
+                event_id=self.engine._next_event_id(),
+                event_type="FLOW_UPDATED",
+                actor_id=seat_id,
+                payload={"flow": next_flow.model_dump(mode="json")},
+            )
+            self.engine._apply_new_event(evt)
+            return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
+
+        if action == "handoff_spotlight":
+            tid = str(params.get("entity_id", self.engine.active_entity_id))
+            participants = tuple(
+                eid for eid in sorted(self.engine.state.entities) if not eid.startswith("__")
+            )
+            next_flow = handoff_spotlight(self.engine.state.flow, tid, participants)
+            evt = VmEvent(
+                event_id=self.engine._next_event_id(),
+                event_type="FLOW_UPDATED",
+                actor_id=seat_id,
+                payload={"flow": next_flow.model_dump(mode="json")},
+            )
+            self.engine._apply_new_event(evt)
+            return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
+
         raise KeyError(f"Unknown VTT action '{action}'.")
 
     def handle_sheet_action(
@@ -1413,33 +2534,484 @@ class SessionRuntime:
             self.disable_player_facing_rolls = not self.disable_player_facing_rolls
             return {"disable_player_facing_rolls": self.disable_player_facing_rolls}
 
-        if action == "commit_advancement":
-            adv_id = str(params.get("advancement_id", "tier_2"))
-            spec = LevelUpParadigmSpec(
-                tiers=(
-                    LevelTierGrant(
-                        tier=2,
-                        xp_required=0,
-                        pool_max_bonuses={},
-                    ),
-                )
+        if action == "set_interactive_reactions":
+            self.engine.interactive_reactions_enabled = bool(params.get("enabled", True))
+            return {"interactive_reactions_enabled": self.engine.interactive_reactions_enabled}
+
+        if action == "respond_reaction":
+            choice = str(params.get("choice", "decline"))
+            turn = self.engine.resolve_reaction(f"react {choice}", choice, seat_id=seat_id)
+            self.record_mud_turn(turn, seat_id=seat_id)
+            return {"turn": turn.model_dump(mode="json")}
+
+        if action == "submit_manual_roll":
+            raw_tot = params.get("total")
+            tot_val = _int_val(raw_tot) if raw_tot is not None else None
+            turn = self.engine.submit_manual_roll_total(tot_val)
+            self.record_mud_turn(turn, seat_id=seat_id)
+            return {"turn": turn.model_dump(mode="json")}
+
+        if action == "cancel_manual_roll":
+            self.engine.pending_manual_action = None
+            return {"cleared": True}
+
+        if action == "set_language_profile":
+            target_seat = str(params.get("seat_id", seat_id))
+            raw_fluent = params.get("fluent_languages", ())
+            raw_partial = params.get("partial_languages", ())
+            fluent = (
+                tuple(str(x) for x in raw_fluent)
+                if isinstance(raw_fluent, Sequence) and not isinstance(raw_fluent, str)
+                else ()
             )
-            ent = self.engine.state.entities[eid]
-            _eligible = check_tier_up_eligible(ent, spec)
-            adv_res = apply_tier_up(
+            partial = (
+                tuple(str(x) for x in raw_partial)
+                if isinstance(raw_partial, Sequence) and not isinstance(raw_partial, str)
+                else ()
+            )
+            mode_raw = str(params.get("cipher_display_mode", "phonetic_cipher"))
+            prof = ListenerLanguageProfile(
+                seat_id=target_seat,
+                entity_id=str(params.get("entity_id", eid)),
+                fluent_languages=fluent,
+                partial_languages=partial,
+                has_universal_translator=bool(params.get("has_universal_translator", False)),
+                cipher_display_mode=(
+                    "narrative_summary" if mode_raw == "narrative_summary" else "phonetic_cipher"
+                ),
+            )
+            self.seat_language_profiles[target_seat] = prof
+            return {"language_profile": prof.model_dump(mode="json")}
+
+        if action in {
+            "equip_item",
+            "unequip_item",
+            "wear_item",
+            "doff_item",
+            "move_to_container",
+            "save_outfit_preset",
+            "apply_outfit_preset",
+            "toggle_cosmetic_transmog",
+            "set_transmog_override",
+        }:
+            inv = self.engine.state.entity_inventories.get(eid)
+            if inv is None:
+                raise KeyError(f"Entity '{eid}' has no InventoryGraphState.")
+            if action == "equip_item":
+                iid = str(params["item_id"])
+                slot = str(params["slot_id"])
+                next_inv = equip_to_node(inv, iid, slot)
+                out = self._apply_inventory_graph_event(
+                    eid, next_inv, audit_action="EQUIP_ITEM", detail=f"Equipped {iid} -> {slot}"
+                )
+            elif action == "unequip_item":
+                slot = str(params["slot_id"])
+                next_inv = unequip_node(inv, slot)
+                out = self._apply_inventory_graph_event(
+                    eid, next_inv, audit_action="UNEQUIP_ITEM", detail=f"Unequipped {slot}"
+                )
+            elif action == "wear_item":
+                iid = str(params["item_id"])
+                next_inv = wear_item(inv, iid)
+                out = self._apply_inventory_graph_event(
+                    eid, next_inv, audit_action="WEAR_ITEM", detail=f"Wore {iid}"
+                )
+            elif action == "doff_item":
+                iid = str(params["item_id"])
+                next_inv = remove_worn_item(inv, iid)
+                out = self._apply_inventory_graph_event(
+                    eid, next_inv, audit_action="DOFF_ITEM", detail=f"Doffed {iid}"
+                )
+            elif action == "move_to_container":
+                iid = str(params["item_id"])
+                cid = str(params["container_id"]) if params.get("container_id") else None
+                owner_ctx = {
+                    "@self": compute_entity_view(
+                        self.engine.ruleset, self.engine.state.entities[eid]
+                    ).to_eval_context()
+                }
+                next_inv = move_item(inv, iid, cid, owner_ctx=owner_ctx)
+                out = self._apply_inventory_graph_event(
+                    eid,
+                    next_inv,
+                    audit_action="MOVE_ITEM",
+                    detail=f"Moved {iid} -> {cid or 'root'}",
+                )
+            elif action == "save_outfit_preset":
+                pid = str(params["preset_id"])
+                lbl = str(params.get("label", pid))
+                next_inv = save_outfit_preset(inv, pid, lbl)
+                out = self._apply_inventory_graph_event(
+                    eid, next_inv, audit_action="SAVE_OUTFIT", detail=f"Saved outfit '{pid}'"
+                )
+            elif action == "apply_outfit_preset":
+                pid = str(params["preset_id"])
+                next_inv, cost = apply_outfit_preset(
+                    inv,
+                    pid,
+                    in_structured_combat=(self.engine.state.flow.mode == "round_initiative"),
+                )
+                out = self._apply_inventory_graph_event(
+                    eid, next_inv, audit_action="APPLY_OUTFIT", detail=f"Applied outfit '{pid}'"
+                )
+                out["action_cost"] = cost
+            elif action == "toggle_cosmetic_transmog":
+                if seat_role not in {"host", "gm", "co_gm"}:
+                    raise PermissionError("Only Host/GM may toggle cosmetic transmog policy.")
+                new_flag = (
+                    bool(params["enabled"])
+                    if "enabled" in params
+                    else not inv.cosmetic_transmog_enabled
+                )
+                next_inv = inv.model_copy(update={"cosmetic_transmog_enabled": new_flag})
+                out = self._apply_inventory_graph_event(
+                    eid,
+                    next_inv,
+                    audit_action="TRANSMOG_POLICY",
+                    detail=f"cosmetic_transmog_enabled={new_flag}",
+                )
+            else:
+                loc = str(params["location"])
+                iid_opt = str(params["item_id"]) if params.get("item_id") else None
+                next_inv = set_transmog_override(inv, loc, iid_opt)
+                out = self._apply_inventory_graph_event(
+                    eid, next_inv, audit_action="TRANSMOG_SET", detail=f"{loc} -> {iid_opt}"
+                )
+            ent_after = sync_inventory_auras_to_entity(self.engine.state.entities[eid], next_inv)
+            _ = ent_after
+            return out
+
+        if action == "get_creation_graph":
+            return self.creation_spec.model_dump(mode="json")
+
+        if action == "match_concept_draft":
+            concept = str(params.get("concept", "")).strip()
+            draft = match_concept_to_creation_draft(
                 self.engine.ruleset,
-                ent,
-                spec,
-                target_tier=2,
-                milestone=True,
-                actor_seat_id=seat_id,
-                event_seq=self.engine.state.event_seq + 1,
+                self.creation_spec,
+                concept,
+            )
+            return draft.model_dump(mode="json")
+
+        if action == "apply_character_creation":
+            new_name = (
+                str(params.get("name", self.engine.state.entities[eid].name)).strip() or "Traveler"
+            )
+            session = start_creation_session(
+                self.creation_spec,
+                self.engine.ruleset,
+                entity_id=eid,
+                name=new_name,
+            )
+            raw_steps = params.get("selections", {})
+            sel_map = raw_steps if isinstance(raw_steps, Mapping) else {}
+            rng_reg = SceneRngRegistry(f"{self.engine.campaign.scene_seed}:creation:{seat_id}")
+            for step in self.creation_spec.steps:
+                step_val = sel_map.get(step.step_id)
+                if isinstance(step, PointBuyStepSpec):
+                    allocs = (
+                        {str(k): _int_val(v) for k, v in step_val.items()}
+                        if isinstance(step_val, Mapping)
+                        else dict.fromkeys(step.target_properties, step.base_value)
+                    )
+                    session = apply_point_buy(session, step, allocs)
+                elif isinstance(step, StandardArrayStepSpec):
+                    if isinstance(step_val, Mapping):
+                        assigns = {str(k): _int_val(v) for k, v in step_val.items()}
+                    else:
+                        assigns = dict(zip(step.target_properties, step.array_values, strict=False))
+                    session = apply_standard_array(session, step, assigns)
+                elif isinstance(step, PackagePickStepSpec):
+                    opt_id = (
+                        str(step_val.get("option_id"))
+                        if isinstance(step_val, Mapping) and step_val.get("option_id")
+                        else (
+                            str(step_val)
+                            if isinstance(step_val, str) and step_val
+                            else step.options[0].option_id
+                        )
+                    )
+                    opt_obj = next(
+                        (o for o in step.options if o.option_id == opt_id), step.options[0]
+                    )
+                    sub_raw = (
+                        step_val.get("sub_selections", {}) if isinstance(step_val, Mapping) else {}
+                    )
+                    sub_sel: dict[str, Sequence[str]] = {}
+                    for sc in opt_obj.sub_choices:
+                        picked = sub_raw.get(sc.choice_id) if isinstance(sub_raw, Mapping) else None
+                        if isinstance(picked, Sequence) and not isinstance(picked, str):
+                            sub_sel[sc.choice_id] = [str(x) for x in picked]
+                        else:
+                            sub_sel[sc.choice_id] = [
+                                o.option_id for o in sc.options[: sc.pick_count]
+                            ]
+                    session = apply_package_pick(
+                        self.engine.ruleset, session, step, opt_obj.option_id, sub_sel
+                    )
+                elif isinstance(step, LifepathChainStepSpec):
+                    career_id = (
+                        str(step_val.get("career_id"))
+                        if isinstance(step_val, Mapping) and step_val.get("career_id")
+                        else step.careers[0].career_id
+                    )
+                    terms = (
+                        max(1, _int_val(step_val.get("terms"), 1))
+                        if isinstance(step_val, Mapping)
+                        else 1
+                    )
+                    for _ in range(terms):
+                        if session.lifepath_terms >= step.max_terms:
+                            break
+                        session, _out = step_lifepath_term(
+                            self.engine.ruleset, session, step, career_id, rng_reg
+                        )
+                    session = muster_out_lifepath(session, step, career_id)
+                elif isinstance(step, RandomRollStepSpec):
+                    from app.ruleset_vm.advancement import (
+                        assign_rolled_attributes,
+                        roll_random_attributes,
+                    )
+
+                    session, rolled = roll_random_attributes(session, step, rng_reg)
+                    if isinstance(step_val, Mapping):
+                        assigns = {str(k): _int_val(v) for k, v in step_val.items()}
+                    else:
+                        assigns = dict(zip(step.target_properties, rolled, strict=False))
+                    session = assign_rolled_attributes(session, step, assigns)
+
+            created_ent, created_view = finalize_character(
+                self.creation_spec, self.engine.ruleset, session
+            )
+            old_ent = self.engine.state.entities[eid]
+            merged_ent = old_ent.model_copy(
+                update={
+                    "name": created_ent.name,
+                    "base_properties": dict(created_ent.base_properties),
+                    "pools": dict(created_ent.pools),
+                    "tags": tuple(sorted(set(old_ent.tags) | set(created_ent.tags))),
+                    "granted_actions": tuple(
+                        sorted(set(old_ent.granted_actions) | set(created_ent.granted_actions))
+                    ),
+                }
             )
             ents = dict(self.engine.state.entities)
-            ents[eid] = adv_res.entity
+            ents[eid] = merged_ent
             self.engine.state = self.engine.state.model_copy(update={"entities": ents})
-            self._applied_advancements.add(adv_id)
-            return {"advancement_id": adv_id, "summary": adv_res.diff.model_dump(mode="json")}
+            if self.engine.state.event_seq == 0 and not self.engine.event_log:
+                init_ents = dict(self.engine.initial_state.entities)
+                init_ents[eid] = merged_ent
+                self.engine.initial_state = self.engine.initial_state.model_copy(
+                    update={"entities": init_ents}
+                )
+            self.sheet_audit_log.insert(
+                0,
+                {
+                    "id": f"audit_{len(self.sheet_audit_log) + 1}",
+                    "action": "CHARACTER_CREATED",
+                    "detail": f"Finalized '{merged_ent.name}' via CreationGraphSpec.",
+                },
+            )
+            return {
+                "entity": merged_ent.model_dump(mode="json"),
+                "view": created_view.model_dump(mode="json"),
+            }
+
+        if action == "get_advancement_options":
+            return self._build_advancement_options_payload(self.engine.state.entities[eid])
+
+        if action == "commit_advancement":
+            adv_id = str(params.get("advancement_id", ""))
+            ent = self.engine.state.entities[eid]
+            spec = self.advancement_spec
+            paradigm = str(params.get("paradigm", self._active_advancement_paradigm()))
+            seq = self.engine.state.event_seq
+            if paradigm == "xp_store" and spec.xp_store is not None:
+                entry_id = adv_id or next(iter(spec.xp_store.entries))
+                adv_res = purchase_xp_store_item(
+                    self.engine.ruleset,
+                    ent,
+                    spec.xp_store,
+                    entry_id,
+                    currency_pool_id=str(params.get("currency_pool_id", "xp")),
+                    actor_seat_id=seat_id,
+                    scene_id=self.engine.state.scene_id,
+                    event_seq=seq,
+                )
+            elif paradigm == "skill_usage_ticks" and spec.skill_ticks is not None:
+                raw_skills = params.get("skill_prop_ids")
+                if isinstance(raw_skills, Sequence) and not isinstance(raw_skills, str):
+                    skill_ids = [str(s) for s in raw_skills]
+                elif adv_id:
+                    skill_ids = [adv_id]
+                else:
+                    prefix = spec.skill_ticks.tick_tag_prefix
+                    skill_ids = [t.removeprefix(prefix) for t in ent.tags if t.startswith(prefix)]
+                rng_reg = SceneRngRegistry(
+                    f"{self.engine.campaign.scene_seed}:adv:{seq}",
+                    initial_states=self.engine.state.rng_streams,
+                )
+                adv_res = resolve_skill_improvement_pass(
+                    self.engine.ruleset,
+                    ent,
+                    spec.skill_ticks,
+                    skill_ids,
+                    rng_reg,
+                    actor_seat_id=seat_id,
+                    scene_id=self.engine.state.scene_id,
+                    event_seq=seq,
+                )
+            elif paradigm == "playbook_triggers" and spec.playbook_triggers is not None:
+                raw_trigs = params.get("answered_triggers")
+                trigs = (
+                    [str(t) for t in raw_trigs]
+                    if isinstance(raw_trigs, Sequence) and not isinstance(raw_trigs, str)
+                    else (
+                        [adv_id]
+                        if adv_id in spec.playbook_triggers.triggers
+                        else [spec.playbook_triggers.triggers[0]]
+                    )
+                )
+                upgrade_raw = params.get("chosen_upgrade")
+                chosen_up = (
+                    XpStoreEntry.model_validate(upgrade_raw)
+                    if isinstance(upgrade_raw, Mapping)
+                    else None
+                )
+                adv_res = apply_playbook_triggers(
+                    self.engine.ruleset,
+                    ent,
+                    spec.playbook_triggers,
+                    trigs,
+                    chosen_upgrade=chosen_up,
+                    actor_seat_id=seat_id,
+                    scene_id=self.engine.state.scene_id,
+                    event_seq=seq,
+                )
+            elif paradigm == "diegetic_training" and spec.diegetic_training is not None:
+                tech_id = adv_id or next(iter(spec.diegetic_training.techniques))
+                raw_ctx_tags = params.get("available_context_tags", ())
+                ctx_tags = (
+                    [str(t) for t in raw_ctx_tags]
+                    if isinstance(raw_ctx_tags, Sequence) and not isinstance(raw_ctx_tags, str)
+                    else list(ent.tags)
+                )
+                adv_res = complete_diegetic_training(
+                    self.engine.ruleset,
+                    ent,
+                    spec.diegetic_training,
+                    tech_id,
+                    available_context_tags=ctx_tags,
+                    downtime_ticks_logged=_int_val(params.get("downtime_ticks_logged"), 10),
+                    currency_pool_id=str(params.get("currency_pool_id", "currency")),
+                    actor_seat_id=seat_id,
+                    scene_id=self.engine.state.scene_id,
+                    event_seq=seq,
+                )
+            else:
+                lvl_spec = spec.level_up or LevelUpParadigmSpec(
+                    tiers=(LevelTierGrant(tier=2, xp_required=0, pool_max_bonuses={}),)
+                )
+                eligible_tier = check_tier_up_eligible(ent, lvl_spec)
+                if adv_id.startswith("tier_") and adv_id.removeprefix("tier_").isdigit():
+                    target_tier = int(adv_id.removeprefix("tier_"))
+                elif eligible_tier is not None:
+                    target_tier = eligible_tier
+                else:
+                    target_tier = lvl_spec.tiers[0].tier
+                arch_id = (
+                    str(params["archetype_option_id"])
+                    if params.get("archetype_option_id")
+                    else None
+                )
+                adv_res = apply_tier_up(
+                    self.engine.ruleset,
+                    ent,
+                    lvl_spec,
+                    target_tier=target_tier,
+                    archetype_choice_id=arch_id,
+                    milestone=bool(params.get("milestone", True)),
+                    actor_seat_id=seat_id,
+                    scene_id=self.engine.state.scene_id,
+                    event_seq=seq,
+                )
+            self.engine._apply_new_event(adv_res.event)
+            self._applied_advancements.add(adv_id or paradigm)
+            self.sheet_audit_log.insert(
+                0,
+                {
+                    "id": f"audit_{len(self.sheet_audit_log) + 1}",
+                    "action": "ADVANCEMENT",
+                    "detail": f"Applied {paradigm} ({adv_id or 'auto'})",
+                },
+            )
+            return {
+                "advancement_id": adv_id or paradigm,
+                "paradigm": paradigm,
+                "summary": adv_res.diff.model_dump(mode="json"),
+                "advancement": self._build_advancement_options_payload(
+                    self.engine.state.entities[eid]
+                ),
+            }
+
+        if action == "export_character_package":
+            ent = self.engine.state.entities[eid]
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                out_file = Path(tmp_dir) / f"{eid}.rpgcharacter"
+                payload = export_character_package(
+                    self.engine.ruleset,
+                    ent,
+                    out_file,
+                    inventory=self.engine.state.entity_inventories.get(eid),
+                    biography=str(params.get("biography", "")),
+                    advancement_history=sorted(self._applied_advancements),
+                )
+                blob = out_file.read_bytes()
+            return {
+                "filename": f"{eid}.rpgcharacter",
+                "archive_base64": base64.b64encode(blob).decode("ascii"),
+                "payload": payload.model_dump(mode="json"),
+            }
+
+        if action == "import_character_package":
+            raw_b64 = str(params["archive_base64"])
+            raw_bytes = base64.b64decode(raw_b64)
+            is_gm = seat_role in {"host", "gm", "co_gm"} or seat_id == "seat_host"
+            with tempfile.TemporaryDirectory() as tmp_dir:
+                arch_path = Path(tmp_dir) / "import.rpgcharacter"
+                arch_path.write_bytes(raw_bytes)
+                report: CharacterImportReport = import_character_package(
+                    arch_path,
+                    self.engine.ruleset,
+                    require_host_approval=not is_gm,
+                )
+            imp_id = f"imp_{hashlib.sha256(raw_bytes).hexdigest()[:10]}"
+            record = {
+                "import_id": imp_id,
+                "seat_id": seat_id,
+                "target_entity_id": eid,
+                "report": report.model_dump(mode="json"),
+            }
+            if report.pending_host_approval:
+                self.pending_character_imports[imp_id] = record
+                return {"status": "pending_host_approval", **record}
+            self._apply_imported_character(eid, report)
+            return {"status": "applied", **record}
+
+        if action == "approve_character_import":
+            if seat_role not in {"host", "gm", "co_gm"} and seat_id != "seat_host":
+                raise PermissionError("Only Host/GM may approve pending character imports.")
+            imp_id = str(params["import_id"])
+            rec = self.pending_character_imports.pop(imp_id, None)
+            if rec is None:
+                raise KeyError(f"Unknown pending import '{imp_id}'.")
+            approve = bool(params.get("approve", True))
+            if not approve:
+                return {"status": "rejected", "import_id": imp_id}
+            report = CharacterImportReport.model_validate(rec["report"])
+            target_eid = str(params.get("target_entity_id", rec["target_entity_id"]))
+            self._apply_imported_character(target_eid, report)
+            return {"status": "applied", "import_id": imp_id, "target_entity_id": target_eid}
 
         if action == "export_sheet_text":
             fmt_raw = str(params.get("format", "markdown"))

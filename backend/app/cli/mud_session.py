@@ -45,6 +45,7 @@ from app.ruleset_vm import (
     advance_world_time,
     apply_disguise,
     apply_event,
+    apply_outfit_preset,
     apply_sheet_override,
     blow_disguise,
     compute_entity_view,
@@ -63,10 +64,12 @@ from app.ruleset_vm import (
     propose_time_skip,
     remove_worn_item,
     replay_events,
+    resolve_pending_reaction,
     resolve_perceived_identity,
     resolve_randomizer,
     revert_form,
     save_disguise_preset,
+    save_outfit_preset,
     schedule_concurrent_activity,
     set_awareness_level,
     shift_into_form,
@@ -160,6 +163,7 @@ class MudSessionEngine:
         active_seat_id: str = "seat_host",
         active_seat_role: SeatRole = "gm",
         manual_roll_mode: bool = False,
+        interactive_reactions_enabled: bool = False,
         story_flags: Iterable[str] = (),
         visited_rooms: Iterable[str] = (),
         revealed_items: Iterable[str] = (),
@@ -245,7 +249,9 @@ class MudSessionEngine:
         self.active_seat_id = active_seat_id
         self.active_seat_role: SeatRole = active_seat_role
         self.manual_roll_mode = manual_roll_mode
+        self.interactive_reactions_enabled = interactive_reactions_enabled
         self.pending_manual_action: dict[str, object] | None = None
+        self.pending_reaction_context: dict[str, object] | None = None
         self._manual_roll_counter = 0
 
         self.story_flags: set[str] = set(story_flags)
@@ -1068,7 +1074,7 @@ class MudSessionEngine:
                 act.action_id,
                 target_id=target_id,
                 manual_roll_mode=use_manual,
-                bypass_reactions=True,
+                bypass_reactions=not self.interactive_reactions_enabled,
             )
         except (ValueError, KeyError, PermissionError) as exc:
             return self._make_turn_result(
@@ -1077,6 +1083,39 @@ class MudSessionEngine:
                 lines=(f"Cannot execute '{act.action_id}': {exc}",),
                 error=str(exc),
             )
+
+        if res.status == "pending_reaction" and res.pending_window is not None:
+            win = res.pending_window
+            pc_respondents = [
+                pr.target_id for pr in win.prompts if pr.target_id == self.active_entity_id
+            ]
+            if not pc_respondents:
+                auto_declines = tuple((pr.target_id, None) for pr in win.prompts)
+                res = resolve_pending_reaction(
+                    self.ruleset,
+                    res.state,
+                    responses=auto_declines,
+                )
+            else:
+                self._append_events(res.events, res.state)
+                self.pending_reaction_context = {
+                    "action_id": act.action_id,
+                    "target_id": target_id,
+                    "pc_before": pc_before,
+                    "tgt_before": tgt_before,
+                }
+                choices = ", ".join(
+                    sorted({rid for pr in win.prompts for rid in pr.eligible_reaction_ids})
+                )
+                return self._make_turn_result(
+                    raw=raw,
+                    category="vm_action",
+                    lines=(
+                        f"Reaction window opened before '{act.label}' ({act.action_id}).",
+                        f"Eligible reactions: {choices or 'none'}. "
+                        "Use `react <reaction_id|decline|timeout>`.",
+                    ),
+                )
 
         if res.status == "manual_roll_required":
             mech = self.ruleset.resolutions.get(act.resolution_id or "")
@@ -1935,6 +1974,25 @@ class MudSessionEngine:
             tgt = self.pending_manual_action.get("target_id")
             args = (str(tgt),) if isinstance(tgt, str) and tgt else ()
             return self._run_vm_action(raw, act_id, args, force_auto_roll=True)
+        if sub == "submit":
+            if self.pending_manual_action is None:
+                return self._make_turn_result(
+                    raw=raw,
+                    category="meta",
+                    lines=("No pending manual-roll action.",),
+                )
+            total_val: int | None = None
+            if len(tokens) >= 3:
+                try:
+                    total_val = int(tokens[2])
+                except ValueError:
+                    return self._make_turn_result(
+                        raw=raw,
+                        category="meta",
+                        lines=(f"Expected integer roll total, got '{tokens[2]}'.",),
+                        error="Invalid roll total",
+                    )
+            return self.submit_manual_roll_total(total_val, raw=raw)
         if sub == "cancel":
             self.pending_manual_action = None
             return self._make_turn_result(
@@ -1947,6 +2005,185 @@ class MudSessionEngine:
             raw=raw,
             category="meta",
             lines=(f"Manual-roll mode: {state_lbl}",),
+        )
+
+    def submit_manual_roll_total(
+        self,
+        total: int | None = None,
+        *,
+        raw: str = "manual-roll submit",
+    ) -> MudTurnResult:
+        """Resolve a paused manual-roll prompt using submitted tabletop dice context."""
+        if self.pending_manual_action is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="meta",
+                lines=("No pending manual-roll action.",),
+            )
+        act_id = str(self.pending_manual_action["action_id"])
+        tgt = self.pending_manual_action.get("target_id")
+        args = (str(tgt),) if isinstance(tgt, str) and tgt else ()
+        res = self._run_vm_action(raw, act_id, args, force_auto_roll=True)
+        if total is not None and not res.error:
+            return self._make_turn_result(
+                raw=raw,
+                category="vm_action",
+                lines=(f"Manual roll submitted (tabletop total={total}).", *res.output_lines),
+            )
+        return res
+
+    def resolve_reaction(
+        self,
+        raw: str,
+        choice: str,
+        *,
+        seat_id: str | None = None,
+    ) -> MudTurnResult:
+        """Resolve the currently open reaction window via reaction id, decline, or timeout."""
+        _ = seat_id
+        window = self.state.pending_reaction
+        if window is None:
+            return self._make_turn_result(
+                raw=raw,
+                category="vm_action",
+                lines=("No active reaction window pending.",),
+            )
+        ctx = self.pending_reaction_context or {}
+        act_id = str(ctx.get("action_id", window.pending_action_id))
+        act = self.ruleset.actions.get(act_id)
+        act_label = act.label if act is not None else act_id
+        raw_tgt = ctx.get("target_id")
+        target_id = str(raw_tgt) if isinstance(raw_tgt, str) and raw_tgt else None
+        raw_pc_before = ctx.get("pc_before")
+        pc_before = (
+            {str(k): int(v) for k, v in raw_pc_before.items()}
+            if isinstance(raw_pc_before, Mapping)
+            else dict(self.state.entities[self.active_entity_id].pools)
+        )
+        raw_tgt_before = ctx.get("tgt_before")
+        tgt_before = (
+            {str(k): int(v) for k, v in raw_tgt_before.items()}
+            if isinstance(raw_tgt_before, Mapping)
+            else None
+        )
+
+        norm_choice = choice.strip()
+        timed_out = norm_choice.lower() == "timeout"
+        responses: tuple[tuple[str, str | None], ...] = ()
+        if not timed_out:
+            resp_id = (
+                None if norm_choice.lower() in {"decline", "pass", "none", ""} else norm_choice
+            )
+            responses = ((self.active_entity_id, resp_id),)
+
+        try:
+            res = resolve_pending_reaction(
+                self.ruleset,
+                self.state,
+                responses=responses,
+                timed_out=timed_out,
+            )
+        except (ValueError, KeyError, PermissionError) as exc:
+            return self._make_turn_result(
+                raw=raw,
+                category="vm_action",
+                lines=(f"Reaction failed: {exc}",),
+                error=str(exc),
+            )
+
+        self.pending_reaction_context = None
+        self._append_events(res.events, res.state)
+        lines = [f"Reaction resolved ({norm_choice or 'decline'}) -> '{act_label}' ({act_id})"]
+        if res.roll_result is not None:
+            tier_txt = res.roll_result.tier_label or res.roll_result.tier_id or "resolved"
+            lines.append(f"Roll: {res.roll_result.breakdown} -> {tier_txt}")
+            flavor = self._narrate_action_result(act_id, res.roll_result.tier_id)
+            if flavor:
+                lines.append(flavor)
+        if target_id is not None and tgt_before is not None and target_id != self.active_entity_id:
+            tgt_delta = self._format_pool_changes(target_id, tgt_before)
+            if tgt_delta:
+                lines.append(tgt_delta)
+        pc_delta = self._format_pool_changes(self.active_entity_id, pc_before)
+        if pc_delta:
+            lines.append(pc_delta)
+        lines.extend(self._evaluate_world_progress())
+        if target_id is not None:
+            lines.extend(self._execute_npc_counter_attack(target_id))
+        return self._make_turn_result(raw=raw, category="vm_action", lines=lines)
+
+    def _handle_reactions_cmd(self, raw: str, tokens: list[str]) -> MudTurnResult:
+        sub = tokens[1].lower() if len(tokens) > 1 else "status"
+        if sub in {"on", "enable", "true"}:
+            self.interactive_reactions_enabled = True
+            return self._make_turn_result(
+                raw=raw,
+                category="meta",
+                lines=("Interactive reaction windows enabled.",),
+            )
+        if sub in {"off", "disable", "false"}:
+            self.interactive_reactions_enabled = False
+            if self.state.pending_reaction is not None:
+                return self.resolve_reaction(raw, "decline")
+            return self._make_turn_result(
+                raw=raw,
+                category="meta",
+                lines=("Interactive reaction windows disabled (auto-bypassed).",),
+            )
+        lbl = "ON" if self.interactive_reactions_enabled else "OFF"
+        return self._make_turn_result(
+            raw=raw,
+            category="meta",
+            lines=(f"Interactive reaction windows: {lbl}",),
+        )
+
+    def _handle_outfit_cmd(self, raw: str, tokens: list[str]) -> MudTurnResult:
+        inv = self.state.entity_inventories.get(self.active_entity_id)
+        if inv is None:
+            return self._make_turn_result(
+                raw=raw, category="inventory", lines=("No inventory found.",)
+            )
+        sub = tokens[1].lower() if len(tokens) > 1 else "list"
+        if sub == "list":
+            presets = sorted(inv.outfit_presets.values(), key=lambda p: p.preset_id)
+            desc = ", ".join(f"{p.preset_id} ({p.label})" for p in presets) or "none saved"
+            return self._make_turn_result(
+                raw=raw, category="inventory", lines=(f"Outfit presets: {desc}",)
+            )
+        if sub == "save" and len(tokens) >= 3:
+            preset_id = tokens[2]
+            label = " ".join(tokens[3:]) or preset_id
+            next_inv = save_outfit_preset(inv, preset_id, label)
+            self._emit_inventory_equipped(next_inv)
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"Saved outfit preset '{preset_id}' ({label}).",),
+            )
+        if sub in {"wear", "apply"} and len(tokens) >= 3:
+            preset_id = tokens[2]
+            try:
+                next_inv, cost = apply_outfit_preset(
+                    inv,
+                    preset_id,
+                    in_structured_combat=(self.state.flow.mode == "round_initiative"),
+                )
+            except (KeyError, ValueError, PermissionError) as exc:
+                return self._make_turn_result(
+                    raw=raw, category="inventory", lines=(str(exc),), error=str(exc)
+                )
+            self._emit_inventory_equipped(next_inv)
+            return self._make_turn_result(
+                raw=raw,
+                category="inventory",
+                lines=(f"Applied outfit preset '{preset_id}' (action cost={cost}).",),
+            )
+        return self._make_turn_result(
+            raw=raw,
+            category="inventory",
+            lines=(
+                "Usage: outfit list | outfit save <preset_id> [label] | outfit wear <preset_id>",
+            ),
         )
 
     def _handle_form_cmd(self, raw: str, tokens: list[str], seat_id: str) -> MudTurnResult:
@@ -2524,6 +2761,13 @@ class MudSessionEngine:
         # Handle CLI-specific extension verbs directly before general MUD routing
         if cmd_word in {"manual-roll", "manual_roll"}:
             return self._handle_manual_roll_cmd(raw, tokens)
+        if cmd_word in {"reactions", "reaction"}:
+            return self._handle_reactions_cmd(raw, tokens)
+        if cmd_word == "react":
+            choice = tokens[1] if len(tokens) > 1 else "decline"
+            return self.resolve_reaction(raw, choice, seat_id=eff_seat)
+        if cmd_word == "outfit":
+            return self._handle_outfit_cmd(raw, tokens)
         if cmd_word == "form":
             return self._handle_form_cmd(raw, tokens, eff_seat)
         if cmd_word in {"turn", "spotlight"}:
@@ -2966,6 +3210,7 @@ class MudSessionEngine:
             "active_seat_id": self.active_seat_id,
             "active_seat_role": self.active_seat_role,
             "manual_roll_mode": self.manual_roll_mode,
+            "interactive_reactions_enabled": self.interactive_reactions_enabled,
             "adventure_state": {
                 "story_flags": sorted(self.story_flags),
                 "visited_rooms": sorted(self.visited_rooms),
@@ -3028,6 +3273,7 @@ class MudSessionEngine:
             active_seat_id=str(payload.get("active_seat_id", "seat_host")),
             active_seat_role=cast(SeatRole, payload.get("active_seat_role", "gm")),
             manual_roll_mode=bool(payload.get("manual_roll_mode", False)),
+            interactive_reactions_enabled=bool(payload.get("interactive_reactions_enabled", False)),
             story_flags=_coerce_str_set(adv_map.get("story_flags")),
             visited_rooms=_coerce_str_set(adv_map.get("visited_rooms")),
             revealed_items=_coerce_str_set(adv_map.get("revealed_items")),

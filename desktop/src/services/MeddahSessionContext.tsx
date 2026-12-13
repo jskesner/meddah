@@ -50,7 +50,10 @@ export interface MeddahSessionContextValue {
   disconnect: () => void;
   refreshAll: () => Promise<void>;
   refreshSnapshot: () => Promise<void>;
-  sendMudCommand: (command: string) => Promise<MudTurnResult | null>;
+  sendMudCommand: (
+    command: string,
+    opts?: { channel?: string; language?: string },
+  ) => Promise<MudTurnResult | null>;
   createCampaign: (params: {
     campaign_id: string;
     name: string;
@@ -83,6 +86,7 @@ export interface MeddahSessionContextValue {
   callDirectorAction: (action: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   callStudioAction: (action: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   callSafetyAction: (action: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  callModuleAction: (action: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   callRpc: <T = Record<string, unknown>>(method: string, params?: Record<string, unknown>) => Promise<T>;
   clearError: () => void;
 }
@@ -405,11 +409,18 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   };
 
   const sendMudCommand = useCallback(
-    async (command: string): Promise<MudTurnResult | null> => {
+    async (
+      command: string,
+      opts?: { channel?: string; language?: string },
+    ): Promise<MudTurnResult | null> => {
       const client = clientRef.current;
       if (!client) return null;
       setErrorMessage(null);
-      const res = await client.rpc<MudTurnResult>("mud.command", { command });
+      const res = await client.rpc<MudTurnResult>("mud.command", {
+        command,
+        ...(opts?.channel ? { channel: opts.channel } : {}),
+        ...(opts?.language ? { language: opts.language } : {}),
+      });
       await syncWithClient(client, isAdmin);
       return res;
     },
@@ -595,7 +606,8 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         | "handout.action"
         | "director.action"
         | "studio.action"
-        | "safety.action",
+        | "safety.action"
+        | "module.action",
       action: string,
       params: Record<string, unknown> = {},
     ) => {
@@ -636,6 +648,11 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   const callSafetyAction = useCallback(
     (action: string, params: Record<string, unknown> = {}) =>
       callDomainAction("safety.action", action, params),
+    [callDomainAction],
+  );
+  const callModuleAction = useCallback(
+    (action: string, params: Record<string, unknown> = {}) =>
+      callDomainAction("module.action", action, params),
     [callDomainAction],
   );
 
@@ -724,6 +741,7 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         callDirectorAction,
         callStudioAction,
         callSafetyAction,
+        callModuleAction,
         callRpc,
         clearError: () => setErrorMessage(null),
       }}

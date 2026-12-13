@@ -163,6 +163,25 @@ export interface GpuCheckResult {
   };
 }
 
+export interface ModuleStatusItem {
+  module_id: string;
+  label: string;
+  spec_section: string;
+  scope: "campaign" | "session" | "player_local";
+  state: "dormant" | "available" | "active";
+  enabled_requested: boolean;
+  missing_primitives: string[];
+  missing_modules: string[];
+  sub_options: Record<string, string | boolean | number>;
+  provides: {
+    commands?: string[];
+    ui_panels?: string[];
+    event_hooks?: string[];
+    schema_blocks?: string[];
+    studio_editors?: string[];
+  };
+}
+
 export interface SessionSnapshot {
   campaign: {
     campaign_id: string;
@@ -175,6 +194,20 @@ export interface SessionSnapshot {
     active_room_id: string;
     active_room_name: string;
     adventure_outcome?: string | null;
+  };
+  modules?: {
+    modules: ModuleStatusItem[];
+    active_provides: {
+      commands?: string[];
+      ui_panels?: string[];
+      event_hooks?: string[];
+      schema_blocks?: string[];
+      studio_editors?: string[];
+    };
+    pending_overrides: Array<Record<string, unknown>>;
+    delegated_seats: string[];
+    override_history?: Array<Record<string, unknown>>;
+    can_toggle_campaign_modules?: boolean;
   };
   mud: {
     logs: Array<{
@@ -193,7 +226,32 @@ export interface SessionSnapshot {
       description?: string;
     };
     custom_commands: Array<{ command_id: string; verb: string; description?: string }>;
+    custom_emotes?: Array<{ emote_id: string; verb: string }>;
     channels: Array<Record<string, unknown>>;
+    aliases?: Record<string, string>;
+    interactive_reactions_enabled?: boolean;
+    pending_reaction?: {
+      window_id: string;
+      pending_action_id: string;
+      actor_id: string;
+      target_id?: string | null;
+      status: string;
+      prompts: Array<{
+        target_id: string;
+        eligible_reaction_ids: string[];
+        responded: boolean;
+        chosen_reaction_id?: string | null;
+      }>;
+    } | null;
+    manual_roll_mode?: boolean;
+    pending_manual_roll?: {
+      action_id: string;
+      target_id?: string | null;
+      resolution_id?: string | null;
+      formula?: string;
+      modifier_formula?: string;
+      target_formula?: string;
+    } | null;
   };
   timepiece: {
     elapsed_world_seconds: number;
@@ -226,9 +284,23 @@ export interface SessionSnapshot {
     name: string;
     true_name: string;
     properties: Record<string, number | string | boolean>;
+    property_defs?: Array<{
+      prop_id: string;
+      label: string;
+      value_kind: string;
+      category?: string;
+      formula?: string | null;
+    }>;
     pools: Record<string, number>;
     pool_maxes: Record<string, number>;
+    pool_defs?: Array<{
+      pool_id: string;
+      label: string;
+      min_value?: number;
+      track_segments?: number | null;
+    }>;
     conditions: string[];
+    tags?: string[];
     active_form_id: string | null;
     available_forms: Array<{
       form_id: string;
@@ -246,14 +318,52 @@ export interface SessionSnapshot {
       presented_name: string;
     }>;
     inventory: {
+      layering_mode?: string;
+      body_locations?: string[];
+      attachment_nodes?: string[];
+      cosmetic_transmog_enabled?: boolean;
+      items?: Record<string, Record<string, unknown>> | Array<Record<string, unknown>>;
+      parent_container?: Record<string, string | null>;
+      attachments?: Record<string, string>;
+      worn_items?: string[];
+      transmog_overrides?: Record<string, string>;
+      outfit_presets?: Record<string, { preset_id: string; label: string }>;
       slots?: Array<Record<string, unknown>>;
-      items?: Array<Record<string, unknown>>;
+    } | null;
+    appearance?: {
+      visible_by_location: Record<string, string>;
+      concealed_item_ids: string[];
+      active_appearance_tags: string[];
+      active_climate_tags: string[];
+      location_mitigation: Record<string, number>;
     } | null;
     capabilities: Array<{
       action_id: string;
-      name: string;
+      name?: string;
+      label?: string;
       category?: string;
       description?: string;
+      unlocked?: boolean;
+      lock_reason?: string | null;
+    }>;
+    creation_graph?: Record<string, unknown> | null;
+    advancement?: {
+      paradigm: string;
+      spec: Record<string, unknown>;
+      options: Array<Record<string, unknown>>;
+      ticked_skills: string[];
+      applied_ids: string[];
+    } | null;
+    pending_character_imports?: Array<{
+      import_id: string;
+      seat_id: string;
+      target_entity_id: string;
+      report: {
+        character_id: string;
+        name: string;
+        hash_match: string;
+        stripped_quest_items: string[];
+      };
     }>;
     reaction_available: boolean;
     reaction_policies: Record<string, string>;

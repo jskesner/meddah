@@ -414,6 +414,17 @@ def dispatch_rpc_method(
         rt = store.ensure_active_runtime()
         return rt.handle_safety_action(str(args["action"]), args, seat_id=seat_id)
 
+    if method == "module.action":
+        rt = store.ensure_active_runtime()
+        out = rt.handle_module_action(
+            str(args["action"]),
+            args,
+            seat_id=seat_id,
+            seat_role=seat_role,
+        )
+        store._persist_active_engine()
+        return out
+
     if method == "mud.attach_info":
         return store.session_status().model_dump(mode="json")
 
@@ -429,15 +440,16 @@ def dispatch_rpc_method(
                     raise RuntimeError("No active campaign session and library is empty.")
                 cid = camps[0].campaign_id
             store.start_session(cid)
-            eng = store.active_engine
-        assert eng is not None
-        res = eng.execute_command(
+        rt = store.ensure_active_runtime()
+        channel = str(args["channel"]) if args.get("channel") else None
+        language = str(args["language"]) if args.get("language") else None
+        res = rt.execute_mud_command(
             str(args.get("command", "look")),
             seat_id=seat_id,
             seat_role=seat_role,
+            channel=channel,
+            language=language,
         )
-        rt = store.ensure_active_runtime()
-        rt.record_mud_turn(res, seat_id=seat_id)
         store._persist_active_engine()
         return res.model_dump(mode="json")
 
@@ -697,6 +709,7 @@ class MeddahHeadlessServer:
                 "mud.command",
                 "mud.attach_info",
                 "session.snapshot",
+                "module.action",
                 "vtt.action",
                 "sheet.action",
                 "handout.action",
@@ -820,11 +833,18 @@ class MeddahHeadlessServer:
                         continue
                 cmd_text = str(msg.get("command", "look"))
                 cid = str(msg["campaign_id"]) if msg.get("campaign_id") else None
+                channel = str(msg["channel"]) if msg.get("channel") else None
+                language = str(msg["language"]) if msg.get("language") else None
                 try:
                     res = dispatch_rpc_method(
                         self.store,
                         "mud.command",
-                        {"command": cmd_text, "campaign_id": cid},
+                        {
+                            "command": cmd_text,
+                            "campaign_id": cid,
+                            "channel": channel,
+                            "language": language,
+                        },
                         seat_id=seat_id,
                         seat_role=seat_role,
                     )

@@ -21,10 +21,12 @@ const SHEET_SUB_TABS = [
 
 export function CharacterWorkspace({
   liveCharacter,
+  seatRole = "gm",
   onSheetAction,
   onPinCapabilityToHotbar,
 }: {
   liveCharacter?: SessionSnapshot["character"] | null;
+  seatRole?: string;
   onSheetAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onPinCapabilityToHotbar?: (cap: CapabilityEntry) => void;
 }) {
@@ -34,39 +36,210 @@ export function CharacterWorkspace({
   const [advancementOpen, setAdvancementOpen] = useState(false);
   const [overrideDrafts, setOverrideDrafts] = useState<Record<string, string>>({});
   const [statusNote, setStatusNote] = useState<string>("");
+  const [exportedSheetText, setExportedSheetText] = useState<string>("");
+  const [exportedPackageB64, setExportedPackageB64] = useState<string>("");
+  const [importPackageB64, setImportPackageB64] = useState<string>("");
+  const [lastAdvDiff, setLastAdvDiff] = useState<Record<string, unknown> | null>(null);
 
   const disguiseSelectId = useId();
+  const importPkgInputId = useId();
   const { announce } = useAccessibility();
 
   useEffect(() => {
     if (!liveCharacter) return;
-    setSheet((prev) => ({
-      ...prev,
-      name: liveCharacter.true_name || liveCharacter.name,
-      disablePlayerFacingRolls: liveCharacter.disable_player_facing_rolls,
-      reactionAvailable: liveCharacter.reaction_available,
-      activeFormId: liveCharacter.active_form_id || prev.activeFormId,
-      activeDisguiseId: liveCharacter.active_disguise?.preset_id || "none",
-      stats: prev.stats.map((s) => {
-        const liveVal = liveCharacter.properties[s.id];
-        return typeof liveVal === "number" ? { ...s, baseValue: liveVal } : s;
-      }),
-      pools: prev.pools.map((p) => {
-        const cur = liveCharacter.pools[p.id];
-        const max = liveCharacter.pool_maxes[p.id];
-        return typeof cur === "number"
-          ? { ...p, current: cur, max: typeof max === "number" ? max : p.max }
-          : p;
-      }),
-      auditLog:
-        liveCharacter.audit_log.length > 0
-          ? liveCharacter.audit_log.map((a, idx) => ({
-              id: `live_audit_${idx}`,
-              action: a.action,
-              detail: a.detail,
+    setSheet((prev) => {
+      const propDefs = liveCharacter.property_defs ?? [];
+      const nextStats =
+        propDefs.length > 0
+          ? propDefs
+              .filter(
+                (d) =>
+                  typeof liveCharacter.properties[d.prop_id] === "number" ||
+                  d.value_kind === "int" ||
+                  d.value_kind === "float",
+              )
+              .map((d) => ({
+                id: d.prop_id,
+                label: d.label,
+                baseValue:
+                  typeof liveCharacter.properties[d.prop_id] === "number"
+                    ? Number(liveCharacter.properties[d.prop_id])
+                    : 0,
+                overrideValue: null as number | null,
+              }))
+          : Object.entries(liveCharacter.properties)
+              .filter(([, v]) => typeof v === "number")
+              .map(([pid, val]) => ({
+                id: pid,
+                label: pid.replace(/_/g, " ").toUpperCase(),
+                baseValue: Number(val),
+                overrideValue: null as number | null,
+              }));
+
+      const poolDefs = liveCharacter.pool_defs ?? [];
+      const nextPools =
+        poolDefs.length > 0
+          ? poolDefs.map((pd) => ({
+              id: pd.pool_id,
+              label: pd.label,
+              current: liveCharacter.pools[pd.pool_id] ?? 0,
+              max: liveCharacter.pool_maxes[pd.pool_id] ?? liveCharacter.pools[pd.pool_id] ?? 0,
             }))
-          : prev.auditLog,
-    }));
+          : Object.entries(liveCharacter.pools).map(([pid, cur]) => ({
+              id: pid,
+              label: pid.replace(/_/g, " ").toUpperCase(),
+              current: cur,
+              max: liveCharacter.pool_maxes[pid] ?? cur,
+            }));
+
+      const liveForms =
+        liveCharacter.available_forms.length > 0
+          ? [
+              ...(liveCharacter.available_forms.some((f) => f.form_id === "base")
+                ? []
+                : [
+                    {
+                      formId: "base",
+                      label: "Base Form",
+                      portraitLabel: liveCharacter.name,
+                      tokenBadge: "Standard",
+                      anatomyTopology: "Standard",
+                      defenseBonus: 0,
+                      statDeltas: {},
+                    },
+                  ]),
+              ...liveCharacter.available_forms.map((f) => ({
+                formId: f.form_id,
+                label: f.label,
+                portraitLabel: f.portrait_desc || f.label,
+                tokenBadge: f.token_desc || f.label,
+                anatomyTopology: f.label,
+                defenseBonus: 0,
+                statDeltas: {},
+              })),
+            ]
+          : prev.forms;
+
+      const liveDisguises = [
+        prev.disguises[0],
+        ...liveCharacter.disguise_presets.map((d) => ({
+          presetId: d.preset_id,
+          label: d.label,
+          perceivedName: d.presented_name,
+          perceivedFaction: "Alias",
+          outfitSummary: d.label,
+          aliasHeat: 0,
+        })),
+      ];
+
+      const liveCaps: readonly CapabilityEntry[] =
+        liveCharacter.capabilities.length > 0
+          ? liveCharacter.capabilities.map((c) => {
+              const cat: CapabilityEntry["category"] =
+                c.category === "reaction"
+                  ? "reaction"
+                  : c.category === "passive_stance" || c.category === "stance"
+                    ? "passive_stance"
+                    : c.category === "spell_power" || c.category === "power" || c.category === "spell"
+                      ? "spell_power"
+                      : "action_feat";
+              return {
+                id: c.action_id,
+                name: c.label || c.name || c.action_id,
+                category: cat,
+                actionCost: "1 Action",
+                resourceCost: c.unlocked === false ? `Locked: ${c.lock_reason ?? "locked"}` : "VM",
+                formulaNote: c.description || c.action_id,
+                command: c.action_id,
+                active: false,
+                sustained: false,
+                reactionPolicy:
+                  (liveCharacter.reaction_policies[c.action_id] as ReactionPolicy | undefined) ??
+                  "always_ask",
+              };
+            })
+          : prev.capabilities;
+
+      const rawInvItems = liveCharacter.inventory?.items;
+      let nextInventory = prev.inventory;
+      let nextContainers = prev.containers;
+      if (rawInvItems && !Array.isArray(rawInvItems) && typeof rawInvItems === "object") {
+        const attachments = liveCharacter.inventory?.attachments ?? {};
+        const worn = new Set(liveCharacter.inventory?.worn_items ?? []);
+        const parents = liveCharacter.inventory?.parent_container ?? {};
+        const attachByItem = new Map<string, string>();
+        for (const [slotId, itemId] of Object.entries(attachments)) {
+          attachByItem.set(itemId, slotId);
+        }
+        const mappedItems = Object.values(rawInvItems).map((raw) => {
+          const itemId = String(raw.item_id ?? "");
+          const equippedSlot = attachByItem.get(itemId);
+          const wearable = raw.wearable as { layer_id?: string } | null | undefined;
+          const layer = worn.has(itemId)
+            ? ((wearable?.layer_id as "outer_layer" | undefined) ?? "outer_layer")
+            : equippedSlot
+              ? ("accessory" as const)
+              : null;
+          const rawProv = String(raw.provenance_state ?? "starter");
+          const mappedProv: "starter" | "looted" | "crafted" | "stolen" =
+            rawProv === "looted"
+              ? "looted"
+              : rawProv === "crafted"
+                ? "crafted"
+                : rawProv === "stolen"
+                  ? "stolen"
+                  : "starter";
+          return {
+            itemId,
+            name: String(raw.name ?? itemId),
+            weight: Number(raw.unit_weight ?? 1),
+            quantity: Number(raw.quantity ?? 1),
+            equippedLayer: layer,
+            containerId: parents[itemId] ?? "root_carry",
+            provenance: mappedProv,
+            tags: Array.isArray(raw.tags) ? raw.tags.map(String) : [],
+          };
+        });
+        const foundContainers = Object.values(rawInvItems)
+          .filter((raw) => raw.container_capacity != null)
+          .map((raw) => ({
+            containerId: String(raw.item_id ?? ""),
+            name: String(raw.name ?? "Container"),
+            capacityWeight: Number(
+              (raw.container_capacity as { max_weight?: number } | undefined)?.max_weight ?? 30,
+            ),
+          }));
+        nextInventory = mappedItems;
+        nextContainers = [
+          { containerId: "root_carry", name: "Root Carry", capacityWeight: 60 },
+          ...foundContainers,
+        ];
+      }
+
+      return {
+        ...prev,
+        name: liveCharacter.true_name || liveCharacter.name,
+        disablePlayerFacingRolls: liveCharacter.disable_player_facing_rolls,
+        reactionAvailable: liveCharacter.reaction_available,
+        activeFormId: liveCharacter.active_form_id || "base",
+        activeDisguiseId: liveCharacter.active_disguise?.preset_id || "none",
+        stats: nextStats.length > 0 ? nextStats : prev.stats,
+        pools: nextPools.length > 0 ? nextPools : prev.pools,
+        forms: liveForms,
+        disguises: liveDisguises,
+        capabilities: liveCaps,
+        inventory: nextInventory,
+        containers: nextContainers,
+        auditLog:
+          liveCharacter.audit_log.length > 0
+            ? liveCharacter.audit_log.map((a, idx) => ({
+                id: `live_audit_${idx}`,
+                action: a.action,
+                detail: a.detail,
+              }))
+            : prev.auditLog,
+      };
+    });
   }, [liveCharacter]);
 
   const activeForm =
@@ -132,7 +305,17 @@ export function CharacterWorkspace({
     }
   }
 
-  function handleCommitAdvancement(advancementId: string) {
+  function handleCommitAdvancement(advancementId: string, paradigm?: string) {
+    if (onSheetAction) {
+      void onSheetAction("commit_advancement", {
+        advancement_id: advancementId,
+        ...(paradigm ? { paradigm } : {}),
+      }).then((res) => {
+        const typed = res as { summary?: Record<string, unknown> } | undefined;
+        if (typed?.summary) setLastAdvDiff(typed.summary);
+        setStatusNote(`Committed ruleset advancement: ${advancementId}.`);
+      });
+    }
     const target = sheet.advancements.find((a) => a.id === advancementId);
     if (!target || target.applied || sheet.xp < target.xpCost) return;
     setSheet((prev) => ({
@@ -171,12 +354,15 @@ export function CharacterWorkspace({
     const msg = `Committed advancement: ${target.name}.`;
     setStatusNote(msg);
     announce(msg);
-    if (onSheetAction) {
-      void onSheetAction("commit_advancement", { option_id: advancementId });
-    }
   }
 
   function handleApplyBuilder(payload: BuilderApplyPayload) {
+    if (onSheetAction) {
+      void onSheetAction("apply_character_creation", {
+        name: payload.name,
+        selections: payload.selections ?? {},
+      });
+    }
     setSheet((prev) => ({
       ...prev,
       name: payload.name,
@@ -515,11 +701,37 @@ export function CharacterWorkspace({
           }
 
           if (tabId === "inventory") {
+            const presets = liveCharacter?.inventory?.outfit_presets
+              ? Object.values(liveCharacter.inventory.outfit_presets)
+              : [];
             return (
               <InventoryApparelPanel
                 inventory={sheet.inventory}
                 containers={sheet.containers}
+                outfitPresets={presets}
+                cosmeticTransmogEnabled={Boolean(
+                  liveCharacter?.inventory?.cosmetic_transmog_enabled,
+                )}
+                canToggleTransmog={
+                  Boolean(onSheetAction) && ["host", "gm", "co_gm"].includes(seatRole)
+                }
+                appearanceSummary={liveCharacter?.appearance ?? null}
                 onToggleEquip={(itemId) => {
+                  const target = sheet.inventory.find((i) => i.itemId === itemId);
+                  if (onSheetAction) {
+                    if (target?.equippedLayer) {
+                      const slotMap = liveCharacter?.inventory?.attachments ?? {};
+                      const boundSlot = Object.entries(slotMap).find(([, iid]) => iid === itemId)?.[0];
+                      if (boundSlot) {
+                        void onSheetAction("unequip_item", { slot_id: boundSlot });
+                      } else {
+                        void onSheetAction("doff_item", { item_id: itemId });
+                      }
+                    } else {
+                      const firstSlot = liveCharacter?.inventory?.attachment_nodes?.[0] ?? "main_hand";
+                      void onSheetAction("equip_item", { item_id: itemId, slot_id: firstSlot });
+                    }
+                  }
                   setSheet((prev) => ({
                     ...prev,
                     inventory: prev.inventory.map((item) => {
@@ -533,12 +745,38 @@ export function CharacterWorkspace({
                   appendAudit("INVENTORY_EQUIP", `Toggled equip state on item '${itemId}'.`);
                 }}
                 onMoveToContainer={(itemId, containerId) => {
+                  if (onSheetAction) {
+                    void onSheetAction("move_to_container", {
+                      item_id: itemId,
+                      container_id: containerId === "root_carry" ? null : containerId,
+                    });
+                  }
                   setSheet((prev) => ({
                     ...prev,
                     inventory: prev.inventory.map((item) =>
                       item.itemId === itemId ? { ...item, containerId, equippedLayer: null } : item,
                     ),
                   }));
+                }}
+                onWearDoff={(itemId, shouldWear) => {
+                  if (onSheetAction) {
+                    void onSheetAction(shouldWear ? "wear_item" : "doff_item", { item_id: itemId });
+                  }
+                }}
+                onSaveOutfitPreset={(presetId, label) => {
+                  if (onSheetAction) {
+                    void onSheetAction("save_outfit_preset", { preset_id: presetId, label });
+                  }
+                }}
+                onApplyOutfitPreset={(presetId) => {
+                  if (onSheetAction) {
+                    void onSheetAction("apply_outfit_preset", { preset_id: presetId });
+                  }
+                }}
+                onToggleTransmog={(enabled) => {
+                  if (onSheetAction) {
+                    void onSheetAction("toggle_cosmetic_transmog", { enabled });
+                  }
                 }}
               />
             );
@@ -558,11 +796,144 @@ export function CharacterWorkspace({
         }}
       />
 
+      {/* Sheet & Portable .rpgcharacter Archive Bar */}
+      <div className="vtt-controls-row" role="group" aria-label="Character Sheet and Archives">
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
+            if (onSheetAction) {
+              void onSheetAction("export_sheet_text", { format: "markdown" }).then((res) => {
+                const typed = res as { content?: string };
+                setExportedSheetText(typed.content ?? "");
+              });
+            } else {
+              setExportedSheetText(`# ${sheet.name}\n- Defense: ${totalDefense}`);
+            }
+          }}
+        >
+          Export Sheet (Markdown)
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
+            if (!onSheetAction) return;
+            void onSheetAction("export_character_package", {}).then((res) => {
+              const typed = res as { archive_base64?: string; filename?: string };
+              setExportedPackageB64(typed.archive_base64 ?? "");
+              setStatusNote(`Exported ${typed.filename ?? "character.rpgcharacter"}.`);
+            });
+          }}
+        >
+          Export .rpgcharacter
+        </button>
+        <div className="control-inline">
+          <label htmlFor={importPkgInputId}>Import .rpgcharacter (base64)</label>
+          <input
+            id={importPkgInputId}
+            type="text"
+            value={importPackageB64}
+            onChange={(e) => setImportPackageB64(e.target.value)}
+            placeholder="paste base64 archive..."
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={!importPackageB64.trim() || !onSheetAction}
+            onClick={() => {
+              if (!onSheetAction) return;
+              void onSheetAction("import_character_package", {
+                archive_base64: importPackageB64.trim(),
+              }).then((res) => {
+                const typed = res as { status?: string };
+                setStatusNote(`Character import status: ${typed.status ?? "processed"}.`);
+              });
+            }}
+          >
+            Import .rpgcharacter
+          </button>
+        </div>
+      </div>
+
+      {liveCharacter?.pending_character_imports &&
+        liveCharacter.pending_character_imports.length > 0 && (
+          <div className="vtt-inspector-card" role="region" aria-label="Pending Character Imports">
+            <strong>Pending Guest .rpgcharacter Imports:</strong>
+            <ul className="drawer-list">
+              {liveCharacter.pending_character_imports.map((imp) => (
+                <li key={imp.import_id} className="mud-log-row">
+                  <span>
+                    {imp.report.name} ({imp.import_id} · hash: {imp.report.hash_match})
+                  </span>
+                  <div className="vtt-badge-row">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() =>
+                        void onSheetAction?.("approve_character_import", {
+                          import_id: imp.import_id,
+                          approve: true,
+                        })
+                      }
+                    >
+                      Approve Import {imp.report.name}
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() =>
+                        void onSheetAction?.("approve_character_import", {
+                          import_id: imp.import_id,
+                          approve: false,
+                        })
+                      }
+                    >
+                      Reject {imp.report.name}
+                    </button>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          </div>
+        )}
+
+      {exportedSheetText && (
+        <pre
+          className="theme-export-preview"
+          role="region"
+          aria-label="Exported Character Sheet"
+          tabIndex={0}
+        >
+          <code>{exportedSheetText}</code>
+        </pre>
+      )}
+      {exportedPackageB64 && (
+        <pre
+          className="theme-export-preview"
+          role="region"
+          aria-label="Exported .rpgcharacter Archive"
+          tabIndex={0}
+        >
+          <code>{exportedPackageB64}</code>
+        </pre>
+      )}
+
       <CharacterBuilderModal
         open={builderOpen}
         initialName={sheet.name}
         initialAncestry={sheet.ancestry}
         initialArchetype={sheet.archetype}
+        creationGraph={liveCharacter?.creation_graph ?? null}
+        onMatchConcept={
+          onSheetAction
+            ? async (concept) =>
+                ((await onSheetAction("match_concept_draft", { concept })) as Record<
+                  string,
+                  unknown
+                >) ?? {}
+            : undefined
+        }
         onApplyBuild={handleApplyBuilder}
         onClose={() => setBuilderOpen(false)}
       />
@@ -572,6 +943,8 @@ export function CharacterWorkspace({
         level={sheet.level}
         xp={sheet.xp}
         advancements={sheet.advancements}
+        liveAdvancement={liveCharacter?.advancement ?? null}
+        lastDiff={lastAdvDiff}
         onCommitAdvancement={handleCommitAdvancement}
         onClose={() => setAdvancementOpen(false)}
       />
