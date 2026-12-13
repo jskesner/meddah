@@ -3,58 +3,182 @@
     "schema_version": "0.1.0",
     "package_type": "ruleset",
     "package_id": "narrative_2d6_clocks",
-    "name": "Narrative 2d6 Heists & Clocks",
-    "version": "0.1.0",
-    "description": "Narrative scoundrel & heist ruleset using 2d6 tiered outcomes, progress clocks, popcorn spotlight, and abstract load.",
+    "name": "Forged in the Dark (Blades SRD)",
+    "version": "0.6.0",
+    "description": "Blades in the Dark SRD (CC-BY-3.0) ruleset featuring d6 action dice pools with zero-dice 2kl1 resolution, 12 action ratings, Stress & Trauma, Harm levels, Armor resistance, Progress/Heat clocks, and Playbook XP triggers.",
     "authors": [
-      "Meddah Contributors (Adapted from Open PbtA/FitD Conventions)"
+      "John Harper / Evil Hat Productions (BitD SRD)",
+      "Meddah Ingestion Pipeline"
     ],
-    "license": "CC-BY-4.0"
+    "license": "CC-BY-3.0"
   },
   "declared_primitives": [
-    "2d6_tiered_move",
+    "dice_pool_highest",
+    "zero_pool_roll_two_lowest",
     "popcorn_spotlight",
     "progress_clocks",
     "resistance_reaction",
     "abstract_load",
-    "playbook_triggers"
+    "playbook_triggers",
+    "recovery_tiers"
   ],
   "properties": {
-    "prowl": {
-      "prop_id": "prowl",
-      "label": "Prowl",
+    "hunt": {
+      "prop_id": "hunt",
+      "label": "Hunt",
       "value_kind": "int",
-      "default_value": 2,
-      "min_value": -2,
+      "default_value": 0,
+      "min_value": 0,
       "max_value": 4,
-      "category": "action_rating"
+      "category": "action_rating",
+      "tags": []
+    },
+    "study": {
+      "prop_id": "study",
+      "label": "Study",
+      "value_kind": "int",
+      "default_value": 0,
+      "min_value": 0,
+      "max_value": 4,
+      "category": "action_rating",
+      "tags": []
+    },
+    "survey": {
+      "prop_id": "survey",
+      "label": "Survey",
+      "value_kind": "int",
+      "default_value": 0,
+      "min_value": 0,
+      "max_value": 4,
+      "category": "action_rating",
+      "tags": []
+    },
+    "tinker": {
+      "prop_id": "tinker",
+      "label": "Tinker",
+      "value_kind": "int",
+      "default_value": 0,
+      "min_value": 0,
+      "max_value": 4,
+      "category": "action_rating",
+      "tags": []
     },
     "finesse": {
       "prop_id": "finesse",
       "label": "Finesse",
       "value_kind": "int",
       "default_value": 1,
-      "min_value": -2,
+      "min_value": 0,
       "max_value": 4,
-      "category": "action_rating"
+      "category": "action_rating",
+      "tags": []
     },
-    "sway": {
-      "prop_id": "sway",
-      "label": "Sway",
+    "prowl": {
+      "prop_id": "prowl",
+      "label": "Prowl",
       "value_kind": "int",
       "default_value": 1,
-      "min_value": -2,
+      "min_value": 0,
       "max_value": 4,
-      "category": "action_rating"
+      "category": "action_rating",
+      "tags": []
+    },
+    "skirmish": {
+      "prop_id": "skirmish",
+      "label": "Skirmish",
+      "value_kind": "int",
+      "default_value": 0,
+      "min_value": 0,
+      "max_value": 4,
+      "category": "action_rating",
+      "tags": []
+    },
+    "wreck": {
+      "prop_id": "wreck",
+      "label": "Wreck",
+      "value_kind": "int",
+      "default_value": 0,
+      "min_value": 0,
+      "max_value": 4,
+      "category": "action_rating",
+      "tags": []
     },
     "attune": {
       "prop_id": "attune",
       "label": "Attune",
       "value_kind": "int",
       "default_value": 0,
-      "min_value": -2,
+      "min_value": 0,
       "max_value": 4,
-      "category": "action_rating"
+      "category": "action_rating",
+      "tags": []
+    },
+    "command": {
+      "prop_id": "command",
+      "label": "Command",
+      "value_kind": "int",
+      "default_value": 0,
+      "min_value": 0,
+      "max_value": 4,
+      "category": "action_rating",
+      "tags": []
+    },
+    "consort": {
+      "prop_id": "consort",
+      "label": "Consort",
+      "value_kind": "int",
+      "default_value": 0,
+      "min_value": 0,
+      "max_value": 4,
+      "category": "action_rating",
+      "tags": []
+    },
+    "sway": {
+      "prop_id": "sway",
+      "label": "Sway",
+      "value_kind": "int",
+      "default_value": 1,
+      "min_value": 0,
+      "max_value": 4,
+      "category": "action_rating",
+      "tags": []
+    },
+    "insight_attr": {
+      "prop_id": "insight_attr",
+      "label": "Insight",
+      "value_kind": "int",
+      "default_value": 1,
+      "formula": "(@self.hunt > 0 ? 1 : 0) + (@self.study > 0 ? 1 : 0) + (@self.survey > 0 ? 1 : 0) + (@self.tinker > 0 ? 1 : 0)",
+      "category": "attribute",
+      "tags": []
+    },
+    "prowess_attr": {
+      "prop_id": "prowess_attr",
+      "label": "Prowess",
+      "value_kind": "int",
+      "default_value": 2,
+      "formula": "(@self.finesse > 0 ? 1 : 0) + (@self.prowl > 0 ? 1 : 0) + (@self.skirmish > 0 ? 1 : 0) + (@self.wreck > 0 ? 1 : 0)",
+      "category": "attribute",
+      "tags": []
+    },
+    "resolve_attr": {
+      "prop_id": "resolve_attr",
+      "label": "Resolve",
+      "value_kind": "int",
+      "default_value": 1,
+      "formula": "(@self.attune > 0 ? 1 : 0) + (@self.command > 0 ? 1 : 0) + (@self.consort > 0 ? 1 : 0) + (@self.sway > 0 ? 1 : 0)",
+      "category": "attribute",
+      "tags": []
+    },
+    "load_limit": {
+      "prop_id": "load_limit",
+      "label": "Load Limit",
+      "value_kind": "int",
+      "default_value": 5,
+      "min_value": 3,
+      "max_value": 9,
+      "category": "core",
+      "tags": []
     }
   },
   "resource_pools": {
@@ -64,8 +188,17 @@
       "default_current": 0,
       "max_formula": "9",
       "min_value": 0,
-      "reset_on": "downtime_vice",
+      "reset_on": "downtime",
       "track_segments": 9
+    },
+    "trauma": {
+      "pool_id": "trauma",
+      "label": "Trauma",
+      "default_current": 0,
+      "max_formula": "4",
+      "min_value": 0,
+      "reset_on": "manual",
+      "track_segments": 4
     },
     "armor_uses": {
       "pool_id": "armor_uses",
@@ -75,6 +208,15 @@
       "min_value": 0,
       "reset_on": "score"
     },
+    "harm_level": {
+      "pool_id": "harm_level",
+      "label": "Harm Level",
+      "default_current": 0,
+      "max_formula": "3",
+      "min_value": 0,
+      "reset_on": "manual",
+      "track_segments": 3
+    },
     "playbook_xp": {
       "pool_id": "playbook_xp",
       "label": "Playbook XP",
@@ -83,79 +225,588 @@
       "min_value": 0,
       "reset_on": "manual",
       "track_segments": 8
+    },
+    "coin": {
+      "pool_id": "coin",
+      "label": "Coin",
+      "default_current": 2,
+      "max_formula": "16",
+      "min_value": 0,
+      "reset_on": "manual"
     }
   },
   "resolutions": {
-    "move_2d6_prowl": {
-      "mech_id": "move_2d6_prowl",
-      "label": "2d6 Narrative Move",
+    "fitd_prowl_roll": {
+      "mech_id": "fitd_prowl_roll",
+      "label": "FitD Prowl Action Roll",
       "randomizer": {
-        "kind": "dice_formula",
-        "formula": "2d6"
+        "kind": "dice_pool",
+        "formula": "",
+        "pool_size_formula": "@self.prowl",
+        "die_sides": 6,
+        "success_threshold": 6,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "roll_two_take_lowest",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
       },
-      "modifier_formula": "@self.prowl",
+      "modifier_formula": "0",
+      "resolution_mode": "standard",
       "tiers": [
         {
           "tier_id": "crit",
-          "label": "Critical Breakthrough (12+)",
-          "condition": "@roll.total >= 12",
+          "label": "Critical (Double 6s)",
+          "condition": "@roll.hits >= 2",
           "effects": [
             {
               "kind": "advance_clock",
               "target_scope": "scene",
               "target_key": "heist_progress",
-              "formula": "2"
+              "formula": "2",
+              "forced": false
             }
           ]
         },
         {
           "tier_id": "full_success",
-          "label": "Full Success (10-11)",
-          "condition": "@roll.total >= 10",
+          "label": "Full Success (6)",
+          "condition": "@roll.kept_max >= 6",
           "effects": [
             {
               "kind": "advance_clock",
               "target_scope": "scene",
               "target_key": "heist_progress",
-              "formula": "1"
+              "formula": "1",
+              "forced": false
             }
           ]
         },
         {
           "tier_id": "mixed_success",
-          "label": "Success at a Cost (7-9)",
-          "condition": "@roll.total >= 7",
+          "label": "Partial Success (4-5)",
+          "condition": "@roll.kept_max >= 4",
           "effects": [
             {
               "kind": "advance_clock",
               "target_scope": "scene",
               "target_key": "heist_progress",
-              "formula": "1"
+              "formula": "1",
+              "forced": false
             },
             {
               "kind": "advance_clock",
               "target_scope": "scene",
               "target_key": "alert_heat",
-              "formula": "1"
+              "formula": "1",
+              "forced": false
             }
           ]
         },
         {
           "tier_id": "miss_hard_move",
-          "label": "Complication / Hard Move (6-)",
+          "label": "Bad Outcome (1-3)",
           "condition": "true",
           "effects": [
             {
               "kind": "advance_clock",
               "target_scope": "scene",
               "target_key": "alert_heat",
-              "formula": "2"
+              "formula": "2",
+              "forced": false
             },
             {
               "kind": "modify_pool",
               "target_scope": "self",
               "target_key": "stress",
-              "formula": "2"
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        }
+      ]
+    },
+    "fitd_skirmish_roll": {
+      "mech_id": "fitd_skirmish_roll",
+      "label": "FitD Skirmish Action Roll",
+      "randomizer": {
+        "kind": "dice_pool",
+        "formula": "",
+        "pool_size_formula": "@self.skirmish",
+        "die_sides": 6,
+        "success_threshold": 6,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "roll_two_take_lowest",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical (Double 6s)",
+          "condition": "@roll.hits >= 2",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "full_success",
+          "label": "Full Success (6)",
+          "condition": "@roll.kept_max >= 6",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "mixed_success",
+          "label": "Partial Success (4-5)",
+          "condition": "@roll.kept_max >= 4",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            },
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss_hard_move",
+          "label": "Bad Outcome (1-3)",
+          "condition": "true",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "2",
+              "forced": false
+            },
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "stress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        }
+      ]
+    },
+    "fitd_tinker_roll": {
+      "mech_id": "fitd_tinker_roll",
+      "label": "FitD Tinker Action Roll",
+      "randomizer": {
+        "kind": "dice_pool",
+        "formula": "",
+        "pool_size_formula": "@self.tinker",
+        "die_sides": 6,
+        "success_threshold": 6,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "roll_two_take_lowest",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical (Double 6s)",
+          "condition": "@roll.hits >= 2",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "full_success",
+          "label": "Full Success (6)",
+          "condition": "@roll.kept_max >= 6",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "mixed_success",
+          "label": "Partial Success (4-5)",
+          "condition": "@roll.kept_max >= 4",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            },
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss_hard_move",
+          "label": "Bad Outcome (1-3)",
+          "condition": "true",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "2",
+              "forced": false
+            },
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "stress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        }
+      ]
+    },
+    "fitd_sway_roll": {
+      "mech_id": "fitd_sway_roll",
+      "label": "FitD Sway Action Roll",
+      "randomizer": {
+        "kind": "dice_pool",
+        "formula": "",
+        "pool_size_formula": "@self.sway",
+        "die_sides": 6,
+        "success_threshold": 6,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "roll_two_take_lowest",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical (Double 6s)",
+          "condition": "@roll.hits >= 2",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "full_success",
+          "label": "Full Success (6)",
+          "condition": "@roll.kept_max >= 6",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "mixed_success",
+          "label": "Partial Success (4-5)",
+          "condition": "@roll.kept_max >= 4",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            },
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss_hard_move",
+          "label": "Bad Outcome (1-3)",
+          "condition": "true",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "2",
+              "forced": false
+            },
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "stress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        }
+      ]
+    },
+    "fitd_attune_roll": {
+      "mech_id": "fitd_attune_roll",
+      "label": "FitD Attune Action Roll",
+      "randomizer": {
+        "kind": "dice_pool",
+        "formula": "",
+        "pool_size_formula": "@self.attune",
+        "die_sides": 6,
+        "success_threshold": 6,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "roll_two_take_lowest",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical (Double 6s)",
+          "condition": "@roll.hits >= 2",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "full_success",
+          "label": "Full Success (6)",
+          "condition": "@roll.kept_max >= 6",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "mixed_success",
+          "label": "Partial Success (4-5)",
+          "condition": "@roll.kept_max >= 4",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            },
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss_hard_move",
+          "label": "Bad Outcome (1-3)",
+          "condition": "true",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "2",
+              "forced": false
+            },
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "stress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        }
+      ]
+    },
+    "fitd_study_roll": {
+      "mech_id": "fitd_study_roll",
+      "label": "FitD Study Action Roll",
+      "randomizer": {
+        "kind": "dice_pool",
+        "formula": "",
+        "pool_size_formula": "@self.study",
+        "die_sides": 6,
+        "success_threshold": 6,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "roll_two_take_lowest",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical (Double 6s)",
+          "condition": "@roll.hits >= 2",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "full_success",
+          "label": "Full Success (6)",
+          "condition": "@roll.kept_max >= 6",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "mixed_success",
+          "label": "Partial Success (4-5)",
+          "condition": "@roll.kept_max >= 4",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "heist_progress",
+              "formula": "1",
+              "forced": false
+            },
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss_hard_move",
+          "label": "Bad Outcome (1-3)",
+          "condition": "true",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "alert_heat",
+              "formula": "2",
+              "forced": false
+            },
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "stress",
+              "formula": "2",
+              "forced": false
             }
           ]
         }
@@ -165,38 +816,172 @@
   "conditions": {
     "resisted_harm": {
       "condition_id": "resisted_harm",
-      "label": "Brace & Resist",
-      "description": "Marked armor or resisted a hard consequence.",
-      "default_duration_turns": 1
+      "label": "Armor / Resisted",
+      "description": "Marked Armor or resisted a hard consequence.",
+      "property_modifiers": {},
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "default_duration_turns": 1,
+      "visual_priority": 0
+    },
+    "harm_l1_lesser": {
+      "condition_id": "harm_l1_lesser",
+      "label": "Level 1 Harm (Reduced Effect)",
+      "description": "Bruised, battered, or winded.",
+      "property_modifiers": {
+        "prowl": "-1"
+      },
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "default_duration_turns": 2,
+      "visual_priority": 0
+    },
+    "harm_l2_moderate": {
+      "condition_id": "harm_l2_moderate",
+      "label": "Level 2 Harm (-1d)",
+      "description": "Deep wound requiring downtime recovery.",
+      "property_modifiers": {
+        "skirmish": "-1"
+      },
+      "blocks_tags": [],
+      "persistent_flag": true,
+      "visual_priority": 0
+    },
+    "harm_l3_severe": {
+      "condition_id": "harm_l3_severe",
+      "label": "Level 3 Harm (Incapacitated)",
+      "description": "Need help to act; push yourself or receive aid.",
+      "property_modifiers": {},
+      "blocks_tags": [
+        "strenuous"
+      ],
+      "persistent_flag": true,
+      "visual_priority": 0
+    },
+    "traumatized": {
+      "condition_id": "traumatized",
+      "label": "Trauma Scar",
+      "description": "Permanent psychological toll from maxing Stress.",
+      "property_modifiers": {},
+      "blocks_tags": [],
+      "persistent_flag": true,
+      "visual_priority": 0
     }
   },
   "actions": {
     "infiltrate_action": {
       "action_id": "infiltrate_action",
-      "label": "Make Heist Move",
+      "label": "Prowl (Infiltrate & Slip Past)",
       "category": "action",
-      "resolution_id": "move_2d6_prowl",
+      "resolution_id": "fitd_prowl_roll",
+      "requires": "true",
+      "pool_costs": {},
       "allow_reactions": true,
       "requires_target": true,
+      "default_effects": [],
       "tags": [
+        "action",
         "move",
-        "heist"
+        "heist",
+        "prowess"
+      ]
+    },
+    "skirmish_action": {
+      "action_id": "skirmish_action",
+      "label": "Skirmish (Brawl & Grapple)",
+      "category": "action",
+      "resolution_id": "fitd_skirmish_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "combat",
+        "prowess"
+      ]
+    },
+    "tinker_action": {
+      "action_id": "tinker_action",
+      "label": "Tinker (Locks, Traps & Mechanisms)",
+      "category": "action",
+      "resolution_id": "fitd_tinker_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "insight"
+      ]
+    },
+    "sway_action": {
+      "action_id": "sway_action",
+      "label": "Sway (Deceive & Manipulate)",
+      "category": "action",
+      "resolution_id": "fitd_sway_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "social",
+        "resolve"
+      ]
+    },
+    "attune_action": {
+      "action_id": "attune_action",
+      "label": "Attune (Ghost Field)",
+      "category": "action",
+      "resolution_id": "fitd_attune_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "arcane",
+        "resolve"
+      ]
+    },
+    "study_action": {
+      "action_id": "study_action",
+      "label": "Study (Scrutinize Details)",
+      "category": "action",
+      "resolution_id": "fitd_study_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "insight"
       ]
     },
     "resist_consequence": {
       "action_id": "resist_consequence",
       "label": "Mark Armor / Resist",
       "category": "reaction",
-      "trigger": "on_targeted",
+      "requires": "true",
       "pool_costs": {
         "armor_uses": "1"
       },
+      "allow_reactions": false,
+      "trigger": "on_targeted",
+      "requires_target": false,
       "default_effects": [
         {
           "kind": "add_condition",
           "target_scope": "self",
           "target_key": "resisted_harm",
-          "formula": "1"
+          "formula": "1",
+          "forced": false
         }
       ],
       "tags": [
@@ -206,24 +991,156 @@
     },
     "clear_stress_downtime": {
       "action_id": "clear_stress_downtime",
-      "label": "Recover Vice",
+      "label": "Indulge Vice / Recover Harm",
       "category": "action",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
       "default_effects": [
         {
           "kind": "modify_pool",
           "target_scope": "self",
           "target_key": "stress",
-          "formula": "-2"
+          "formula": "-roll('1d6')",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "harm_l1_lesser",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "harm_l2_moderate",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "harm_l3_severe",
+          "formula": "0",
+          "forced": false
         }
       ],
       "tags": [
         "downtime"
       ]
+    },
+    "push_yourself": {
+      "action_id": "push_yourself",
+      "label": "Push Yourself (+2 Stress -> +1 Progress)",
+      "category": "action",
+      "requires": "@self.pools.stress <= 7",
+      "pool_costs": {
+        "stress": "2"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "advance_clock",
+          "target_scope": "scene",
+          "target_key": "heist_progress",
+          "formula": "1",
+          "forced": false
+        }
+      ],
+      "tags": [
+        "action",
+        "stress"
+      ]
+    },
+    "devils_bargain": {
+      "action_id": "devils_bargain",
+      "label": "Accept Devil's Bargain (+1 Progress, +2 Heat)",
+      "category": "action",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "advance_clock",
+          "target_scope": "scene",
+          "target_key": "heist_progress",
+          "formula": "1",
+          "forced": false
+        },
+        {
+          "kind": "advance_clock",
+          "target_scope": "scene",
+          "target_key": "alert_heat",
+          "formula": "2",
+          "forced": false
+        }
+      ],
+      "tags": [
+        "action",
+        "bargain"
+      ]
     }
   },
-  "event_hooks": {},
+  "event_hooks": {
+    "on_trauma_stress": {
+      "hook_id": "on_trauma_stress",
+      "event_name": "on_action_resolved",
+      "condition": "@self.pools.stress >= 9 && !has_condition(@self, 'traumatized')",
+      "effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "self",
+          "target_key": "trauma",
+          "formula": "1",
+          "forced": false
+        },
+        {
+          "kind": "add_condition",
+          "target_scope": "self",
+          "target_key": "traumatized",
+          "formula": "1",
+          "forced": false
+        },
+        {
+          "kind": "modify_pool",
+          "target_scope": "self",
+          "target_key": "stress",
+          "formula": "-@self.pools.stress",
+          "forced": false
+        }
+      ]
+    }
+  },
+  "decks": {},
+  "forms": {},
   "flow_config": {
     "default_mode": "popcorn_spotlight",
-    "initiative_formula": "@self.prowl"
+    "initiative_formula": "@self.prowl",
+    "turn_pool_resets": [],
+    "recovery_tiers": {
+      "downtime_indulge": {
+        "tier_id": "downtime_indulge",
+        "label": "Downtime Recovery",
+        "duration_seconds": 3600,
+        "resets_pools_matching": [
+          "downtime"
+        ],
+        "clears_non_persistent_conditions": false
+      },
+      "score_reset": {
+        "tier_id": "score_reset",
+        "label": "Between-Score Recovery",
+        "duration_seconds": 14400,
+        "resets_pools_matching": [
+          "downtime",
+          "score"
+        ],
+        "clears_non_persistent_conditions": true
+      }
+    }
   }
 }

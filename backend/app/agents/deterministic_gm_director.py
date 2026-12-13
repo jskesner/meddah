@@ -196,6 +196,8 @@ def score_tactical_actions(
         raise KeyError(f"Unknown actor entity '{actor_id}'")
 
     actor_view = compute_entity_view(ruleset, actor)
+    actor_ctx = actor_view.to_eval_context()
+    target_ctx_cache: dict[str, dict[str, object]] = {}
     enemies = [
         e
         for eid, e in sorted(state.entities.items())
@@ -216,7 +218,7 @@ def score_tactical_actions(
         # Verify pool cost affordability
         affordable = True
         for pool_id, cost_formula in act.pool_costs.items():
-            raw_cost = evaluate_formula(cost_formula, {"@self": actor_view.to_eval_context()})
+            raw_cost = evaluate_formula(cost_formula, {"@self": actor_ctx})
             cost_val = (
                 int(raw_cost)
                 if isinstance(raw_cost, (int, float)) and not isinstance(raw_cost, bool)
@@ -238,17 +240,24 @@ def score_tactical_actions(
             if act.requires_target and tid == actor_id and "self" not in act.tags:
                 continue
             target_ent = state.entities.get(tid) if tid else None
-            target_view = (
-                compute_entity_view(ruleset, target_ent) if target_ent is not None else None
-            )
-            eval_ctx: dict[str, object] = {
-                "@self": actor_view.to_eval_context(),
-                "@target": target_view.to_eval_context() if target_view else None,
-            }
-            try:
-                req_ok = bool(evaluate_formula(act.requires, eval_ctx))
-            except Exception:
-                req_ok = False
+            if target_ent is not None and tid is not None:
+                target_ctx = target_ctx_cache.get(tid)
+                if target_ctx is None:
+                    target_ctx = compute_entity_view(ruleset, target_ent).to_eval_context()
+                    target_ctx_cache[tid] = target_ctx
+            else:
+                target_ctx = None
+            if act.requires == "true":
+                req_ok = True
+            else:
+                eval_ctx: dict[str, object] = {
+                    "@self": actor_ctx,
+                    "@target": target_ctx,
+                }
+                try:
+                    req_ok = bool(evaluate_formula(act.requires, eval_ctx))
+                except Exception:
+                    req_ok = False
             if not req_ok:
                 continue
 

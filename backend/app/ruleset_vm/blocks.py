@@ -114,6 +114,7 @@ class RandomizerSpec(BaseModel):
     success_threshold: int = 5
     glitch_face: int = 1
     glitch_ratio: float = Field(default=0.5, ge=0.0, le=1.0)
+    zero_pool_mode: Literal["empty", "roll_two_take_lowest"] = "empty"
     step_die_formula: str = ""
     wild_die_sides: int | None = Field(default=None, ge=2, le=100)
     explode: bool = False
@@ -199,6 +200,19 @@ class DeckSpec(BaseModel):
     card_values: dict[str, int] = Field(default_factory=dict)
 
 
+class RecoveryTierSpec(BaseModel):
+    """Declarative ruleset rest or recovery cadence tier."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    tier_id: str = Field(min_length=1)
+    label: str = Field(min_length=1)
+    duration_seconds: int = Field(default=300, ge=0)
+    resets_pools_matching: tuple[str, ...] = ()
+    clears_non_persistent_conditions: bool = False
+    optional_action_id: str | None = None
+
+
 class FlowConfig(BaseModel):
     """Pluggable turn/time flow configuration for a ruleset."""
 
@@ -207,6 +221,7 @@ class FlowConfig(BaseModel):
     default_mode: Literal["freeform", "round_initiative", "popcorn_spotlight"] = "freeform"
     initiative_formula: str = "0"
     turn_pool_resets: tuple[str, ...] = ()
+    recovery_tiers: dict[str, RecoveryTierSpec] = Field(default_factory=dict)
 
 
 FormPropertyMode = Literal["replace_all", "replace_subset", "delta_overlay"]

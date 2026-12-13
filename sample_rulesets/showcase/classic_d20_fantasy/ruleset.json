@@ -3,189 +3,254 @@
     "schema_version": "0.1.0",
     "package_type": "ruleset",
     "package_id": "classic_d20_fantasy",
-    "name": "Classic d20 Fantasy",
-    "version": "0.1.0",
-    "description": "Heroic tactical d20 roll-over fantasy ruleset adapted from SRD 5.1 (CC-BY 4.0).",
+    "name": "Classic d20 Fantasy (SRD 5.1)",
+    "version": "0.6.0",
+    "description": "System Reference Document 5.1 (CC-BY-4.0) ruleset featuring d20 + modifier + proficiency, equipped weapon damage formulas, Armor Class, spell save DC, death saving throws, and short/long rest recovery.",
     "authors": [
-      "Meddah Contributors (Adapted from SRD 5.1)"
+      "Wizards of the Coast LLC (SRD 5.1)",
+      "Meddah Ingestion Pipeline"
     ],
     "license": "CC-BY-4.0"
   },
   "declared_primitives": [
     "d20_roll_over",
+    "modifier_formula",
+    "spell_save_dc",
+    "death_saves",
     "round_initiative",
-    "grid_2d_tactical",
-    "vancian_slots",
-    "vitality_death_save",
-    "stabilize",
-    "resurrection",
-    "point_buy",
-    "level_up_graph"
+    "equipped_weapon_damage",
+    "recovery_tiers"
   ],
   "properties": {
     "str_score": {
       "prop_id": "str_score",
-      "label": "Might",
+      "label": "Strength",
       "value_kind": "int",
-      "default_value": 10,
+      "default_value": 14,
       "min_value": 1,
       "max_value": 30,
-      "category": "attribute"
+      "category": "core",
+      "tags": []
     },
     "dex_score": {
       "prop_id": "dex_score",
-      "label": "Agility",
+      "label": "Dexterity",
       "value_kind": "int",
-      "default_value": 10,
+      "default_value": 12,
       "min_value": 1,
       "max_value": 30,
-      "category": "attribute"
+      "category": "core",
+      "tags": []
     },
     "con_score": {
       "prop_id": "con_score",
-      "label": "Fortitude",
+      "label": "Constitution",
       "value_kind": "int",
-      "default_value": 10,
+      "default_value": 12,
       "min_value": 1,
       "max_value": 30,
-      "category": "attribute"
+      "category": "core",
+      "tags": []
     },
     "int_score": {
       "prop_id": "int_score",
-      "label": "Arcana",
+      "label": "Intelligence",
       "value_kind": "int",
       "default_value": 10,
       "min_value": 1,
       "max_value": 30,
-      "category": "attribute"
+      "category": "core",
+      "tags": []
     },
     "wis_score": {
       "prop_id": "wis_score",
-      "label": "Insight",
+      "label": "Wisdom",
       "value_kind": "int",
       "default_value": 10,
       "min_value": 1,
       "max_value": 30,
-      "category": "attribute"
+      "category": "core",
+      "tags": []
     },
     "cha_score": {
       "prop_id": "cha_score",
-      "label": "Presence",
+      "label": "Charisma",
       "value_kind": "int",
       "default_value": 10,
       "min_value": 1,
       "max_value": 30,
-      "category": "attribute"
+      "category": "core",
+      "tags": []
     },
-    "str_mod": {
-      "prop_id": "str_mod",
-      "label": "Might Modifier",
-      "value_kind": "int",
-      "default_value": 0,
-      "formula": "floor((@self.str_score - 10) / 2)",
-      "category": "derived"
-    },
-    "dex_mod": {
-      "prop_id": "dex_mod",
-      "label": "Agility Modifier",
-      "value_kind": "int",
-      "default_value": 0,
-      "formula": "floor((@self.dex_score - 10) / 2)",
-      "category": "derived"
-    },
-    "con_mod": {
-      "prop_id": "con_mod",
-      "label": "Fortitude Modifier",
-      "value_kind": "int",
-      "default_value": 0,
-      "formula": "floor((@self.con_score - 10) / 2)",
-      "category": "derived"
-    },
-    "int_mod": {
-      "prop_id": "int_mod",
-      "label": "Arcana Modifier",
-      "value_kind": "int",
-      "default_value": 0,
-      "formula": "floor((@self.int_score - 10) / 2)",
-      "category": "derived"
-    },
-    "wis_mod": {
-      "prop_id": "wis_mod",
-      "label": "Insight Modifier",
-      "value_kind": "int",
-      "default_value": 0,
-      "formula": "floor((@self.wis_score - 10) / 2)",
-      "category": "derived"
-    },
-    "cha_mod": {
-      "prop_id": "cha_mod",
-      "label": "Presence Modifier",
-      "value_kind": "int",
-      "default_value": 0,
-      "formula": "floor((@self.cha_score - 10) / 2)",
-      "category": "derived"
-    },
-    "proficiency": {
-      "prop_id": "proficiency",
-      "label": "Proficiency Bonus",
-      "value_kind": "int",
-      "default_value": 2,
-      "min_value": 2,
-      "max_value": 6,
-      "category": "progression"
-    },
-    "armor_rating": {
-      "prop_id": "armor_rating",
-      "label": "Defense Class",
-      "value_kind": "int",
-      "default_value": 10,
-      "formula": "10 + @self.dex_mod",
-      "min_value": 1,
-      "max_value": 40,
-      "category": "derived"
-    },
-    "carry_capacity": {
-      "prop_id": "carry_capacity",
-      "label": "Carry Capacity",
-      "value_kind": "int",
-      "default_value": 150,
-      "formula": "@self.str_score * 15",
-      "category": "derived"
-    },
-    "tier": {
-      "prop_id": "tier",
-      "label": "Heroic Level",
+    "level": {
+      "prop_id": "level",
+      "label": "Level",
       "value_kind": "int",
       "default_value": 1,
       "min_value": 1,
       "max_value": 20,
-      "category": "progression"
+      "category": "core",
+      "tags": []
+    },
+    "proficiency_bonus": {
+      "prop_id": "proficiency_bonus",
+      "label": "Proficiency Bonus",
+      "value_kind": "int",
+      "default_value": 2,
+      "formula": "2 + floor((@self.level - 1) / 4)",
+      "category": "derived",
+      "tags": []
+    },
+    "str_mod": {
+      "prop_id": "str_mod",
+      "label": "Strength Modifier",
+      "value_kind": "int",
+      "default_value": 2,
+      "formula": "floor((@self.str_score - 10) / 2)",
+      "category": "derived",
+      "tags": []
+    },
+    "dex_mod": {
+      "prop_id": "dex_mod",
+      "label": "Dexterity Modifier",
+      "value_kind": "int",
+      "default_value": 1,
+      "formula": "floor((@self.dex_score - 10) / 2)",
+      "category": "derived",
+      "tags": []
+    },
+    "con_mod": {
+      "prop_id": "con_mod",
+      "label": "Constitution Modifier",
+      "value_kind": "int",
+      "default_value": 1,
+      "formula": "floor((@self.con_score - 10) / 2)",
+      "category": "derived",
+      "tags": []
+    },
+    "int_mod": {
+      "prop_id": "int_mod",
+      "label": "Intelligence Modifier",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "floor((@self.int_score - 10) / 2)",
+      "category": "derived",
+      "tags": []
+    },
+    "wis_mod": {
+      "prop_id": "wis_mod",
+      "label": "Wisdom Modifier",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "floor((@self.wis_score - 10) / 2)",
+      "category": "derived",
+      "tags": []
+    },
+    "cha_mod": {
+      "prop_id": "cha_mod",
+      "label": "Charisma Modifier",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "floor((@self.cha_score - 10) / 2)",
+      "category": "derived",
+      "tags": []
+    },
+    "max_hp": {
+      "prop_id": "max_hp",
+      "label": "Maximum Hit Points",
+      "value_kind": "int",
+      "default_value": 12,
+      "formula": "max(1, 10 + @self.con_mod + ((@self.level - 1) * max(1, 6 + @self.con_mod)))",
+      "category": "derived",
+      "tags": []
+    },
+    "armor_class": {
+      "prop_id": "armor_class",
+      "label": "Armor Class",
+      "value_kind": "int",
+      "default_value": 12,
+      "formula": "(exists(@self.equipped.worn_armor.ac_base) ? ((exists(@self.equipped.worn_armor.dex_cap) && @self.equipped.worn_armor.dex_cap >= 0) ? (@self.equipped.worn_armor.ac_base + min(@self.dex_mod, @self.equipped.worn_armor.dex_cap)) : (@self.equipped.worn_armor.ac_base + @self.dex_mod)) : (10 + @self.dex_mod)) + (exists(@self.equipped.off_hand.ac_bonus) ? @self.equipped.off_hand.ac_bonus : 0)",
+      "category": "derived",
+      "tags": []
+    },
+    "attack_bonus": {
+      "prop_id": "attack_bonus",
+      "label": "Melee Attack Bonus",
+      "value_kind": "int",
+      "default_value": 4,
+      "formula": "@self.str_mod + @self.proficiency_bonus",
+      "category": "derived",
+      "tags": []
+    },
+    "ranged_attack_bonus": {
+      "prop_id": "ranged_attack_bonus",
+      "label": "Ranged Attack Bonus",
+      "value_kind": "int",
+      "default_value": 3,
+      "formula": "@self.dex_mod + @self.proficiency_bonus",
+      "category": "derived",
+      "tags": []
+    },
+    "spell_save_dc": {
+      "prop_id": "spell_save_dc",
+      "label": "Spell Save DC",
+      "value_kind": "int",
+      "default_value": 12,
+      "formula": "8 + @self.proficiency_bonus + max(@self.wis_mod, @self.int_mod, @self.cha_mod)",
+      "category": "derived",
+      "tags": []
+    },
+    "initiative_bonus": {
+      "prop_id": "initiative_bonus",
+      "label": "Initiative",
+      "value_kind": "int",
+      "default_value": 1,
+      "formula": "@self.dex_mod",
+      "category": "derived",
+      "tags": []
+    },
+    "perception_bonus": {
+      "prop_id": "perception_bonus",
+      "label": "Perception Bonus",
+      "value_kind": "int",
+      "default_value": 2,
+      "formula": "@self.wis_mod + @self.proficiency_bonus",
+      "category": "derived",
+      "tags": []
     }
   },
   "resource_pools": {
-    "vitality": {
-      "pool_id": "vitality",
-      "label": "Vitality",
-      "default_current": "10 + @self.con_mod",
-      "max_formula": "10 + @self.con_mod",
+    "hp": {
+      "pool_id": "hp",
+      "label": "Hit Points",
+      "default_current": 12,
+      "max_formula": "@self.max_hp",
       "min_value": 0,
       "reset_on": "long_rest"
     },
     "hit_dice": {
       "pool_id": "hit_dice",
-      "label": "Recovery Dice",
+      "label": "Hit Dice",
       "default_current": 1,
-      "max_formula": "@self.tier",
+      "max_formula": "@self.level",
       "min_value": 0,
       "reset_on": "long_rest"
     },
     "spell_slots_1": {
       "pool_id": "spell_slots_1",
-      "label": "Tier-1 Arcana Slots",
+      "label": "1st-Level Spell Slots",
       "default_current": 2,
-      "max_formula": "4",
+      "max_formula": "2",
       "min_value": 0,
       "reset_on": "long_rest"
+    },
+    "second_wind_uses": {
+      "pool_id": "second_wind_uses",
+      "label": "Second Wind Uses",
+      "default_current": 1,
+      "max_formula": "1",
+      "min_value": 0,
+      "reset_on": "short_rest"
     },
     "reaction_token": {
       "pool_id": "reaction_token",
@@ -197,170 +262,393 @@
     },
     "xp": {
       "pool_id": "xp",
-      "label": "Experience",
+      "label": "Experience Points",
       "default_current": 0,
+      "max_formula": "355000",
       "min_value": 0,
       "reset_on": "manual"
+    },
+    "death_save_successes": {
+      "pool_id": "death_save_successes",
+      "label": "Death Save Successes",
+      "default_current": 0,
+      "max_formula": "3",
+      "min_value": 0,
+      "reset_on": "manual",
+      "track_segments": 3
+    },
+    "death_save_failures": {
+      "pool_id": "death_save_failures",
+      "label": "Death Save Failures",
+      "default_current": 0,
+      "max_formula": "3",
+      "min_value": 0,
+      "reset_on": "manual",
+      "track_segments": 3
     }
   },
   "resolutions": {
     "d20_melee_attack": {
       "mech_id": "d20_melee_attack",
-      "label": "Melee Attack Roll",
+      "label": "SRD 5.1 Melee Attack Roll",
       "randomizer": {
         "kind": "dice_formula",
-        "formula": "1d20"
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
       },
-      "modifier_formula": "@self.str_mod + @self.proficiency",
-      "target_formula": "@target.armor_rating",
+      "modifier_formula": "@self.attack_bonus",
+      "target_formula": "exists(@target) ? @target.armor_class : 12",
+      "resolution_mode": "standard",
       "tiers": [
         {
           "tier_id": "crit",
-          "label": "Critical Hit",
-          "condition": "@roll.raw_max == 20",
+          "label": "Critical Hit (Natural 20)",
+          "condition": "@roll.raw_max >= 20",
           "effects": [
             {
               "kind": "modify_pool",
               "target_scope": "target",
-              "target_key": "vitality",
-              "formula": "-10"
-            }
-          ]
-        },
-        {
-          "tier_id": "fumble",
-          "label": "Critical Miss",
-          "condition": "@roll.raw_max == 1",
-          "effects": [
-            {
-              "kind": "emit_message",
-              "target_scope": "scene",
-              "formula": "Attack swings wildly off balance!"
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? (roll(@self.equipped.main_hand.damage_die) + roll(@self.equipped.main_hand.damage_die)) : (roll('1d4') + roll('1d4'))) + @self.str_mod)",
+              "forced": false
             }
           ]
         },
         {
           "tier_id": "hit",
-          "label": "Solid Hit",
+          "label": "Hit",
           "condition": "@roll.total >= @roll.target",
           "effects": [
             {
               "kind": "modify_pool",
               "target_scope": "target",
-              "target_key": "vitality",
-              "formula": "-6"
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? roll(@self.equipped.main_hand.damage_die) : roll('1d4')) + @self.str_mod)",
+              "forced": false
             }
           ]
         },
         {
           "tier_id": "miss",
-          "label": "Deflected",
+          "label": "Miss",
           "condition": "true",
+          "effects": []
+        }
+      ]
+    },
+    "d20_ranged_attack": {
+      "mech_id": "d20_ranged_attack",
+      "label": "SRD 5.1 Ranged Attack Roll",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.ranged_attack_bonus",
+      "target_formula": "exists(@target) ? @target.armor_class : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical Hit (Natural 20)",
+          "condition": "@roll.raw_max >= 20",
           "effects": [
             {
-              "kind": "emit_message",
-              "target_scope": "scene",
-              "formula": "Blow glances harmlessly off defenses."
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? (roll(@self.equipped.main_hand.damage_die) + roll(@self.equipped.main_hand.damage_die)) : (roll('1d6') + roll('1d6'))) + @self.dex_mod)",
+              "forced": false
             }
           ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Hit",
+          "condition": "@roll.total >= @roll.target",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? roll(@self.equipped.main_hand.damage_die) : roll('1d6')) + @self.dex_mod)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "effects": []
         }
       ]
     },
     "d20_spell_save": {
       "mech_id": "d20_spell_save",
-      "label": "Insight Resistance Check",
+      "label": "SRD 5.1 Saving Throw",
       "randomizer": {
         "kind": "dice_formula",
-        "formula": "1d20"
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
       },
-      "modifier_formula": "@self.wis_mod + @self.proficiency",
-      "target_formula": "13",
+      "modifier_formula": "@self.wis_mod + @self.proficiency_bonus",
+      "target_formula": "@self.spell_save_dc",
+      "resolution_mode": "standard",
       "tiers": [
         {
           "tier_id": "resisted",
-          "label": "Resisted",
+          "label": "Save Succeeded",
           "condition": "@roll.total >= @roll.target",
           "effects": []
         },
         {
-          "tier_id": "affected",
-          "label": "Affected",
+          "tier_id": "save_fail",
+          "label": "Save Failed",
           "condition": "true",
           "effects": [
             {
               "kind": "modify_pool",
               "target_scope": "self",
-              "target_key": "vitality",
-              "formula": "-4"
+              "target_key": "hp",
+              "formula": "-roll('1d4')",
+              "forced": false
             }
           ]
         }
       ]
     },
-    "d20_death_save": {
-      "mech_id": "d20_death_save",
-      "label": "Death Save",
+    "d20_ability_check": {
+      "mech_id": "d20_ability_check",
+      "label": "SRD 5.1 Ability Check",
       "randomizer": {
         "kind": "dice_formula",
-        "formula": "1d20"
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
       },
-      "target_formula": "10",
+      "modifier_formula": "@self.perception_bonus",
+      "target_formula": "12",
+      "resolution_mode": "standard",
       "tiers": [
         {
-          "tier_id": "natural_20",
-          "label": "Miraculous Surge",
-          "condition": "@roll.raw_max == 20",
+          "tier_id": "success",
+          "label": "Check Succeeded",
+          "condition": "@roll.total >= @roll.target",
+          "effects": []
+        },
+        {
+          "tier_id": "fail",
+          "label": "Check Failed",
+          "condition": "true",
+          "effects": []
+        }
+      ]
+    },
+    "d20_stabilize_check": {
+      "mech_id": "d20_stabilize_check",
+      "label": "Medicine Check (DC 10) to Stabilize",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.wis_mod + @self.proficiency_bonus",
+      "target_formula": "10",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "stabilized",
+          "label": "Stabilized",
+          "condition": "@roll.total >= 10",
+          "effects": [
+            {
+              "kind": "remove_condition",
+              "target_scope": "target",
+              "target_key": "dying",
+              "formula": "0",
+              "forced": false
+            },
+            {
+              "kind": "add_condition",
+              "target_scope": "target",
+              "target_key": "stabilized",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "still_dying",
+          "label": "No Improvement",
+          "condition": "true",
+          "effects": []
+        }
+      ]
+    },
+    "d20_death_saving_throw": {
+      "mech_id": "d20_death_saving_throw",
+      "label": "Death Saving Throw (DC 10)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "10",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "nat_20",
+          "label": "Natural 20 (Regain 1 HP)",
+          "condition": "@roll.raw_max >= 20",
           "effects": [
             {
               "kind": "modify_pool",
               "target_scope": "self",
-              "target_key": "vitality",
-              "formula": "1"
+              "target_key": "hp",
+              "formula": "1",
+              "forced": false
             },
             {
               "kind": "remove_condition",
               "target_scope": "self",
               "target_key": "dying",
-              "formula": "0"
+              "formula": "0",
+              "forced": false
+            },
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "death_save_successes",
+              "formula": "-@self.pools.death_save_successes",
+              "forced": false
+            },
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "death_save_failures",
+              "formula": "-@self.pools.death_save_failures",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "nat_1",
+          "label": "Natural 1 (2 Failures)",
+          "condition": "@roll.raw_min <= 1",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "death_save_failures",
+              "formula": "2",
+              "forced": false
             }
           ]
         },
         {
           "tier_id": "success",
-          "label": "Hold On",
+          "label": "Death Save Success (10+)",
           "condition": "@roll.total >= 10",
           "effects": [
             {
-              "kind": "advance_clock",
-              "target_scope": "scene",
-              "target_key": "death_successes",
-              "formula": "1"
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "death_save_successes",
+              "formula": "1",
+              "forced": false
             }
           ]
         },
         {
-          "tier_id": "natural_1",
-          "label": "Severe Setback",
-          "condition": "@roll.raw_max == 1",
-          "effects": [
-            {
-              "kind": "advance_clock",
-              "target_scope": "scene",
-              "target_key": "death_failures",
-              "formula": "2"
-            }
-          ]
-        },
-        {
-          "tier_id": "fail",
-          "label": "Slipping Away",
+          "tier_id": "failure",
+          "label": "Death Save Failure (<10)",
           "condition": "true",
           "effects": [
             {
-              "kind": "advance_clock",
-              "target_scope": "scene",
-              "target_key": "death_failures",
-              "formula": "1"
+              "kind": "modify_pool",
+              "target_scope": "self",
+              "target_key": "death_save_failures",
+              "formula": "1",
+              "forced": false
             }
           ]
         }
@@ -368,137 +656,464 @@
     }
   },
   "conditions": {
+    "blinded": {
+      "condition_id": "blinded",
+      "label": "Blinded",
+      "description": "- A blinded creature can't see and automatically fails any ability check that requires sight.\n- Attack rolls against the creature have advantage, and the creature's attack rolls have disadvantage.",
+      "property_modifiers": {
+        "attack_bonus": "-2"
+      },
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
+    "frightened": {
+      "condition_id": "frightened",
+      "label": "Frightened",
+      "description": "- A frightened creature has disadvantage on ability checks and attack rolls while the source of its fear is within line of sight.\n- The creature can't willingly move closer to the source of its fear.",
+      "property_modifiers": {
+        "attack_bonus": "-2"
+      },
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
+    "incapacitated": {
+      "condition_id": "incapacitated",
+      "label": "Incapacitated",
+      "description": "- An incapacitated creature can't take actions or reactions.",
+      "property_modifiers": {},
+      "blocks_tags": [
+        "action"
+      ],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
+    "paralyzed": {
+      "condition_id": "paralyzed",
+      "label": "Paralyzed",
+      "description": "- A paralyzed creature is incapacitated (see the condition) and can't move or speak.\n- The creature automatically fails Strength and Dexterity saving throws.\n- Attack rolls against the creature have advantage.\n- Any attack that hits the creature is a critical hit if the attacker is within 5 feet of the creature.",
+      "property_modifiers": {},
+      "blocks_tags": [
+        "action",
+        "reaction"
+      ],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
+    "poisoned": {
+      "condition_id": "poisoned",
+      "label": "Poisoned",
+      "description": "- A poisoned creature has disadvantage on attack rolls and ability checks.",
+      "property_modifiers": {
+        "attack_bonus": "-2"
+      },
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
+    "prone": {
+      "condition_id": "prone",
+      "label": "Prone",
+      "description": "- A prone creature's only movement option is to crawl, unless it stands up and thereby ends the condition.\n- The creature has disadvantage on attack rolls.\n- An attack roll against the creature has advantage if the attacker is within 5 feet of the creature. Otherwise, the attack roll has disadvantage.",
+      "property_modifiers": {
+        "attack_bonus": "-2"
+      },
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
+    "stunned": {
+      "condition_id": "stunned",
+      "label": "Stunned",
+      "description": "- A stunned creature is incapacitated (see the condition), can't move, and can speak only falteringly.\n- The creature automatically fails Strength and Dexterity saving throws.\n- Attack rolls against the creature have advantage.",
+      "property_modifiers": {},
+      "blocks_tags": [
+        "action",
+        "reaction"
+      ],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
+    "unconscious": {
+      "condition_id": "unconscious",
+      "label": "Unconscious",
+      "description": "- An unconscious creature is incapacitated (see the condition), can't move or speak, and is unaware of its surroundings.\n- The creature drops whatever it's holding and falls prone.\n- The creature automatically fails Strength and Dexterity saving throws.\n- Attack rolls against the creature have advantage.\n- Any attack that hits the creature is a critical hit if the attacker is within 5 feet of the creature.",
+      "property_modifiers": {},
+      "blocks_tags": [
+        "action",
+        "reaction"
+      ],
+      "persistent_flag": false,
+      "visual_priority": 0
+    },
     "warded_shield": {
       "condition_id": "warded_shield",
-      "label": "Arcane Barrier",
-      "description": "Raises Defense Class by +4 until the start of the next turn.",
+      "label": "Arcane Shield (+4 AC)",
+      "description": "An invisible barrier of magical force adds +4 to Armor Class.",
       "property_modifiers": {
-        "armor_rating": "4"
+        "armor_class": "4"
       },
-      "default_duration_turns": 1
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "default_duration_turns": 1,
+      "visual_priority": 0
     },
     "dying": {
       "condition_id": "dying",
-      "label": "Dying",
-      "description": "Incapacitated at zero Vitality and must roll death saves.",
+      "label": "Dying (Unconscious at 0 HP)",
+      "description": "Dropped to 0 hit points; requires death saving throws or stabilization.",
+      "property_modifiers": {},
       "blocks_tags": [
-        "combat_action"
+        "action",
+        "reaction"
       ],
       "persistent_flag": true,
-      "visual_priority": 10
+      "visual_priority": 0
     },
     "stabilized": {
       "condition_id": "stabilized",
       "label": "Stabilized",
-      "description": "Out of immediate peril at zero Vitality.",
-      "default_duration_turns": 3
+      "description": "Unconscious at 0 hit points but no longer making death saving throws.",
+      "property_modifiers": {},
+      "blocks_tags": [],
+      "persistent_flag": false,
+      "visual_priority": 0
     }
   },
   "actions": {
     "melee_strike": {
       "action_id": "melee_strike",
-      "label": "Weapon Strike",
+      "label": "Melee Attack",
       "category": "action",
       "resolution_id": "d20_melee_attack",
-      "requires": "!has_condition(@self, 'dying')",
+      "requires": "exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
       "allow_reactions": true,
       "requires_target": true,
+      "default_effects": [],
       "tags": [
-        "combat_action",
+        "action",
+        "attack",
         "melee"
+      ]
+    },
+    "ranged_attack": {
+      "action_id": "ranged_attack",
+      "label": "Ranged Attack",
+      "category": "action",
+      "resolution_id": "d20_ranged_attack",
+      "requires": "exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "attack",
+        "ranged"
+      ]
+    },
+    "resist_spell": {
+      "action_id": "resist_spell",
+      "label": "Spell Saving Throw",
+      "category": "action",
+      "resolution_id": "d20_spell_save",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "spell",
+        "save"
+      ]
+    },
+    "sacred_flame": {
+      "action_id": "sacred_flame",
+      "label": "Sacred Flame (Cantrip)",
+      "category": "action",
+      "resolution_id": "d20_spell_save",
+      "requires": "exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": true,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "target",
+          "target_key": "hp",
+          "formula": "-roll('1d8')",
+          "forced": false
+        }
+      ],
+      "tags": [
+        "action",
+        "spell",
+        "cantrip"
+      ]
+    },
+    "skill_check": {
+      "action_id": "skill_check",
+      "label": "Perception / Ability Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "second_wind": {
+      "action_id": "second_wind",
+      "label": "Second Wind (1d10 + Level)",
+      "category": "action",
+      "requires": "@self.pools.second_wind_uses > 0",
+      "pool_costs": {
+        "second_wind_uses": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "self",
+          "target_key": "hp",
+          "formula": "roll('1d10') + @self.level",
+          "forced": false
+        }
+      ],
+      "tags": [
+        "action",
+        "class_feature"
+      ]
+    },
+    "cure_wounds": {
+      "action_id": "cure_wounds",
+      "label": "Cure Wounds (1st-Level Spell)",
+      "category": "action",
+      "requires": "@self.pools.spell_slots_1 > 0",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "self",
+          "target_key": "hp",
+          "formula": "roll('1d8') + max(1, @self.wis_mod)",
+          "forced": false
+        }
+      ],
+      "tags": [
+        "action",
+        "spell",
+        "healing"
       ]
     },
     "ward_shield": {
       "action_id": "ward_shield",
-      "label": "Arcane Ward",
+      "label": "Cast Shield (+4 AC Reaction)",
       "category": "reaction",
-      "requires": "!has_condition(@self, 'dying')",
+      "requires": "@self.pools.reaction_token > 0 && @self.pools.spell_slots_1 > 0",
       "pool_costs": {
         "reaction_token": "1",
         "spell_slots_1": "1"
       },
+      "allow_reactions": false,
       "trigger": "on_targeted",
+      "requires_target": false,
       "default_effects": [
         {
           "kind": "add_condition",
           "target_scope": "self",
           "target_key": "warded_shield",
           "formula": "1",
-          "duration_turns": 1
+          "forced": false
         }
       ],
       "tags": [
         "reaction",
-        "arcane"
+        "spell"
       ]
     },
     "stabilize": {
       "action_id": "stabilize",
-      "label": "Field Stabilize",
+      "label": "Stabilize Dying Ally",
       "category": "action",
-      "requires": "!has_condition(@self, 'dying') && has_condition(@target, 'dying')",
+      "resolution_id": "d20_stabilize_check",
+      "requires": "exists(@target) && has_condition(@target, 'dying')",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": true,
+      "default_effects": [],
+      "tags": [
+        "action",
+        "medicine"
+      ]
+    },
+    "shove_prone": {
+      "action_id": "shove_prone",
+      "label": "Shove Prone (Athletics)",
+      "category": "action",
+      "requires": "exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": false,
       "requires_target": true,
       "default_effects": [
         {
-          "kind": "remove_condition",
-          "target_scope": "target",
-          "target_key": "dying",
-          "formula": "0"
-        },
-        {
           "kind": "add_condition",
           "target_scope": "target",
-          "target_key": "stabilized",
-          "formula": "1"
+          "target_key": "prone",
+          "formula": "1",
+          "forced": false
         }
       ],
       "tags": [
-        "combat_action",
-        "aid"
+        "action",
+        "melee"
+      ]
+    },
+    "lesser_restoration": {
+      "action_id": "lesser_restoration",
+      "label": "Lesser Restoration (2nd-Tier / Scroll)",
+      "category": "action",
+      "requires": "@self.pools.spell_slots_1 > 0",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "blinded",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "paralyzed",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "poisoned",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "frightened",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "stunned",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "incapacitated",
+          "formula": "0",
+          "forced": false
+        }
+      ],
+      "tags": [
+        "action",
+        "spell",
+        "healing"
       ]
     },
     "death_save": {
       "action_id": "death_save",
-      "label": "Roll Death Save",
+      "label": "Death Saving Throw",
       "category": "action",
-      "resolution_id": "d20_death_save",
+      "resolution_id": "d20_death_saving_throw",
       "requires": "has_condition(@self, 'dying')",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
       "tags": [
-        "survival"
-      ]
-    },
-    "resist_spell": {
-      "action_id": "resist_spell",
-      "label": "Resist Arcane Hex",
-      "category": "action",
-      "resolution_id": "d20_spell_save",
-      "requires": "!has_condition(@self, 'dying')",
-      "tags": [
-        "saving_check",
-        "arcane"
+        "death_save"
       ]
     }
   },
   "event_hooks": {
-    "on_zero_vitality": {
-      "hook_id": "on_zero_vitality",
+    "on_zero_hp": {
+      "hook_id": "on_zero_hp",
       "event_name": "on_action_resolved",
-      "condition": "@target != null && @target.pools.vitality <= 0 && !has_condition(@target, 'dying') && !has_condition(@target, 'stabilized')",
+      "condition": "@target != null && @target.pools.hp <= 0 && !has_condition(@target, 'dying') && !has_condition(@target, 'stabilized')",
       "effects": [
         {
           "kind": "add_condition",
           "target_scope": "target",
           "target_key": "dying",
-          "formula": "1"
+          "formula": "1",
+          "forced": false
+        }
+      ]
+    },
+    "on_three_death_fails": {
+      "hook_id": "on_three_death_fails",
+      "event_name": "on_action_resolved",
+      "condition": "has_condition(@self, 'dying') && @self.pools.death_save_failures >= 3 && !has_condition(@self, 'unconscious')",
+      "effects": [
+        {
+          "kind": "add_condition",
+          "target_scope": "self",
+          "target_key": "unconscious",
+          "formula": "1",
+          "forced": false
         }
       ]
     }
   },
+  "decks": {},
+  "forms": {},
   "flow_config": {
     "default_mode": "round_initiative",
-    "initiative_formula": "@self.dex_mod",
+    "initiative_formula": "@self.initiative_bonus",
     "turn_pool_resets": [
       "reaction_token"
-    ]
+    ],
+    "recovery_tiers": {
+      "short_rest": {
+        "tier_id": "short_rest",
+        "label": "Short Rest (1 Hour)",
+        "duration_seconds": 3600,
+        "resets_pools_matching": [
+          "short_rest"
+        ],
+        "clears_non_persistent_conditions": false
+      },
+      "long_rest": {
+        "tier_id": "long_rest",
+        "label": "Long Rest (8 Hours)",
+        "duration_seconds": 28800,
+        "resets_pools_matching": [
+          "short_rest",
+          "long_rest"
+        ],
+        "clears_non_persistent_conditions": true
+      }
+    }
   }
 }

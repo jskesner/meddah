@@ -14,7 +14,7 @@
             "spot_hidden": 75
           },
           "pools": {
-            "vitality": 12,
+            "hp": 12,
             "sanity": 60,
             "luck": 50
           }
@@ -48,7 +48,7 @@
             "spot_hidden": 65
           },
           "pools": {
-            "vitality": 12,
+            "hp": 12,
             "sanity": 40,
             "luck": 30
           }

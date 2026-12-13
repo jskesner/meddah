@@ -108,6 +108,15 @@ class RoomItemSpec(BaseModel):
     apparel_layer: str | None = None
     container_id: str | None = None
     provenance: str = "starter"
+    item_stats: dict[str, int | float | str | bool] = Field(default_factory=dict)
+    passive_aura_modifiers: dict[str, int | float] = Field(default_factory=dict)
+    attachable_nodes: tuple[str, ...] = ()
+    wearable_slot: str | None = None
+    wearable_layer: str | None = None
+    mitigation_value: int | float = 0
+    granted_actions: tuple[str, ...] = ()
+    load_cost: int = Field(default=0, ge=0)
+    slot_accessibility: Literal["open", "pouched", "worn_secure", "concealed"] | None = None
 
 
 class DialogueTopicSpec(BaseModel):
@@ -152,6 +161,10 @@ class AdventureNpcSpec(BaseModel):
     safety_tags: tuple[str, ...] = ()
     awareness_state: str | None = None
     disguise_alias: str | None = None
+    archetype_id: str | None = None
+    loadout: tuple[dict[str, object], ...] = ()
+    combat_action_id: str | None = None
+    retaliates_on_attack: bool = False
 
 
 class QuestStageSpec(BaseModel):
@@ -205,6 +218,9 @@ class AdventureModuleSpec(BaseModel):
     disguise_presets: tuple[dict[str, object], ...] = ()
     advancement_options: tuple[dict[str, object], ...] = ()
     endings: tuple[dict[str, object], ...] = ()
+    pc_archetype_id: str | None = None
+    pc_loadout: tuple[dict[str, object], ...] = ()
+    pc_starting_pools: dict[str, int] = Field(default_factory=dict)
 
 
 class CampaignMetadata(BaseModel):

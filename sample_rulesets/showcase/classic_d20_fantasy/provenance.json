@@ -1,0 +1,63 @@
+{
+  "package_id": "classic_d20_fantasy",
+  "source_title": "System Reference Document 5.1 (5e-bits 2014 SRD Database)",
+  "license": "CC-BY-4.0",
+  "attribution": "This work includes material taken from the System Reference Document 5.1 (\"SRD 5.1\") by Wizards of the Coast LLC and available at https://dnd.wizards.com/resources/systems-reference-document. The SRD 5.1 is licensed under the Creative Commons Attribution 4.0 International License available at https://creativecommons.org/licenses/by/4.0/legalcode.",
+  "compendium_count": 745,
+  "sources": [
+    {
+      "name": "5e-SRD-Ability-Scores.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Ability-Scores.json",
+      "bytes": 5372,
+      "sha256": "23f08ea89e30f3d4e1cab80b3f57b61188b7894fbcab3b583177b66e9711e090"
+    },
+    {
+      "name": "5e-SRD-Classes.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Classes.json",
+      "bytes": 150567,
+      "sha256": "2c2795733d45db10758f1c62cad28ffdb1e44159d49a0669bd2dcd606ab6fcfc"
+    },
+    {
+      "name": "5e-SRD-Conditions.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Conditions.json",
+      "bytes": 7127,
+      "sha256": "e2c8d211a4f72722c3490217aea948e78c5235c2d51d3c08a4fd3e9d3cd4468f"
+    },
+    {
+      "name": "5e-SRD-Equipment.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Equipment.json",
+      "bytes": 177080,
+      "sha256": "aa5e99e4dad50143467568a3de653d53d1d39c2c2aa6ac74b172f457f6315ac1"
+    },
+    {
+      "name": "5e-SRD-Monsters.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Monsters.json",
+      "bytes": 1340631,
+      "sha256": "cbf1b6d0a94f6e13afd1480d647d288c61ba0ddc3d3a7842d1501852dc954237"
+    },
+    {
+      "name": "5e-SRD-Rule-Sections.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Rule-Sections.json",
+      "bytes": 196655,
+      "sha256": "b4505c615573cb2b3e962e1f501dde239c58a08a3f23e5c735c6151eb26e3d78"
+    },
+    {
+      "name": "5e-SRD-Skills.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Skills.json",
+      "bytes": 9566,
+      "sha256": "09f42a2d3e3d952fc2654387bf1a56dee7f02a326a68a8bc167bd562b0f1e0d9"
+    },
+    {
+      "name": "5e-SRD-Spells.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Spells.json",
+      "bytes": 611119,
+      "sha256": "abebe7d860ec32985b804e087ecd3986145b1b772fa0c2e43cce9964b382f2ae"
+    },
+    {
+      "name": "5e-SRD-Subclasses.json",
+      "url": "https://raw.githubusercontent.com/5e-bits/5e-database/main/src/2014/en/5e-SRD-Subclasses.json",
+      "bytes": 54190,
+      "sha256": "b3502390228ffd15c9043f6b5f25d365a9935e12056debccc2e2749e3d6c3ab1"
+    }
+  ]
+}

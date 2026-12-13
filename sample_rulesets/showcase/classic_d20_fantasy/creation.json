@@ -1,16 +1,15 @@
 {
   "starting_pools": {
-    "vitality": 12,
+    "hp": 12,
     "hit_dice": 1,
     "spell_slots_1": 2,
-    "reaction_token": 1,
-    "xp": 0
+    "second_wind_uses": 1
   },
   "steps": [
     {
       "kind": "point_buy_pool",
-      "step_id": "point_buy_attributes",
-      "label": "Allocate Attribute Points",
+      "step_id": "ability_point_buy",
+      "label": "27-Point Ability Score Buy",
       "target_properties": [
         "str_score",
         "dex_score",
@@ -36,68 +35,247 @@
     },
     {
       "kind": "package_pick",
-      "step_id": "choose_archetype",
-      "label": "Choose Heroic Archetype",
+      "step_id": "class_selection",
+      "label": "SRD 5.1 Class Selection",
       "options": [
         {
-          "option_id": "fighter",
-          "label": "Vanguard Fighter",
+          "option_id": "barbarian",
+          "label": "Barbarian",
+          "requires": "true",
           "property_bonuses": {
             "str_score": 2,
             "con_score": 1
           },
-          "granted_tags": [
-            "martial_training",
-            "heavy_armor"
-          ],
-          "granted_actions": [
-            "melee_strike"
-          ]
-        },
-        {
-          "option_id": "rogue",
-          "label": "Shadowblade Rogue",
-          "property_bonuses": {
-            "dex_score": 2,
-            "cha_score": 1
+          "property_sets": {
+            "str_score": 15,
+            "con_score": 14,
+            "dex_score": 13
           },
           "granted_tags": [
-            "cunning_step",
-            "light_armor"
+            "class:barbarian",
+            "martial",
+            "rage"
           ],
-          "granted_actions": [
-            "melee_strike"
-          ]
+          "granted_actions": []
         },
         {
-          "option_id": "wizard",
-          "label": "Scholar Wizard",
+          "option_id": "bard",
+          "label": "Bard",
+          "requires": "true",
           "property_bonuses": {
-            "int_score": 2,
-            "wis_score": 1
+            "cha_score": 2,
+            "dex_score": 1
+          },
+          "property_sets": {
+            "cha_score": 15,
+            "dex_score": 14,
+            "con_score": 12
           },
           "granted_tags": [
-            "arcane_focus",
-            "ritual_caster"
+            "class:bard",
+            "spellcaster",
+            "bardic"
           ],
-          "granted_actions": [
-            "ward_shield"
-          ]
+          "granted_actions": []
         },
         {
           "option_id": "cleric",
-          "label": "Sunhearth Cleric",
+          "label": "Cleric",
+          "requires": "true",
           "property_bonuses": {
             "wis_score": 2,
             "con_score": 1
           },
+          "property_sets": {
+            "wis_score": 15,
+            "con_score": 14,
+            "str_score": 12
+          },
           "granted_tags": [
-            "divine_channel",
-            "med_armor"
+            "class:cleric",
+            "spellcaster",
+            "divine_domain"
           ],
           "granted_actions": [
-            "stabilize"
+            "cure_wounds"
           ]
+        },
+        {
+          "option_id": "druid",
+          "label": "Druid",
+          "requires": "true",
+          "property_bonuses": {
+            "wis_score": 2,
+            "con_score": 1
+          },
+          "property_sets": {
+            "wis_score": 15,
+            "con_score": 14,
+            "dex_score": 12
+          },
+          "granted_tags": [
+            "class:druid",
+            "spellcaster",
+            "druidic"
+          ],
+          "granted_actions": []
+        },
+        {
+          "option_id": "fighter",
+          "label": "Fighter",
+          "requires": "true",
+          "property_bonuses": {
+            "str_score": 2,
+            "con_score": 1
+          },
+          "property_sets": {},
+          "granted_tags": [
+            "class:fighter",
+            "martial",
+            "fighting_style"
+          ],
+          "granted_actions": [
+            "second_wind"
+          ]
+        },
+        {
+          "option_id": "monk",
+          "label": "Monk",
+          "requires": "true",
+          "property_bonuses": {
+            "dex_score": 2,
+            "wis_score": 1
+          },
+          "property_sets": {
+            "dex_score": 15,
+            "wis_score": 14,
+            "con_score": 12
+          },
+          "granted_tags": [
+            "class:monk",
+            "martial",
+            "unarmored_defense"
+          ],
+          "granted_actions": []
+        },
+        {
+          "option_id": "paladin",
+          "label": "Paladin",
+          "requires": "true",
+          "property_bonuses": {
+            "str_score": 2,
+            "cha_score": 1
+          },
+          "property_sets": {
+            "str_score": 15,
+            "cha_score": 14,
+            "con_score": 13
+          },
+          "granted_tags": [
+            "class:paladin",
+            "martial",
+            "divine_smite"
+          ],
+          "granted_actions": []
+        },
+        {
+          "option_id": "ranger",
+          "label": "Ranger",
+          "requires": "true",
+          "property_bonuses": {
+            "dex_score": 2,
+            "wis_score": 1
+          },
+          "property_sets": {
+            "dex_score": 15,
+            "wis_score": 14,
+            "con_score": 12
+          },
+          "granted_tags": [
+            "class:ranger",
+            "martial",
+            "favored_enemy"
+          ],
+          "granted_actions": []
+        },
+        {
+          "option_id": "rogue",
+          "label": "Rogue",
+          "requires": "true",
+          "property_bonuses": {
+            "dex_score": 2,
+            "int_score": 1
+          },
+          "property_sets": {
+            "dex_score": 15,
+            "int_score": 14,
+            "con_score": 12
+          },
+          "granted_tags": [
+            "class:rogue",
+            "sneak_attack",
+            "expertise"
+          ],
+          "granted_actions": []
+        },
+        {
+          "option_id": "sorcerer",
+          "label": "Sorcerer",
+          "requires": "true",
+          "property_bonuses": {
+            "cha_score": 2,
+            "con_score": 1
+          },
+          "property_sets": {
+            "cha_score": 15,
+            "con_score": 14,
+            "dex_score": 12
+          },
+          "granted_tags": [
+            "class:sorcerer",
+            "spellcaster",
+            "font_of_magic"
+          ],
+          "granted_actions": []
+        },
+        {
+          "option_id": "warlock",
+          "label": "Warlock",
+          "requires": "true",
+          "property_bonuses": {
+            "cha_score": 2,
+            "con_score": 1
+          },
+          "property_sets": {
+            "cha_score": 15,
+            "con_score": 14,
+            "dex_score": 12
+          },
+          "granted_tags": [
+            "class:warlock",
+            "spellcaster",
+            "pact_magic"
+          ],
+          "granted_actions": []
+        },
+        {
+          "option_id": "wizard",
+          "label": "Wizard",
+          "requires": "true",
+          "property_bonuses": {
+            "int_score": 2
+          },
+          "property_sets": {
+            "int_score": 15,
+            "con_score": 14,
+            "dex_score": 13
+          },
+          "granted_tags": [
+            "class:wizard",
+            "spellcaster",
+            "arcane_recovery"
+          ],
+          "granted_actions": []
         }
       ]
     }

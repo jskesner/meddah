@@ -8,7 +8,7 @@
     },
     "gain_roll": {
       "kind": "dice_formula",
-      "formula": "1d10"
+      "formula": "1d6"
     },
     "max_skill_value": 99
   }

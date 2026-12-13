@@ -17,11 +17,18 @@
     "Cold stone rushes up to meet you as the darkness of Ashfall claims your strength.",
     "Use `sheet` or `rewind 0` to inspect your state or restart the delve."
   ],
-  "defeat_pool_id": "vitality",
+  "defeat_pool_id": "hp",
   "start_room_id": "ashfall_courtyard",
+  "pc_loadout": [
+    {
+      "item_id": "starter_longsword",
+      "slot": "main_hand"
+    }
+  ],
   "starter_item_ids": [
     "ashfall_lantern",
-    "brass_lockpicks"
+    "brass_lockpicks",
+    "starter_longsword"
   ],
   "rooms": [
     {
@@ -351,11 +358,11 @@
       "defeated_description": "The Crypt Warden lies crumpled against the damp slate floor, his rusted helm split cleanly.",
       "stat_offset": -2,
       "pool_overrides": {
-        "vitality": 12
+        "hp": 12
       },
       "counter_action_id": "melee_strike",
       "counter_narrative": "The Crypt Warden pivots with heavy momentum and sweeps his notched halberd back at you!",
-      "defeat_pool_id": "vitality",
+      "defeat_pool_id": "hp",
       "defeat_narrative": "With a final shudder of rusted iron, the Crypt Warden crashes to the floor—his Signet Vault Key skittering loose!",
       "defeat_grants_flag": "warden_defeated",
       "carried_item_ids": [
@@ -372,11 +379,11 @@
       "defeated_description": "A mound of tarnished bronze ribs and splintered femurs litters the Ossuary floor.",
       "stat_offset": -2,
       "pool_overrides": {
-        "vitality": 12
+        "hp": 12
       },
       "counter_action_id": "melee_strike",
       "counter_narrative": "The Bone Sentinel slams its iron-shod forearm across the flagstones in a brutal counter-swing!",
-      "defeat_pool_id": "vitality",
+      "defeat_pool_id": "hp",
       "defeat_narrative": "The Bone Sentinel collapses in a shower of cobalt sparks, freeing the warm Ashfall Sun-Relic onto the stone floor!",
       "defeat_grants_flag": "sentinel_defeated",
       "vulnerable_only_if_actor_condition": "warded_shield",
@@ -384,6 +391,24 @@
     }
   ],
   "items": [
+    {
+      "item_id": "starter_longsword",
+      "name": "Steel Longsword",
+      "description": "A balanced SRD martial blade forged for versatile close combat.",
+      "attachable_nodes": [
+        "main_hand"
+      ],
+      "item_stats": {
+        "damage_die": "1d8",
+        "damage_type": "slashing",
+        "weapon_category": "martial_melee"
+      },
+      "weight": 3.0,
+      "tags": [
+        "weapon",
+        "melee"
+      ]
+    },
     {
       "item_id": "ashfall_lantern",
       "name": "Brass Storm Lantern",
@@ -408,7 +433,7 @@
       "hidden": true,
       "use_text": "You uncork the draught and feel warmth stitch bruises and cuts closed.",
       "use_pool_deltas": {
-        "vitality": 6
+        "hp": 6
       },
       "use_remove_conditions": [
         "dying"
@@ -436,7 +461,7 @@
       "hidden": true,
       "use_text": "Holding the Sun-Ward Talisman aloft restores vigor to your limbs.",
       "use_pool_deltas": {
-        "vitality": 4
+        "hp": 4
       },
       "use_remove_conditions": [
         "dying"
