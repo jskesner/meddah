@@ -508,14 +508,24 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           {activeTab === "studios" && (
             <StudiosWorkspace
               liveStudios={session.snapshot?.studios}
+              availableRulesets={session.rulesets}
+              seatRole={session.seatRole}
+              isAdmin={session.isAdmin}
+              isConnected={session.connectionState === "connected"}
               onStudioAction={
                 session.connectionState === "connected" && session.isAdmin
                   ? session.callStudioAction
                   : undefined
               }
+              onLibraryRpc={
+                session.connectionState === "connected" && session.isAdmin
+                  ? session.callRpc
+                  : undefined
+              }
               onDirectorAction={
                 session.connectionState === "connected" ? session.callDirectorAction : undefined
               }
+              onRefreshLibrary={session.refreshAll}
             />
           )}
 

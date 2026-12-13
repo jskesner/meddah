@@ -302,19 +302,35 @@ export interface SessionSnapshot {
     audio_cue: Record<string, unknown>;
   };
   studios: {
+    gm_access?: boolean;
     ruleset_id: string;
     ruleset_name: string;
     compendium_count: number;
     custom_commands_count: number;
     custom_emotes_count: number;
+    custom_commands?: Array<{
+      command_id?: string;
+      verb: string;
+      description?: string;
+      pipeline?: Record<string, unknown>;
+    }>;
+    custom_emotes?: Array<{
+      emote_id?: string;
+      verb: string;
+      no_target_room?: string;
+    }>;
     world_nodes: Array<{
       node_id: string;
       name: string;
       scale?: number;
       z_stratum?: string;
+      world_z_stratum?: string;
+      floor_index?: number;
+      exits?: string[];
       description?: string;
     }>;
     overlay_version: number;
+    npcs?: Array<{ npc_id: string; name: string }>;
   };
   comms?: {
     channels: Array<{ id: string; label: string; frequency_or_address?: string }>;

@@ -18,9 +18,22 @@ interface RoomFloorNode {
 }
 
 interface DialogueChip {
+  entryId?: string;
   topic: string;
   minDisposition: "hostile" | "wary" | "neutral" | "friendly" | "trusted";
   reply: string;
+}
+
+interface LiveNpcEntry {
+  npc_id: string;
+  name: string;
+  disposition_tier: string;
+  topics: Array<{
+    entry_id: string;
+    topic_label: string;
+    min_disposition_tier: DialogueChip["minDisposition"];
+    default_response: string;
+  }>;
 }
 
 interface LinterFinding {
@@ -43,14 +56,17 @@ const MEANING_THEMES = ["Oath", "Relic", "Crypt", "Shadow", "Beacon"];
 
 export function WorldAndDirectorStudio({
   liveStudios,
+  readOnly = false,
   onStudioAction,
   onDirectorAction,
 }: {
   liveStudios?: SessionSnapshot["studios"] | null;
+  readOnly?: boolean;
   onStudioAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onDirectorAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
 } = {}) {
   const [subTab, setSubTab] = useState<string>("world_dungeon");
+  const [directorError, setDirectorError] = useState<string | null>(null);
 
   // World / Dungeon Graph + Copy-on-Write overlay state
   const [overlayEdits, setOverlayEdits] = useState(0);
@@ -80,8 +96,10 @@ export function WorldAndDirectorStudio({
   ]);
   const [newRoomName, setNewRoomName] = useState("");
   const [newRoomFloor, setNewRoomFloor] = useState("-2");
+  const [connectToRoomId, setConnectToRoomId] = useState("");
 
   // NPC & Deterministic Dialogue Broker state
+  const [liveNpcs, setLiveNpcs] = useState<LiveNpcEntry[]>([]);
   const [npcName, setNpcName] = useState("Archivist Shade");
   const [disposition, setDisposition] = useState<DialogueChip["minDisposition"]>("neutral");
   const [topics, setTopics] = useState<DialogueChip[]>([
@@ -121,16 +139,45 @@ export function WorldAndDirectorStudio({
         liveStudios.world_nodes.map((n, idx) => ({
           id: n.node_id,
           name: n.name,
-          floorIndex: idx === 0 ? 0 : idx,
-          zStratum: n.z_stratum || "Z0",
-          exits: [],
+          floorIndex: typeof n.floor_index === "number" ? n.floor_index : idx,
+          zStratum: n.z_stratum || n.world_z_stratum || "Z0",
+          exits: Array.isArray(n.exits) ? n.exits : [],
         })),
+      );
+      setConnectToRoomId((prev) =>
+        prev && liveStudios.world_nodes.some((n) => n.node_id === prev)
+          ? prev
+          : liveStudios.world_nodes[0].node_id,
       );
     }
   }, [liveStudios]);
 
+  useEffect(() => {
+    if (!onStudioAction || subTab !== "npc_dialogue") return;
+    void onStudioAction("dialogue_list_npcs", {})
+      .then((res) => {
+        const list = (res as { npcs?: LiveNpcEntry[] }).npcs;
+        if (!Array.isArray(list) || list.length === 0) return;
+        setLiveNpcs(list);
+        const activeNpc = list.find((n) => n.npc_id === npcName) ?? list[0];
+        setNpcName(activeNpc.npc_id);
+        setTopics(
+          activeNpc.topics.map((t) => ({
+            entryId: t.entry_id,
+            topic: t.topic_label,
+            minDisposition: t.min_disposition_tier,
+            reply: t.default_response,
+          })),
+        );
+      })
+      .catch(() => {
+        // ignore non-GM permission errors
+      });
+  }, [onStudioAction, subTab]);
+
   const roomNameId = useId();
   const roomFloorId = useId();
+  const roomConnectId = useId();
   const npcSelectId = useId();
   const dispSelectId = useId();
   const topicInputId = useId();
@@ -141,7 +188,38 @@ export function WorldAndDirectorStudio({
   const chaosId = useId();
   const seedId = useId();
 
-  function runOracle() {
+  async function runOracle() {
+    setDirectorError(null);
+    if (onDirectorAction) {
+      try {
+        const res = (await onDirectorAction("fate_oracle", {
+          question: oracleQuestion,
+          odds: oracleOdds,
+          chaos_factor: chaosFactor,
+          seed: String(oracleSeed),
+        })) as {
+          question?: string;
+          roll_d100?: number;
+          threshold_yes?: number;
+          verdict?: string;
+          complication_triggered?: boolean;
+          complication_focus?: string | null;
+        };
+        const comp = res.complication_triggered
+          ? ` [Complication: ${res.complication_focus ?? "random event"}]`
+          : "";
+        setOracleOutput(
+          `Q: "${res.question ?? oracleQuestion}" -> d100(${res.roll_d100 ?? "?"}) vs ${
+            res.threshold_yes ?? "?"
+          }: ${res.verdict ?? "unknown"}${comp}`,
+        );
+      } catch (err) {
+        setDirectorError(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+
+    // Offline preview fallback when disconnected
     const roll = ((oracleSeed * 29 + chaosFactor * 7) % 100) + 1;
     const thresholdBonus = oracleOdds === "very_likely" ? 75 : oracleOdds === "likely" ? 65 : 50;
     const yesLimit = Math.min(95, thresholdBonus + (chaosFactor - 5) * 5);
@@ -159,28 +237,102 @@ export function WorldAndDirectorStudio({
         doubles ? " [Random Complication Triggered!]" : ""
       }`,
     );
-    if (onDirectorAction) {
-      void onDirectorAction("fate_oracle", {
-        question: oracleQuestion,
-        odds: oracleOdds,
-        chaos_factor: chaosFactor,
-      });
-    }
   }
 
-  function rollMeaning() {
+  async function rollMeaning() {
+    setDirectorError(null);
+    if (onDirectorAction) {
+      try {
+        const res = (await onDirectorAction("meaning_table", {
+          seed: String(oracleSeed),
+        })) as {
+          action?: string;
+          theme?: string;
+          descriptor?: string;
+          focus?: string;
+        };
+        setMeaningOutput(
+          `Meaning Oracle: ${res.action ?? ""} + ${res.theme ?? ""}${
+            res.descriptor ? ` (${res.descriptor} · ${res.focus ?? ""})` : ""
+          }`,
+        );
+      } catch (err) {
+        setDirectorError(err instanceof Error ? err.message : String(err));
+      }
+      return;
+    }
+
     const action = MEANING_ACTIONS[oracleSeed % MEANING_ACTIONS.length];
     const theme = MEANING_THEMES[(oracleSeed + chaosFactor) % MEANING_THEMES.length];
     setMeaningOutput(`Meaning Oracle: ${action} + ${theme}`);
-    if (onDirectorAction) {
-      void onDirectorAction("meaning_table", {});
-    }
   }
 
-  function runConsistencyLinter() {
+  async function runConsistencyLinter() {
+    setDirectorError(null);
     if (onDirectorAction) {
-      void onDirectorAction("run_linter", {});
+      try {
+        const res = (await onDirectorAction("run_linter", {})) as {
+          ruleset_diagnostics?: Array<{ code: string; severity: string; message: string }>;
+          world_issues?: Array<{ code?: string; severity?: string; message: string }>;
+          floor_issues?: Array<{ code?: string; severity?: string; message: string }>;
+          clue_issues?: Array<{ code?: string; severity?: string; message: string }>;
+        };
+        const list: LinterFinding[] = [];
+        for (const d of res.ruleset_diagnostics ?? []) {
+          list.push({
+            id: `rs_${list.length}`,
+            code: d.code || "LINT-RULESET-VM",
+            severity: d.severity === "error" ? "error" : "warning",
+            message: d.message,
+          });
+        }
+        if ((res.ruleset_diagnostics ?? []).length === 0) {
+          list.push({
+            id: "rs_pass",
+            code: "LINT-RULESET-VM",
+            severity: "pass",
+            message: "Ruleset VM schema verified (0 diagnostics).",
+          });
+        }
+        for (const w of res.world_issues ?? []) {
+          list.push({
+            id: `world_${list.length}`,
+            code: w.code || "LINT-WORLD",
+            severity: w.severity === "error" ? "error" : "warning",
+            message: w.message,
+          });
+        }
+        for (const f of res.floor_issues ?? []) {
+          list.push({
+            id: `floor_${list.length}`,
+            code: f.code || "LINT-FLOOR-STRATUM",
+            severity: f.severity === "error" ? "error" : "warning",
+            message: f.message,
+          });
+        }
+        for (const c of res.clue_issues ?? []) {
+          list.push({
+            id: `clue_${list.length}`,
+            code: c.code || "LINT-3CLUE-MATRIX",
+            severity: c.severity === "error" ? "error" : "warning",
+            message: c.message,
+          });
+        }
+        if ((res.world_issues ?? []).length === 0 && (res.floor_issues ?? []).length === 0) {
+          list.push({
+            id: "world_pass",
+            code: "LINT-WORLD-TOPOLOGY",
+            severity: "pass",
+            message: `Verified ${rooms.length} world node(s) and multi-floor topology (0 errors).`,
+          });
+        }
+        setFindings(list);
+      } catch (err) {
+        setDirectorError(err instanceof Error ? err.message : String(err));
+      }
+      return;
     }
+
     const exitErrors: LinterFinding[] = [];
     for (const room of rooms) {
       if (room.exits.length === 0) {
@@ -203,13 +355,13 @@ export function WorldAndDirectorStudio({
         id: "lint_clue_ok",
         code: "LINT-3CLUE-MATRIX",
         severity: "pass",
-        message: "Mystery clues satisfy 3-Clue redundancy across Sunken Crypt objectives.",
+        message: "Mystery clues satisfy 3-Clue redundancy across scenario objectives.",
       },
       {
         id: "lint_floor_ok",
         code: "LINT-FLOOR-STRATUM",
         severity: "pass",
-        message: `All ${rooms.length} dungeon floor nodes preserve Z-1 Subterranean macro stratum.`,
+        message: `All ${rooms.length} dungeon floor nodes preserve consistent strata.`,
       },
     ];
     setFindings([...baseResults, ...exitErrors]);
@@ -220,6 +372,11 @@ export function WorldAndDirectorStudio({
       className="studio-grid"
       aria-label="Unified World, Dungeon, NPC, Dialogue, Oracle and Linter Studio"
     >
+      {directorError && (
+        <p role="alert" className="panel">
+          {directorError}
+        </p>
+      )}
       <AccessibleTabs
         label="World and Director Studio"
         tabs={WORLD_SUBTABS}
@@ -236,11 +393,25 @@ export function WorldAndDirectorStudio({
                   <button
                     type="button"
                     className="btn btn-secondary"
-                    onClick={() => {
-                      setBakedMessage(`Baked ${overlayEdits} overlay edit(s) to .rpgworld base.`);
-                      setOverlayEdits(0);
+                    disabled={readOnly}
+                    onClick={async () => {
+                      setDirectorError(null);
                       if (onStudioAction) {
-                        void onStudioAction("bake_world_overlay", {});
+                        try {
+                          const res = (await onStudioAction("bake_world_overlay", {})) as {
+                            world_hash?: string;
+                            overlay_version?: number;
+                          };
+                          setOverlayEdits(res.overlay_version ?? 0);
+                          setBakedMessage(
+                            `Baked world overlay (hash ${(res.world_hash ?? "").slice(0, 12)}...).`,
+                          );
+                        } catch (err) {
+                          setDirectorError(err instanceof Error ? err.message : String(err));
+                        }
+                      } else {
+                        setBakedMessage(`Baked ${overlayEdits} overlay edit(s) to .rpgworld base.`);
+                        setOverlayEdits(0);
                       }
                     }}
                   >
@@ -267,6 +438,7 @@ export function WorldAndDirectorStudio({
                     <input
                       id={roomNameId}
                       type="text"
+                      disabled={readOnly}
                       value={newRoomName}
                       onChange={(e) => setNewRoomName(e.target.value)}
                     />
@@ -276,33 +448,66 @@ export function WorldAndDirectorStudio({
                     <input
                       id={roomFloorId}
                       type="number"
+                      disabled={readOnly}
                       value={newRoomFloor}
                       onChange={(e) => setNewRoomFloor(e.target.value)}
                     />
                   </div>
+                  {onStudioAction && rooms.length > 0 && (
+                    <div className="control-inline">
+                      <label htmlFor={roomConnectId}>Connect To</label>
+                      <select
+                        id={roomConnectId}
+                        disabled={readOnly}
+                        value={connectToRoomId}
+                        onChange={(e) => setConnectToRoomId(e.target.value)}
+                      >
+                        <option value="">None (Isolated)</option>
+                        {rooms.map((rm) => (
+                          <option key={rm.id} value={rm.id}>
+                            {rm.name} ({rm.id})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => {
+                    disabled={readOnly}
+                    onClick={async () => {
                       if (!newRoomName.trim()) return;
                       const id = newRoomName.trim().toLowerCase().replace(/\s+/g, "_");
+                      const flr = Number(newRoomFloor) || 0;
+                      const linked = connectToRoomId || (onStudioAction ? "" : "sunken_vestibule");
+                      if (onStudioAction) {
+                        try {
+                          const res = (await onStudioAction("add_world_room", {
+                            node_id: id,
+                            name: newRoomName.trim(),
+                            floor_index: flr,
+                            connect_to_node_id: linked || undefined,
+                          })) as { overlay_version?: number };
+                          if (typeof res.overlay_version === "number") {
+                            setOverlayEdits(res.overlay_version);
+                          }
+                        } catch (err) {
+                          setDirectorError(err instanceof Error ? err.message : String(err));
+                          return;
+                        }
+                      } else {
+                        setOverlayEdits((n) => n + 1);
+                      }
                       setRooms((prev) => [
                         ...prev,
                         {
                           id,
                           name: newRoomName.trim(),
-                          floorIndex: Number(newRoomFloor) || 0,
-                          zStratum: "Z-1 Subterranean",
-                          exits: ["sunken_vestibule"],
+                          floorIndex: flr,
+                          zStratum: flr >= 0 ? "z0_surface" : "z_minus_1_subterranean",
+                          exits: linked ? [linked] : [],
                         },
                       ]);
-                      setOverlayEdits((n) => n + 1);
-                      if (onStudioAction) {
-                        void onStudioAction("add_world_room", {
-                          node_id: id,
-                          name: newRoomName.trim(),
-                        });
-                      }
                       setNewRoomName("");
                     }}
                   >
@@ -322,10 +527,34 @@ export function WorldAndDirectorStudio({
                     <select
                       id={npcSelectId}
                       value={npcName}
-                      onChange={(e) => setNpcName(e.target.value)}
+                      onChange={(e) => {
+                        const val = e.target.value;
+                        setNpcName(val);
+                        const found = liveNpcs.find((n) => n.npc_id === val);
+                        if (found) {
+                          setTopics(
+                            found.topics.map((t) => ({
+                              entryId: t.entry_id,
+                              topic: t.topic_label,
+                              minDisposition: t.min_disposition_tier,
+                              reply: t.default_response,
+                            })),
+                          );
+                        }
+                      }}
                     >
-                      <option value="Archivist Shade">Archivist Shade</option>
-                      <option value="Vane">Vane (Companion)</option>
+                      {liveNpcs.length > 0 ? (
+                        liveNpcs.map((n) => (
+                          <option key={n.npc_id} value={n.npc_id}>
+                            {n.name} ({n.disposition_tier})
+                          </option>
+                        ))
+                      ) : (
+                        <>
+                          <option value="Archivist Shade">Archivist Shade</option>
+                          <option value="Vane">Vane (Companion)</option>
+                        </>
+                      )}
                     </select>
                   </div>
                   <div className="control-inline">
@@ -358,13 +587,28 @@ export function WorldAndDirectorStudio({
                         <button
                           type="button"
                           className="btn btn-secondary"
-                          onClick={() =>
+                          onClick={async () => {
+                            if (onStudioAction && chip.entryId) {
+                              try {
+                                const res = (await onStudioAction("dialogue_preview", {
+                                  npc_id: npcName,
+                                  entry_id: chip.entryId,
+                                  disposition,
+                                })) as { npc_name?: string; reply_text?: string };
+                                setDialoguePreview(
+                                  `${res.npc_name ?? npcName}: "${res.reply_text ?? ""}"`,
+                                );
+                              } catch (err) {
+                                setDirectorError(err instanceof Error ? err.message : String(err));
+                              }
+                              return;
+                            }
                             setDialoguePreview(
                               unlocked
                                 ? `${npcName}: "${chip.reply}"`
                                 : `${npcName} stays guarded (requires ${chip.minDisposition} disposition).`,
-                            )
-                          }
+                            );
+                          }}
                         >
                           Preview Topic ({chip.topic})
                         </button>
@@ -385,6 +629,7 @@ export function WorldAndDirectorStudio({
                     <input
                       id={topicInputId}
                       type="text"
+                      disabled={readOnly}
                       value={newTopic}
                       onChange={(e) => setNewTopic(e.target.value)}
                     />
@@ -394,6 +639,7 @@ export function WorldAndDirectorStudio({
                     <input
                       id={replyInputId}
                       type="text"
+                      disabled={readOnly}
                       value={newReply}
                       onChange={(e) => setNewReply(e.target.value)}
                     />
@@ -402,6 +648,7 @@ export function WorldAndDirectorStudio({
                     <label htmlFor={minDispId}>Min Disposition</label>
                     <select
                       id={minDispId}
+                      disabled={readOnly}
                       value={newMinDisp}
                       onChange={(e) =>
                         setNewMinDisp(e.target.value as DialogueChip["minDisposition"])
@@ -415,11 +662,28 @@ export function WorldAndDirectorStudio({
                   <button
                     type="button"
                     className="btn btn-primary"
-                    onClick={() => {
+                    disabled={readOnly}
+                    onClick={async () => {
                       if (!newTopic.trim() || !newReply.trim()) return;
+                      let createdEntryId: string | undefined;
+                      if (onStudioAction && liveNpcs.length > 0) {
+                        try {
+                          const res = (await onStudioAction("dialogue_add_topic", {
+                            npc_id: npcName,
+                            topic_label: newTopic.trim(),
+                            default_response: newReply.trim(),
+                            min_disposition_tier: newMinDisp,
+                          })) as { entry?: { entry_id?: string } };
+                          createdEntryId = res.entry?.entry_id;
+                        } catch (err) {
+                          setDirectorError(err instanceof Error ? err.message : String(err));
+                          return;
+                        }
+                      }
                       setTopics((prev) => [
                         ...prev,
                         {
+                          entryId: createdEntryId,
                           topic: newTopic.trim(),
                           reply: newReply.trim(),
                           minDisposition: newMinDisp,
@@ -445,6 +709,7 @@ export function WorldAndDirectorStudio({
                     <input
                       id={questionId}
                       type="text"
+                      disabled={readOnly}
                       value={oracleQuestion}
                       onChange={(e) => setOracleQuestion(e.target.value)}
                     />
@@ -453,6 +718,7 @@ export function WorldAndDirectorStudio({
                     <label htmlFor={oddsId}>Odds</label>
                     <select
                       id={oddsId}
+                      disabled={readOnly}
                       value={oracleOdds}
                       onChange={(e) => setOracleOdds(e.target.value)}
                     >
@@ -468,6 +734,7 @@ export function WorldAndDirectorStudio({
                       type="number"
                       min={1}
                       max={9}
+                      disabled={readOnly}
                       value={chaosFactor}
                       onChange={(e) =>
                         setChaosFactor(Math.max(1, Math.min(9, Number(e.target.value) || 5)))
@@ -479,20 +746,32 @@ export function WorldAndDirectorStudio({
                     <input
                       id={seedId}
                       type="number"
+                      disabled={readOnly}
                       value={oracleSeed}
                       onChange={(e) => setOracleSeed(Number(e.target.value) || 1)}
                     />
                   </div>
-                  <button type="button" className="btn btn-primary" onClick={runOracle}>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={readOnly}
+                    onClick={() => void runOracle()}
+                  >
                     Roll Fate Oracle
                   </button>
-                  <button type="button" className="btn btn-secondary" onClick={rollMeaning}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={readOnly}
+                    onClick={() => void rollMeaning()}
+                  >
                     Roll Meaning Table
                   </button>
                   <button
                     type="button"
                     className="btn btn-secondary"
                     aria-pressed={autoExecuteHints}
+                    disabled={readOnly}
                     onClick={() => setAutoExecuteHints((v) => !v)}
                   >
                     Co-GM Auto-Execute
@@ -516,7 +795,12 @@ export function WorldAndDirectorStudio({
           return (
             <div className="drawer-section">
               <div className="mud-toolbar-row">
-                <button type="button" className="btn btn-primary" onClick={runConsistencyLinter}>
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  disabled={readOnly}
+                  onClick={() => void runConsistencyLinter()}
+                >
                   Run Consistency Linter
                 </button>
               </div>

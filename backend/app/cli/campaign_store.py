@@ -25,6 +25,7 @@ from app.cli.models import (
 )
 from app.cli.mud_session import MudSessionEngine
 from app.cli.session_runtime import SessionRuntime
+from app.cli.studio_service import RulesetStudioService
 from app.ingestion import import_ruleset_data, import_ruleset_file, lint_ruleset_schema
 from app.multiplayer import (
     ConnectionTier,
@@ -147,6 +148,7 @@ class HeadlessLibraryStore:
         self._lobby_seq = 0
         self._seats_file = self.config_dir / "seats.json"
         self._ensure_default_host_seat()
+        self.studio_service = RulesetStudioService(self)
 
     def _ensure_default_host_seat(self) -> None:
         if not self._seats_file.is_file():

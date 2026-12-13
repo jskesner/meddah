@@ -251,6 +251,61 @@ def dispatch_rpc_method(
     if method == "ruleset.validate":
         return store.validate_ruleset(str(args["path"]))
 
+    gm_studio_methods = {
+        "ruleset.get",
+        "ruleset.save",
+        "ruleset.wizard",
+        "ruleset.ingest_document",
+        "ruleset.ingest_url",
+        "ruleset.workbench_get",
+        "ruleset.workbench_review",
+        "ruleset.workbench_bulk_accept",
+        "ruleset.workbench_preview",
+        "ruleset.workbench_commit",
+        "ruleset.evaluate_formula",
+        "ruleset.simulate_balance",
+    }
+    if method in gm_studio_methods:
+        if seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
+        if method == "ruleset.get":
+            return store.studio_service.get_ruleset(str(args["ruleset_id"]))
+        if method == "ruleset.save":
+            raw_rs = args.get("ruleset")
+            if not isinstance(raw_rs, Mapping):
+                raise ValueError("Missing 'ruleset' mapping payload.")
+            return store.studio_service.save_ruleset(cast(Mapping[str, object], raw_rs))
+        if method == "ruleset.wizard":
+            return store.studio_service.run_wizard(args)
+        if method == "ruleset.ingest_document":
+            return store.studio_service.ingest_document(args)
+        if method == "ruleset.ingest_url":
+            return store.studio_service.ingest_url(args)
+        if method == "ruleset.workbench_get":
+            return store.studio_service.workbench_get(str(args["job_id"]))
+        if method == "ruleset.workbench_review":
+            return store.studio_service.workbench_review(args)
+        if method == "ruleset.workbench_bulk_accept":
+            return store.studio_service.workbench_bulk_accept(args)
+        if method == "ruleset.workbench_preview":
+            return store.studio_service.workbench_preview(args)
+        if method == "ruleset.workbench_commit":
+            return store.studio_service.workbench_commit(args)
+        if method == "ruleset.evaluate_formula":
+            rs_id = str(args.get("ruleset_id") or "").strip()
+            if rs_id:
+                target_rs, _ = store.load_ruleset(rs_id)
+                return store.studio_service.evaluate_formula_sandbox(target_rs, args)
+            rt = store.ensure_active_runtime()
+            return rt.handle_studio_action("evaluate_formula", args, seat_role=seat_role)
+        if method == "ruleset.simulate_balance":
+            rs_id = str(args.get("ruleset_id") or "").strip()
+            if rs_id:
+                target_rs, _ = store.load_ruleset(rs_id)
+                return store.studio_service.simulate_balance(target_rs, args)
+            rt = store.ensure_active_runtime()
+            return rt.handle_studio_action("simulate_balance", args, seat_role=seat_role)
+
     if method == "admin.rotate_token":
         return {"admin_token": store.rotate_admin_token()}
 
@@ -300,6 +355,8 @@ def dispatch_rpc_method(
         return rt.build_snapshot(seat=m_seat, policy=store.lobby.policy, spectator_buffer=buf)
 
     if method == "vtt.action":
+        if seat_role == "spectator":
+            raise PermissionError("Spectator seats are read-only.")
         rt = store.ensure_active_runtime()
         m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
         is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
@@ -313,6 +370,8 @@ def dispatch_rpc_method(
         )
 
     if method == "sheet.action":
+        if seat_role == "spectator":
+            raise PermissionError("Spectator seats are read-only.")
         rt = store.ensure_active_runtime()
         out = rt.handle_sheet_action(
             str(args["action"]),
@@ -359,6 +418,8 @@ def dispatch_rpc_method(
         return store.session_status().model_dump(mode="json")
 
     if method == "mud.command":
+        if seat_role == "spectator":
+            raise PermissionError("Spectator seats are read-only.")
         eng = store.active_engine
         if eng is None:
             cid = str(args["campaign_id"]) if args.get("campaign_id") else None
@@ -499,7 +560,7 @@ class MeddahHeadlessServer:
                     "host": "host",
                     "gm": "gm",
                     "co_gm": "co_gm",
-                    "host_player": "player",
+                    "host_player": "host_player",
                     "player": "player",
                     "spectator": "spectator",
                 }

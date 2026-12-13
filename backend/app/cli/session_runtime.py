@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import dataclasses
 import json
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -36,12 +37,16 @@ from app.agents import (
     roll_meaning_table,
     score_tactical_actions,
 )
-from app.agents.contracts import OracleOdds, StuntOutcomeKind
+from app.agents.contracts import DispositionTier, OracleOdds, StuntOutcomeKind
+from app.agents.deterministic_dialogue_broker import disposition_tier_for_score
 from app.agents.quest_director import ClueSourceSpec, MysteryRevelationSpec
 from app.cli.models import MudTurnResult
 from app.cli.mud_session import MudSessionEngine
 from app.ingestion import (
+    CompendiumCategory,
+    CompendiumEntry,
     CompendiumIndex,
+    SourceCitation,
     analyze_resolution_probabilities,
     ingest_document_deterministically,
     lint_ruleset_schema,
@@ -49,6 +54,7 @@ from app.ingestion import (
     run_deterministic_probes,
     run_deterministic_system_wizard,
     run_monte_carlo_simulation,
+    run_ruleset_schema_probes,
 )
 from app.ingestion.ai_architect import SystemWizardConfig
 from app.media import (
@@ -98,6 +104,8 @@ from app.ruleset_vm import (
     EntityState,
     LevelTierGrant,
     LevelUpParadigmSpec,
+    PropertyBlock,
+    RandomizerSpec,
     ReactionWindowState,
     RulesetSchema,
     ScalarValue,
@@ -110,12 +118,15 @@ from app.ruleset_vm import (
     check_tier_up_eligible,
     compute_entity_view,
     don_disguise_preset,
+    evaluate_formula,
+    explain_ast_deterministically,
     is_pillar_active,
     list_available_forms,
     list_disguise_presets,
     open_reaction_window,
     propose_time_skip,
     resolve_perceived_identity,
+    resolve_randomizer,
     revert_form,
     save_disguise_preset,
     schedule_concurrent_activity,
@@ -344,6 +355,9 @@ class SessionRuntime:
 
         # Layer 3 VTT spatial maps
         self._room_maps: dict[str, SpatialSceneMap] = {}
+        self._node_floors: dict[str, int] = {
+            rm.room_id: rm.floor_index for rm in engine.rooms.values()
+        }
         self._aoe_results: dict[str, object] | None = None
         self._log_counter = 0
         self._oracle_counter = 0
@@ -876,8 +890,9 @@ class SessionRuntime:
                 seed=self.engine.campaign.scene_seed,
             )
         )
+        world_now = self.world_overlay.materialize_world()
         chronology = evaluate_chronology(
-            self.world_overlay.materialize_world(),
+            world_now,
             self.engine.state.elapsed_world_seconds,
             high_contrast_mode=self.accessibility.high_contrast,
         )
@@ -903,6 +918,95 @@ class SessionRuntime:
             ai_provider_configured=(self.ai_provider != "none"),
         )
         inv = self.engine.state.entity_inventories.get(self.engine.active_entity_id)
+
+        vtt_scene_map = updated_map.model_dump(mode="json")
+        if not is_gm_view:
+            visible_eids = {
+                ev.entity_id
+                for ev in filtered_view.entities
+                if ev.visible or ev.is_player_controlled
+            }
+            vtt_scene_map["annotations"] = [a.model_dump(mode="json") for a in filtered_annotations]
+            raw_tokens = vtt_scene_map.get("tokens")
+            if isinstance(raw_tokens, dict):
+                vtt_scene_map["tokens"] = {k: v for k, v in raw_tokens.items() if k in visible_eids}
+            vtt_scene_map["explored_by_seat"] = {
+                seat.seat_id: list(updated_map.explored_by_seat.get(seat.seat_id, ()))
+            }
+
+        exits_by_node: dict[str, list[str]] = {}
+        for edge in world_now.edges.values():
+            exits_by_node.setdefault(edge.from_node_id, []).append(edge.to_node_id)
+
+        if is_gm_view:
+            quests_payload: dict[str, object] = {
+                "stages": [s.model_dump(mode="json") for s in self.engine.adventure.quest_stages],
+                "completed_stages": sorted(self.engine.completed_stages),
+                "clocks": dict(self.engine.state.clocks),
+                "deeds_count": len(self.deed_ledger.query_deeds(limit=100)),
+            }
+            studios_payload: dict[str, object] = {
+                "gm_access": True,
+                "ruleset_id": self.engine.ruleset.manifest.package_id,
+                "ruleset_name": self.engine.ruleset.manifest.name,
+                "compendium_count": self.compendium_index.count(),
+                "custom_commands_count": len(self.command_registry.commands),
+                "custom_emotes_count": len(self.command_registry.emotes),
+                "custom_commands": [
+                    c.model_dump(mode="json") for c in self.command_registry.commands.values()
+                ],
+                "custom_emotes": [
+                    e.model_dump(mode="json") for e in self.command_registry.emotes.values()
+                ],
+                "world_nodes": [
+                    {
+                        **n.model_dump(mode="json"),
+                        "floor_index": self._node_floors.get(n.node_id, 0),
+                        "exits": exits_by_node.get(n.node_id, []),
+                    }
+                    for n in world_now.nodes.values()
+                ],
+                "overlay_version": self.world_overlay.overlay.overlay_version,
+                "npcs": [
+                    {"npc_id": npc.entity_id, "name": npc.name}
+                    for npc in self.engine.adventure.npcs
+                ],
+            }
+        else:
+            visible_stages: list[dict[str, object]] = []
+            active_added = False
+            for stage in self.engine.adventure.quest_stages:
+                is_done = stage.stage_id in self.engine.completed_stages
+                if not is_done and active_added:
+                    continue
+                if not is_done:
+                    active_added = True
+                visible_stages.append(
+                    {
+                        "stage_id": stage.stage_id,
+                        "title": stage.title,
+                        "objective": stage.objective,
+                        "hint": stage.hint,
+                        "completion_narrative": stage.completion_narrative if is_done else "",
+                    }
+                )
+            quests_payload = {
+                "stages": visible_stages,
+                "completed_stages": sorted(self.engine.completed_stages),
+                "clocks": dict(self.engine.state.clocks),
+                "deeds_count": len(self.deed_ledger.query_deeds(limit=100)),
+            }
+            studios_payload = {
+                "gm_access": False,
+                "ruleset_id": self.engine.ruleset.manifest.package_id,
+                "ruleset_name": self.engine.ruleset.manifest.name,
+                "compendium_count": self.compendium_index.count(),
+                "custom_commands_count": len(self.command_registry.commands),
+                "custom_emotes_count": len(self.command_registry.emotes),
+                "world_nodes": [],
+                "overlay_version": 0,
+                "npcs": [],
+            }
 
         return {
             "campaign": {
@@ -935,7 +1039,7 @@ class SessionRuntime:
                 ),
             },
             "vtt": {
-                "scene_map": updated_map.model_dump(mode="json"),
+                "scene_map": vtt_scene_map,
                 "fow_states": fow_grid,
                 "annotations": [a.model_dump(mode="json") for a in filtered_annotations],
                 "aoe_preview": self._aoe_results,
@@ -982,12 +1086,7 @@ class SessionRuntime:
                 "journals": [j.model_dump(mode="json") for j in journals],
                 "codex": [c.model_dump(mode="json") for c in codex],
             },
-            "quests": {
-                "stages": [s.model_dump(mode="json") for s in self.engine.adventure.quest_stages],
-                "completed_stages": sorted(self.engine.completed_stages),
-                "clocks": dict(self.engine.state.clocks),
-                "deeds_count": len(self.deed_ledger.query_deeds(limit=100)),
-            },
+            "quests": quests_payload,
             "safety": {
                 **self.safety_pipeline.export_public_status(),
                 "accessibility": self.accessibility.model_dump(mode="json"),
@@ -997,18 +1096,7 @@ class SessionRuntime:
                 "gpu_plan": gpu_plan.model_dump(mode="json"),
                 "audio_cue": self.last_audio_cue.model_dump(mode="json"),
             },
-            "studios": {
-                "ruleset_id": self.engine.ruleset.manifest.package_id,
-                "ruleset_name": self.engine.ruleset.manifest.name,
-                "compendium_count": self.compendium_index.count(),
-                "custom_commands_count": len(self.command_registry.commands),
-                "custom_emotes_count": len(self.command_registry.emotes),
-                "world_nodes": [
-                    n.model_dump(mode="json")
-                    for n in self.world_overlay.materialize_world().nodes.values()
-                ],
-                "overlay_version": self.world_overlay.overlay.overlay_version,
-            },
+            "studios": studios_payload,
             "comms": {
                 "channels": [
                     {
@@ -1506,6 +1594,12 @@ class SessionRuntime:
         seat_role: SeatRole,
     ) -> dict[str, object]:
         """Run Solo Oracle, Meaning Table, Stunts, Deeds, Recap, Linter & Time-Skip controls."""
+        read_only_actions = {"query_deeds", "session_recap"}
+        if seat_role == "spectator" and action not in read_only_actions:
+            raise PermissionError("Spectator seats are read-only.")
+        gm_only_actions = {"fate_oracle", "meaning_table", "run_linter", "tick_ambient"}
+        if action in gm_only_actions and seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError(f"Director action '{action}' requires Host/GM/Co-GM permission.")
         if action == "fate_oracle":
             self._oracle_counter += 1
             odds_raw = str(params.get("odds", "fifty_fifty"))
@@ -1774,15 +1868,42 @@ class SessionRuntime:
 
         if action == "add_world_room":
             nid = str(params["node_id"]).strip()
+            floor_idx = _int_val(params.get("floor_index"), 0)
+            self._node_floors[nid] = floor_idx
             node = WorldNode(
                 node_id=nid,
                 name=str(params.get("name", nid)),
                 scale=4,
+                world_z_stratum="z0_surface" if floor_idx >= 0 else "z_minus_1_subterranean",
                 description=str(params.get("description", "Newly forged chamber.")),
                 provenance="gm_edit",
             )
             ov = self.world_overlay.upsert_node(node)
-            return {"node_id": nid, "overlay_version": ov.overlay_version}
+            connect_to = str(params.get("connect_to_node_id") or "").strip()
+            dir_label = str(params.get("direction_label") or "passage").strip() or "passage"
+            world_now = self.world_overlay.materialize_world()
+            if connect_to and connect_to in world_now.nodes:
+                ov = self.world_overlay.upsert_edge(
+                    WorldEdge(
+                        edge_id=f"edge_{nid}_to_{connect_to}",
+                        from_node_id=nid,
+                        to_node_id=connect_to,
+                        direction_label=dir_label,
+                    )
+                )
+                ov = self.world_overlay.upsert_edge(
+                    WorldEdge(
+                        edge_id=f"edge_{connect_to}_to_{nid}",
+                        from_node_id=connect_to,
+                        to_node_id=nid,
+                        direction_label=dir_label,
+                    )
+                )
+            return {
+                "node_id": nid,
+                "floor_index": floor_idx,
+                "overlay_version": ov.overlay_version,
+            }
 
         if action == "bake_world_overlay":
             base, ov = self.world_overlay.bake_to_base_template()
@@ -1793,16 +1914,283 @@ class SessionRuntime:
             }
 
         if action == "simulate_balance":
-            first_mech = next(iter(self.engine.ruleset.resolutions.values()), None)
+            available = sorted(self.engine.ruleset.resolutions)
+            req_mech = str(params.get("mech_id") or "").strip()
+            target_mech = (
+                req_mech
+                if req_mech in self.engine.ruleset.resolutions
+                else (available[0] if available else "")
+            )
             prob = (
                 analyze_resolution_probabilities(
                     self.engine.ruleset,
-                    first_mech.mech_id,
+                    target_mech,
                 ).model_dump(mode="json")
-                if first_mech is not None
+                if target_mech
                 else None
             )
-            return {"probability_curve": prob}
+            lint_report = lint_ruleset_schema(self.engine.ruleset)
+            return {
+                "mech_id": target_mech or None,
+                "available_mechanisms": available,
+                "probability_curve": prob,
+                "lint_report": lint_report.model_dump(mode="json"),
+            }
+
+        if action == "get_ruleset":
+            rs = self.engine.ruleset
+            return {
+                "ruleset": rs.model_dump(mode="json"),
+                "ruleset_hash": rs.content_hash(),
+                "graph_errors": list(rs.validate_graph()),
+                "lint_report": lint_ruleset_schema(rs).model_dump(mode="json"),
+                "probes": [p.model_dump(mode="json") for p in run_ruleset_schema_probes(rs)],
+            }
+
+        if action == "update_ruleset_property":
+            prop_id = str(params["prop_id"]).strip()
+            label = str(params.get("label") or prop_id).strip()
+            val_kind = str(params.get("value_kind") or "int")
+            if val_kind not in {"int", "float", "bool", "str", "step_die"}:
+                val_kind = "int"
+            raw_default = params.get("default_value", 0)
+            default_val: ScalarValue = (
+                raw_default
+                if isinstance(raw_default, (int, float, bool, str))
+                else str(raw_default)
+            )
+            formula_raw = params.get("formula")
+            formula_val = (
+                str(formula_raw).strip()
+                if isinstance(formula_raw, str) and formula_raw.strip()
+                else None
+            )
+            prop_block = PropertyBlock(
+                prop_id=prop_id,
+                label=label,
+                value_kind=cast(Literal["int", "float", "bool", "str", "step_die"], val_kind),
+                default_value=default_val,
+                formula=formula_val,
+                category=str(params.get("category") or "core"),
+            )
+            next_props = dict(self.engine.ruleset.properties)
+            next_props[prop_id] = prop_block
+            updated_rs = self.engine.ruleset.model_copy(update={"properties": next_props})
+            errs = updated_rs.validate_graph()
+            if errs:
+                raise ValueError("; ".join(errs))
+            self.engine.ruleset = updated_rs
+            (self.campaign_dir / "ruleset.json").write_text(
+                updated_rs.model_dump_json(indent=2),
+                encoding="utf-8",
+            )
+            return {
+                "ruleset": updated_rs.model_dump(mode="json"),
+                "ruleset_hash": updated_rs.content_hash(),
+                "lint_report": lint_ruleset_schema(updated_rs).model_dump(mode="json"),
+            }
+
+        if action == "evaluate_formula":
+            formula = str(params.get("formula") or "0").strip() or "0"
+            seed = str(params.get("seed") or "42").strip() or "42"
+            ent = self.engine.state.entities[self.engine.active_entity_id]
+            view = compute_entity_view(self.engine.ruleset, ent)
+            eval_scope: dict[str, object] = {"@self": view.to_eval_context()}
+            val = evaluate_formula(formula, eval_scope)
+            expl = explain_ast_deterministically(formula, eval_scope)
+            roll_payload: dict[str, object] | None = None
+            mech_id = str(params.get("resolution_id") or "").strip()
+            dice_expr = str(params.get("dice_formula") or "").strip()
+            rng = DeterministicRngStream(seed=seed, stream_name="studio_sandbox")
+            if mech_id and mech_id in self.engine.ruleset.resolutions:
+                mech = self.engine.ruleset.resolutions[mech_id]
+                mod_val = evaluate_formula(mech.modifier_formula, eval_scope)
+                tgt_val = (
+                    evaluate_formula(mech.target_formula, eval_scope)
+                    if mech.target_formula is not None
+                    else None
+                )
+                mod_num = float(mod_val) if isinstance(mod_val, (int, float)) else 0.0
+                tgt_num = float(tgt_val) if isinstance(tgt_val, (int, float)) else None
+                roll_res, _ = resolve_randomizer(
+                    mech.randomizer,
+                    rng,
+                    eval_scope,
+                    deck_specs=self.engine.ruleset.decks,
+                    modifier_value=mod_num,
+                    target_value=tgt_num,
+                    tiers=mech.tiers,
+                )
+                roll_payload = roll_res.model_dump(mode="json")
+            elif dice_expr:
+                roll_res, _ = resolve_randomizer(
+                    RandomizerSpec(kind="dice_formula", formula=dice_expr),
+                    rng,
+                    eval_scope,
+                    modifier_value=float(val) if isinstance(val, (int, float)) else 0.0,
+                )
+                roll_payload = roll_res.model_dump(mode="json")
+            return {
+                "formula": formula,
+                "value": val,
+                "explanation": dataclasses.asdict(expl),
+                "roll_result": roll_payload,
+            }
+
+        if action == "compendium_search":
+            query = str(params.get("query") or "").strip()
+            cat_raw = str(params.get("category") or "").strip()
+            valid_cats = {"action", "item", "creature", "condition", "rule_note", "form", "table"}
+            category: CompendiumCategory | None = (
+                cast(CompendiumCategory, cat_raw) if cat_raw in valid_cats else None
+            )
+            limit = max(1, min(_int_val(params.get("limit"), 25), 100))
+            if query:
+                hits = self.compendium_index.search(query, category=category, limit=limit)
+                entries_payload = [
+                    {**h.entry.model_dump(mode="json"), "snippet": h.snippet} for h in hits
+                ]
+            else:
+                listed = self.compendium_index.list_entries(category=category, limit=limit)
+                entries_payload = [e.model_dump(mode="json") for e in listed]
+            return {
+                "entries": entries_payload,
+                "total_count": self.compendium_index.count(),
+            }
+
+        if action == "compendium_upsert":
+            eid = str(params.get("entry_id") or "").strip() or (
+                f"comp_{self.compendium_index.count() + 1}"
+            )
+            cat_raw = str(params.get("category") or "rule_note").strip()
+            valid_cats = {"action", "item", "creature", "condition", "rule_note", "form", "table"}
+            cat: CompendiumCategory = (
+                cast(CompendiumCategory, cat_raw) if cat_raw in valid_cats else "rule_note"
+            )
+            title = str(params.get("title") or eid).strip()
+            body = str(params.get("body") or title)
+            raw_tags = params.get("tags")
+            tags = (
+                tuple(str(t) for t in raw_tags)
+                if isinstance(raw_tags, Sequence) and not isinstance(raw_tags, (str, bytes))
+                else (cat,)
+            )
+            raw_fields = params.get("structured_fields")
+            structured = (
+                {str(k): str(v) for k, v in raw_fields.items()}
+                if isinstance(raw_fields, Mapping)
+                else {}
+            )
+            entry = CompendiumEntry(
+                entry_id=eid,
+                category=cat,
+                title=title,
+                body=body,
+                tags=tags,
+                structured_fields=structured,
+                citation=SourceCitation(
+                    source_name=self.engine.ruleset.manifest.name,
+                    source_kind="rpgrules",
+                ),
+                content_hash=f"studio_{eid}_{len(body)}",
+            )
+            self.compendium_index.upsert_entry(entry)
+            return {
+                "entry": entry.model_dump(mode="json"),
+                "total_count": self.compendium_index.count(),
+            }
+
+        if action == "compendium_delete":
+            eid = str(params["entry_id"]).strip()
+            deleted = self.compendium_index.delete_entry(eid)
+            return {"deleted": deleted, "total_count": self.compendium_index.count()}
+
+        if action == "list_custom_commands":
+            return {
+                "commands": [
+                    c.model_dump(mode="json") for c in self.command_registry.commands.values()
+                ],
+                "emotes": [
+                    e.model_dump(mode="json") for e in self.command_registry.emotes.values()
+                ],
+            }
+
+        if action == "dialogue_list_npcs":
+            npcs_payload: list[dict[str, object]] = []
+            for npc in self.engine.adventure.npcs:
+                prof = self.dialogue_broker.get_profile(npc.entity_id)
+                tier = disposition_tier_for_score(prof.trust, prof.respect, prof.fear)
+                npcs_payload.append(
+                    {
+                        "npc_id": prof.npc_id,
+                        "name": prof.name,
+                        "disposition_tier": tier,
+                        "trust": prof.trust,
+                        "topics": [
+                            {
+                                "entry_id": entry.entry_id,
+                                "topic_label": entry.topic_label,
+                                "min_disposition_tier": entry.min_disposition_tier,
+                                "default_response": entry.default_response,
+                                "keywords": list(entry.keywords),
+                            }
+                            for entry in prof.knowledge_entries
+                        ],
+                    }
+                )
+            return {"npcs": npcs_payload}
+
+        if action == "dialogue_add_topic":
+            npc_id = str(params["npc_id"]).strip()
+            prof = self.dialogue_broker.get_profile(npc_id)
+            topic_label = str(params["topic_label"]).strip()
+            reply = str(params["default_response"]).strip()
+            min_raw = str(params.get("min_disposition_tier") or "neutral").strip()
+            valid_tiers = {"hostile", "wary", "neutral", "friendly", "trusted"}
+            min_tier: DispositionTier = (
+                cast(DispositionTier, min_raw) if min_raw in valid_tiers else "neutral"
+            )
+            topic_slug = topic_label.lower().replace(" ", "_")
+            default_entry_id = f"{npc_id}_{topic_slug}_{len(prof.knowledge_entries) + 1}"
+            entry_id = str(params.get("entry_id") or default_entry_id)
+            new_entry = NpcKnowledgeEntry(
+                entry_id=entry_id,
+                topic_label=topic_label,
+                keywords=tuple(w for w in topic_label.lower().split() if w) or (entry_id,),
+                min_disposition_tier=min_tier,
+                default_response=reply,
+            )
+            updated_prof = prof.model_copy(
+                update={"knowledge_entries": (*prof.knowledge_entries, new_entry)}
+            )
+            self.dialogue_broker.register_npc(updated_prof)
+            return {
+                "entry": new_entry.model_dump(mode="json"),
+                "topics_count": len(updated_prof.knowledge_entries),
+            }
+
+        if action == "dialogue_preview":
+            npc_id = str(params["npc_id"]).strip()
+            prof = self.dialogue_broker.get_profile(npc_id)
+            tier_trust = {"hostile": -30, "wary": -10, "neutral": 0, "friendly": 20, "trusted": 40}
+            disp_raw = str(params.get("disposition") or "").strip().lower()
+            preview_prof = (
+                prof.model_copy(update={"trust": tier_trust[disp_raw], "respect": 0, "fear": 0})
+                if disp_raw in tier_trust
+                else prof
+            )
+            temp_broker = DeterministicDialogueBroker()
+            try:
+                temp_broker.register_npc(preview_prof)
+                entry_id = str(params.get("entry_id") or "").strip()
+                if entry_id:
+                    res = temp_broker.select_topic_chip(npc_id, entry_id)
+                else:
+                    question = str(params.get("question") or "").strip()
+                    res = temp_broker.ask_freeform(npc_id, question)
+                return res.model_dump(mode="json")
+            finally:
+                temp_broker.close()
 
         if action == "ingest_document_text":
             doc = parse_text(
