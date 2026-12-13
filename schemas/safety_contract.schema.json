@@ -1,0 +1,166 @@
+{
+  "$defs": {
+    "ContentRatingMatrix": {
+      "additionalProperties": false,
+      "description": "Session content rating preset and 5-axis 0..3 intensity limits (ADR-0020 / ADR-0080).",
+      "properties": {
+        "bleak_themes": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Bleak Themes",
+          "type": "integer"
+        },
+        "combat_gore": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Combat Gore",
+          "type": "integer"
+        },
+        "horror_dread": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Horror Dread",
+          "type": "integer"
+        },
+        "language_profanity": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Language Profanity",
+          "type": "integer"
+        },
+        "preset": {
+          "default": "teen",
+          "enum": [
+            "everyone",
+            "teen",
+            "mature",
+            "custom"
+          ],
+          "title": "Preset",
+          "type": "string"
+        },
+        "romance_intimacy": {
+          "default": 1,
+          "maximum": 3,
+          "minimum": 0,
+          "title": "Romance Intimacy",
+          "type": "integer"
+        }
+      },
+      "title": "ContentRatingMatrix",
+      "type": "object"
+    },
+    "TriggerBoundaryEntry": {
+      "additionalProperties": false,
+      "description": "Single trigger topic configured as Allow, Veil (fade-to-black), or Line (exclude).",
+      "properties": {
+        "boundary": {
+          "default": "line",
+          "enum": [
+            "allow",
+            "veil",
+            "line"
+          ],
+          "title": "Boundary",
+          "type": "string"
+        },
+        "custom": {
+          "default": false,
+          "title": "Custom",
+          "type": "boolean"
+        },
+        "entity_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Entity Tags",
+          "type": "array"
+        },
+        "keywords": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Keywords",
+          "type": "array"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "replacement_label": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replacement Label"
+        },
+        "replacement_tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Replacement Tag"
+        },
+        "trigger_id": {
+          "minLength": 1,
+          "title": "Trigger Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "trigger_id",
+        "label"
+      ],
+      "title": "TriggerBoundaryEntry",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Strictest-wins anonymous session safety contract omitting per-trigger seat attribution.",
+  "properties": {
+    "lines": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/TriggerBoundaryEntry"
+      },
+      "title": "Lines",
+      "type": "array"
+    },
+    "merged_seat_count": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Merged Seat Count",
+      "type": "integer"
+    },
+    "rating": {
+      "$ref": "#/$defs/ContentRatingMatrix"
+    },
+    "veils": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/TriggerBoundaryEntry"
+      },
+      "title": "Veils",
+      "type": "array"
+    }
+  },
+  "title": "AnonymousSessionSafetyContract",
+  "type": "object"
+}
