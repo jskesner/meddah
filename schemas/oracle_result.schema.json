@@ -1,0 +1,102 @@
+{
+  "additionalProperties": false,
+  "description": "Result of querying the built-in Mythic-style Solo RPG Fate Oracle.",
+  "properties": {
+    "chaos_factor": {
+      "maximum": 9,
+      "minimum": 1,
+      "title": "Chaos Factor",
+      "type": "integer"
+    },
+    "complication_focus": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Complication Focus"
+    },
+    "complication_triggered": {
+      "default": false,
+      "title": "Complication Triggered",
+      "type": "boolean"
+    },
+    "meaning_action": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meaning Action"
+    },
+    "meaning_theme": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Meaning Theme"
+    },
+    "odds": {
+      "enum": [
+        "impossible",
+        "unlikely",
+        "fifty_fifty",
+        "likely",
+        "very_likely",
+        "near_certain"
+      ],
+      "title": "Odds",
+      "type": "string"
+    },
+    "question": {
+      "minLength": 1,
+      "title": "Question",
+      "type": "string"
+    },
+    "roll_d100": {
+      "maximum": 100,
+      "minimum": 1,
+      "title": "Roll D100",
+      "type": "integer"
+    },
+    "threshold_yes": {
+      "maximum": 100,
+      "minimum": 1,
+      "title": "Threshold Yes",
+      "type": "integer"
+    },
+    "verdict": {
+      "enum": [
+        "exceptional_yes",
+        "yes",
+        "no",
+        "exceptional_no"
+      ],
+      "title": "Verdict",
+      "type": "string"
+    }
+  },
+  "required": [
+    "question",
+    "odds",
+    "chaos_factor",
+    "threshold_yes",
+    "roll_d100",
+    "verdict"
+  ],
+  "title": "OracleFateResult",
+  "type": "object"
+}

@@ -1,0 +1,130 @@
+{
+  "additionalProperties": false,
+  "description": "Deterministic roll/stunt proposal emitted from freeform player intent.",
+  "properties": {
+    "action_summary": {
+      "minLength": 1,
+      "title": "Action Summary",
+      "type": "string"
+    },
+    "actor_id": {
+      "minLength": 1,
+      "title": "Actor Id",
+      "type": "string"
+    },
+    "available_outcomes": {
+      "default": [
+        "improvised_damage_push",
+        "inflict_condition",
+        "create_advantage",
+        "traverse_obstacle"
+      ],
+      "items": {
+        "enum": [
+          "improvised_damage_push",
+          "inflict_condition",
+          "create_advantage",
+          "traverse_obstacle"
+        ],
+        "type": "string"
+      },
+      "title": "Available Outcomes",
+      "type": "array"
+    },
+    "confidence": {
+      "default": 0.5,
+      "maximum": 1.0,
+      "minimum": 0.0,
+      "title": "Confidence",
+      "type": "number"
+    },
+    "difficulty_target": {
+      "default": 12,
+      "minimum": 1,
+      "title": "Difficulty Target",
+      "type": "integer"
+    },
+    "is_improvised_stunt": {
+      "default": false,
+      "title": "Is Improvised Stunt",
+      "type": "boolean"
+    },
+    "matched_action_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Matched Action Id"
+    },
+    "matched_property_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Matched Property Id"
+    },
+    "matched_resolution_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Matched Resolution Id"
+    },
+    "prompt_id": {
+      "minLength": 1,
+      "title": "Prompt Id",
+      "type": "string"
+    },
+    "stakes_summary": {
+      "default": "",
+      "title": "Stakes Summary",
+      "type": "string"
+    },
+    "suggested_condition_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Suggested Condition Id"
+    },
+    "target_entity_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Entity Id"
+    }
+  },
+  "required": [
+    "prompt_id",
+    "actor_id",
+    "action_summary"
+  ],
+  "title": "RollPromptProposal",
+  "type": "object"
+}

@@ -1,0 +1,142 @@
+{
+  "additionalProperties": false,
+  "description": "Canonical structured campaign fact surviving infinite sessions & Tier A/B hot-swaps.",
+  "properties": {
+    "actor_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Actor Id"
+    },
+    "campaign_id": {
+      "minLength": 1,
+      "title": "Campaign Id",
+      "type": "string"
+    },
+    "created_at_iso": {
+      "default": "2026-01-01T00:00:00Z",
+      "title": "Created At Iso",
+      "type": "string"
+    },
+    "deed_id": {
+      "minLength": 1,
+      "title": "Deed Id",
+      "type": "string"
+    },
+    "event_seq": {
+      "minimum": 0,
+      "title": "Event Seq",
+      "type": "integer"
+    },
+    "faction_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Faction Ids",
+      "type": "array"
+    },
+    "importance": {
+      "default": 5,
+      "maximum": 10,
+      "minimum": 1,
+      "title": "Importance",
+      "type": "integer"
+    },
+    "location_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Location Id"
+    },
+    "pinned": {
+      "default": false,
+      "title": "Pinned",
+      "type": "boolean"
+    },
+    "provenance": {
+      "default": "deterministic_digest",
+      "enum": [
+        "deterministic_digest",
+        "tier_b_llm",
+        "tier_c_llm",
+        "user_edit"
+      ],
+      "title": "Provenance",
+      "type": "string"
+    },
+    "scene_id": {
+      "minLength": 1,
+      "title": "Scene Id",
+      "type": "string"
+    },
+    "session_id": {
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "soft_deleted": {
+      "default": false,
+      "title": "Soft Deleted",
+      "type": "boolean"
+    },
+    "summary": {
+      "minLength": 1,
+      "title": "Summary",
+      "type": "string"
+    },
+    "tags": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Tags",
+      "type": "array"
+    },
+    "target_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Target Id"
+    },
+    "valence": {
+      "default": "neutral",
+      "enum": [
+        "positive",
+        "neutral",
+        "negative",
+        "mixed"
+      ],
+      "title": "Valence",
+      "type": "string"
+    }
+  },
+  "required": [
+    "deed_id",
+    "campaign_id",
+    "session_id",
+    "scene_id",
+    "event_seq",
+    "summary"
+  ],
+  "title": "DeedFact",
+  "type": "object"
+}
