@@ -29,7 +29,7 @@ phases:
   - id: P4
     name: Context-Efficient AI GM, Deterministic Solo/GM Director, RAW-Default Mercy & Quest Storyboard
     mvp: true
-    status: In Progress
+    status: Done
     target_release: v0.4.0
     spec: ./docs/design/tech_spec_02_agents_companions_and_quests.md
   - id: P5
@@ -129,9 +129,9 @@ phases:
 - [x] `backend/app/world_gen/`: CoW overlays, Scales 0–4, `world_z_stratum`, `multi_floor_dungeon_graph.py`, `<5ms` `procedural_jit_expander.py`, `chronology.py` (integrating Layer-0 `elapsed_world_seconds` / `advance_world_time`), `ambient_ticker.py`, faction clocks.
 
 ### [P4] Phase 4: Context-Efficient AI GM, Deterministic Solo/GM Director, RAW-Default Mercy & Quest Storyboard
-- **Status**: `In Progress` | **MVP**: `Yes` | **Target Tag**: `v0.4.0`
+- **Status**: `Done` | **MVP**: `Yes` | **Target Tag**: `v0.4.0`
 - [x] `deterministic_gm_director.py`, `deterministic_dialogue_broker.py`, `improvised_stunt_resolver.py`, Solo Oracle tables, `canonical_deed_ledger.py`.
-- [ ] `llm_router.py`, `local_llm_queue.py`, `ai_fallback_router.py` (`Tier A <-> Tier B` runtime circuit breaker), `context_budget.py`, `gm_difficulty_and_mercy_director.py` (strictly RAW default), `quest_director.py` & 3-Clue Matrix.
+- [x] `llm_router.py`, `local_llm_queue.py`, `ai_fallback_router.py` (`Tier A <-> Tier B` runtime circuit breaker), `context_budget.py`, `gm_difficulty_and_mercy_director.py` (strictly RAW default), `quest_director.py` & 3-Clue Matrix.
 
 ### [P5] Phase 5: Host-Authoritative Multiplayer, Split-Party Engine, Content Safety & Multimodal Media Pipeline
 - **Status**: `Planned` | **MVP**: `Yes` | **Target Tag**: `v0.5.0`

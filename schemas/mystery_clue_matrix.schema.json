@@ -1,0 +1,122 @@
+{
+  "$defs": {
+    "ClueSourceSpec": {
+      "additionalProperties": false,
+      "description": "One redundant discovery path leading to a MysteryRevelationSpec.",
+      "properties": {
+        "discovered": {
+          "default": false,
+          "title": "Discovered",
+          "type": "boolean"
+        },
+        "kind": {
+          "enum": [
+            "npc_dialogue",
+            "room_prop",
+            "handout",
+            "item",
+            "rumor"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "location_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Location Id"
+        },
+        "source_id": {
+          "minLength": 1,
+          "title": "Source Id",
+          "type": "string"
+        }
+      },
+      "required": [
+        "source_id",
+        "kind",
+        "label"
+      ],
+      "title": "ClueSourceSpec",
+      "type": "object"
+    },
+    "MysteryRevelationSpec": {
+      "additionalProperties": false,
+      "description": "Investigative secret guarded by >=3 redundant clue sources.",
+      "properties": {
+        "clue_sources": {
+          "default": [],
+          "items": {
+            "$ref": "#/$defs/ClueSourceSpec"
+          },
+          "title": "Clue Sources",
+          "type": "array"
+        },
+        "revealed": {
+          "default": false,
+          "title": "Revealed",
+          "type": "boolean"
+        },
+        "revelation_id": {
+          "minLength": 1,
+          "title": "Revelation Id",
+          "type": "string"
+        },
+        "secret_summary": {
+          "default": "",
+          "title": "Secret Summary",
+          "type": "string"
+        },
+        "title": {
+          "minLength": 1,
+          "title": "Title",
+          "type": "string"
+        }
+      },
+      "required": [
+        "revelation_id",
+        "title"
+      ],
+      "title": "MysteryRevelationSpec",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Three-Clue Matrix preventing investigation deadlocks in Tier A Zero-AI mode.",
+  "properties": {
+    "matrix_id": {
+      "minLength": 1,
+      "title": "Matrix Id",
+      "type": "string"
+    },
+    "revelations": {
+      "additionalProperties": {
+        "$ref": "#/$defs/MysteryRevelationSpec"
+      },
+      "title": "Revelations",
+      "type": "object"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "matrix_id",
+    "title"
+  ],
+  "title": "MysteryClueMatrix",
+  "type": "object"
+}

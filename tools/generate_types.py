@@ -16,8 +16,12 @@ if str(BACKEND_ROOT) not in sys.path:
 
 from app.agents import (  # noqa: E402
     DeedFact,
+    GmDifficultyConfig,
+    MysteryClueMatrix,
     NpcDialogueProfile,
     OracleFateResult,
+    PromptTemplateSpec,
+    QuestGraph,
     RollPromptProposal,
 )
 from app.ingestion import (  # noqa: E402
@@ -66,14 +70,18 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "event": VmEvent,
     "faction_clock": FactionClockSpec,
     "form": FormBlock,
+    "gm_difficulty_config": GmDifficultyConfig,
     "handout": HandoutBlock,
     "inventory": InventoryGraphState,
     "language": LanguageBlock,
     "manifest": PackageManifest,
     "multi_floor_dungeon": MultiFloorDungeonGraph,
+    "mystery_clue_matrix": MysteryClueMatrix,
     "oracle_result": OracleFateResult,
     "portable_character": PortableCharacterPayload,
     "probe_result": ProbeDomainResult,
+    "prompt_template": PromptTemplateSpec,
+    "quest_graph": QuestGraph,
     "roll_prompt": RollPromptProposal,
     "ruleset": RulesetSchema,
     "staging_job": IngestionStagingJob,
