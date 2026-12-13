@@ -502,6 +502,206 @@
     gap: 0.5rem;
   }
 
+  .vtt-stage {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .vtt-toolbar,
+  .vtt-controls-row,
+  .vtt-tool-subpanel,
+  .vtt-turn-list,
+  .vtt-badge-row {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.45rem;
+  }
+
+  .vtt-toolbar {
+    padding: 0.5rem;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .vtt-toolbar-group {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.35rem;
+  }
+
+  .vtt-toolbar-sep {
+    inline-size: 1px;
+    block-size: 1.75rem;
+    border-inline-start: 1px solid var(--border);
+    margin-inline: 0.25rem;
+  }
+
+  .vtt-toolbar [aria-pressed="true"],
+  .vtt-controls-row [aria-pressed="true"],
+  .vtt-turn-strip [aria-pressed="true"] {
+    background-color: var(--accent);
+    color: var(--accent-text);
+    border-color: var(--accent);
+    box-shadow: inset 0 0 0 2px var(--border);
+  }
+
+  .vtt-tool-subpanel {
+    padding: 0.65rem;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .vtt-tool-subpanel input,
+  .vtt-tool-subpanel select,
+  .vtt-controls-row select {
+    min-block-size: 2rem;
+    padding: 0.2rem 0.5rem;
+    background-color: var(--surface);
+    color: var(--text-primary);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .vtt-board-frame {
+    position: relative;
+    overflow: auto;
+    padding: 0.5rem;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .vtt-pixi-host,
+  .vtt-lut-overlay {
+    position: absolute;
+    inset: 0;
+    pointer-events: none;
+  }
+
+  .vtt-lut-overlay {
+    opacity: 0.16;
+  }
+
+  .vtt-grid {
+    position: relative;
+    display: grid;
+    gap: 0.25rem;
+  }
+
+  .vtt-row {
+    display: grid;
+    grid-template-columns: repeat(8, minmax(5.25rem, 1fr));
+    gap: 0.25rem;
+  }
+
+  .vtt-cell {
+    min-block-size: 4.5rem;
+    padding: 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    background-color: var(--elevated);
+    display: grid;
+    align-content: start;
+    gap: 0.2rem;
+    cursor: pointer;
+    font-size: 0.78rem;
+  }
+
+  .vtt-cell[data-fow="unexplored"] {
+    background-color: var(--vtt-fog);
+    opacity: 0.6;
+  }
+
+  .vtt-cell[data-fow="explored_memory"] {
+    opacity: 0.8;
+    border-style: dashed;
+  }
+
+  .vtt-cell[data-aoe="true"] {
+    outline: 2px solid var(--danger);
+  }
+
+  .vtt-cell[data-cursor="true"] {
+    border: 2px solid var(--accent);
+  }
+
+  .vtt-token-card {
+    display: grid;
+    gap: 0.15rem;
+    padding: 0.15rem 0.25rem;
+    background-color: var(--surface);
+    border: 1px solid var(--accent);
+    border-radius: var(--radius-panel);
+  }
+
+  .vtt-badge,
+  .vtt-elev-pill,
+  .vtt-awareness-badge,
+  .vtt-disguise-badge,
+  .vtt-pin-badge,
+  .vtt-ping-badge {
+    display: inline-block;
+    padding: 0.05rem 0.3rem;
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+    font-size: 0.72rem;
+    font-weight: 600;
+  }
+
+  .vtt-inspector-grid {
+    display: grid;
+    gap: 0.75rem;
+    grid-template-columns: repeat(auto-fit, minmax(15rem, 1fr));
+  }
+
+  .vtt-inspector-card,
+  .vtt-turn-strip {
+    display: grid;
+    gap: 0.5rem;
+    padding: 0.75rem;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .vtt-turn-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+  }
+
+  .vtt-turn-item {
+    display: grid;
+    gap: 0.35rem;
+    padding: 0.5rem;
+    background-color: var(--elevated);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .vtt-turn-item[data-active-turn="true"] {
+    border-color: var(--accent);
+  }
+
+  @media (hover: hover) {
+    .vtt-cell:hover {
+      border-color: var(--accent);
+    }
+  }
+
+  @media (forced-colors: active) {
+    .vtt-toolbar [aria-pressed="true"],
+    .vtt-controls-row [aria-pressed="true"],
+    .vtt-turn-strip [aria-pressed="true"] {
+      background-color: Highlight;
+      color: HighlightText;
+      border-color: ButtonText;
+    }
+  }
+
   @media (prefers-reduced-motion: no-preference) {
     .nav-tab,
     .btn {
