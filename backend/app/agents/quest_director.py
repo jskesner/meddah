@@ -176,6 +176,20 @@ class FrontThreatSpec(BaseModel):
     resolved: bool = False
 
 
+class SceneBeatCard(BaseModel):
+    """Structured scene beat card binding room/POI, NPCs, audio mood & handouts to an Episode."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    scene_id: str = Field(min_length=1)
+    title: str = Field(min_length=1)
+    room_id: str | None = None
+    npc_ids: tuple[str, ...] = ()
+    audio_mood: str = "exploration"
+    handout_ids: tuple[str, ...] = ()
+    summary: str = ""
+
+
 class EpisodeBlueprint(BaseModel):
     """Self-contained 5-beat TV-episodic session structure & scene playlist."""
 
@@ -189,6 +203,7 @@ class EpisodeBlueprint(BaseModel):
     turns_elapsed: int = Field(default=0, ge=0)
     target_turns: int = Field(default=40, ge=5)
     scene_playlist: tuple[str, ...] = ()
+    scene_cards: tuple[SceneBeatCard, ...] = ()
     completed_scenes: tuple[str, ...] = ()
 
 

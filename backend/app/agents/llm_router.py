@@ -45,6 +45,7 @@ class LlmProviderConfig(BaseModel):
     provider: LlmProviderName = "none"
     model: str = "qwen2.5:7b-instruct"
     base_url: str = "http://127.0.0.1:11434"
+    api_key: str = ""
     temperature: float = 0.2
     timeout_seconds: float = Field(default=60.0, gt=0.0)
 
@@ -180,6 +181,147 @@ class OllamaHttpTransport:
         return str(parsed.get("response", ""))
 
 
+class OpenAiHttpTransport:
+    """Zero-dependency HTTP client for Tier-C OpenAI-compatible Chat Completions."""
+
+    def complete(self, config: LlmProviderConfig, request: LlmRequest) -> str:
+        """Execute POST /chat/completions against an OpenAI-compatible endpoint."""
+        base = config.base_url.rstrip("/")
+        if base.endswith("11434") or not base:
+            base = "https://api.openai.com/v1"
+        url = f"{base}/chat/completions"
+        payload: dict[str, object] = {
+            "model": config.model,
+            "messages": [{"role": "user", "content": request.prompt_text}],
+            "temperature": config.temperature,
+        }
+        if request.json_schema is not None:
+            payload["response_format"] = {
+                "type": "json_schema",
+                "json_schema": {"name": "meddah_turn", "schema": request.json_schema},
+            }
+        headers = {"Content-Type": "application/json"}
+        if config.api_key:
+            headers["Authorization"] = f"Bearer {config.api_key}"
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=config.timeout_seconds) as resp:
+                raw_bytes = resp.read().decode("utf-8")
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(f"OpenAI transport error: {exc}") from exc
+        parsed = json.loads(raw_bytes)
+        choices = parsed.get("choices") if isinstance(parsed, dict) else None
+        if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message")
+            if isinstance(msg, dict):
+                return str(msg.get("content", ""))
+        raise RuntimeError("Invalid JSON response from OpenAI /chat/completions.")
+
+
+class AnthropicHttpTransport:
+    """Zero-dependency HTTP client for Tier-C Anthropic Messages API."""
+
+    def complete(self, config: LlmProviderConfig, request: LlmRequest) -> str:
+        """Execute POST /v1/messages against Anthropic Messages endpoint."""
+        base = config.base_url.rstrip("/")
+        if base.endswith("11434") or not base:
+            base = "https://api.anthropic.com"
+        url = f"{base}/v1/messages"
+        payload: dict[str, object] = {
+            "model": config.model,
+            "max_tokens": 1024,
+            "temperature": config.temperature,
+            "messages": [{"role": "user", "content": request.prompt_text}],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "anthropic-version": "2023-06-01",
+        }
+        if config.api_key:
+            headers["x-api-key"] = config.api_key
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers=headers,
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=config.timeout_seconds) as resp:
+                raw_bytes = resp.read().decode("utf-8")
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(f"Anthropic transport error: {exc}") from exc
+        parsed = json.loads(raw_bytes)
+        content = parsed.get("content") if isinstance(parsed, dict) else None
+        if isinstance(content, list) and content and isinstance(content[0], dict):
+            return str(content[0].get("text", ""))
+        raise RuntimeError("Invalid JSON response from Anthropic /v1/messages.")
+
+
+class GeminiHttpTransport:
+    """Zero-dependency HTTP client for Tier-C Google Gemini generateContent API."""
+
+    def complete(self, config: LlmProviderConfig, request: LlmRequest) -> str:
+        """Execute POST generateContent against Google Gemini REST endpoint."""
+        base = config.base_url.rstrip("/")
+        if base.endswith("11434") or not base:
+            base = "https://generativelanguage.googleapis.com/v1beta"
+        url = f"{base}/models/{config.model}:generateContent"
+        if config.api_key:
+            url = f"{url}?key={config.api_key}"
+        gen_cfg: dict[str, object] = {"temperature": config.temperature}
+        if request.json_schema is not None:
+            gen_cfg["responseMimeType"] = "application/json"
+        payload: dict[str, object] = {
+            "contents": [{"parts": [{"text": request.prompt_text}]}],
+            "generationConfig": gen_cfg,
+        }
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(payload).encode("utf-8"),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=config.timeout_seconds) as resp:
+                raw_bytes = resp.read().decode("utf-8")
+        except (urllib.error.URLError, TimeoutError, OSError) as exc:
+            raise RuntimeError(f"Gemini transport error: {exc}") from exc
+        parsed = json.loads(raw_bytes)
+        cands = parsed.get("candidates") if isinstance(parsed, dict) else None
+        if isinstance(cands, list) and cands and isinstance(cands[0], dict):
+            content = cands[0].get("content")
+            if isinstance(content, dict):
+                parts = content.get("parts")
+                if isinstance(parts, list) and parts and isinstance(parts[0], dict):
+                    return str(parts[0].get("text", ""))
+        raise RuntimeError("Invalid JSON response from Gemini generateContent.")
+
+
+class MultiProviderHttpTransport:
+    """Dispatches Tier B Ollama and Tier C Cloud providers transparently by config.provider."""
+
+    def __init__(self) -> None:
+        self._ollama = OllamaHttpTransport()
+        self._openai = OpenAiHttpTransport()
+        self._anthropic = AnthropicHttpTransport()
+        self._gemini = GeminiHttpTransport()
+
+    def complete(self, config: LlmProviderConfig, request: LlmRequest) -> str:
+        """Route request to the matching Tier B/C provider transport."""
+        if config.provider == "openai":
+            return self._openai.complete(config, request)
+        if config.provider == "anthropic":
+            return self._anthropic.complete(config, request)
+        if config.provider == "gemini":
+            return self._gemini.complete(config, request)
+        return self._ollama.complete(config, request)
+
+
 class LlmRouter:
     """Routes Tier A / B / C AI calls with UsageLedger budget enforcement & provenance."""
 
@@ -192,7 +334,7 @@ class LlmRouter:
         budget_config: BudgetConfig | None = None,
     ) -> None:
         self._config = config or LlmProviderConfig()
-        self._transport: LlmTransport = transport or OllamaHttpTransport()
+        self._transport: LlmTransport = transport or MultiProviderHttpTransport()
         self._usage_ledger = usage_ledger
         self._budget_config = budget_config
 
@@ -201,9 +343,18 @@ class LlmRouter:
         """Return active provider tier & endpoint configuration."""
         return self._config
 
+    @property
+    def budget_config(self) -> BudgetConfig | None:
+        """Return active UsageLedger budget cap config, if any."""
+        return self._budget_config
+
     def set_config(self, config: LlmProviderConfig) -> None:
         """Hot-swap AI provider configuration cleanly mid-campaign."""
         self._config = config
+
+    def set_budget_config(self, budget_config: BudgetConfig | None) -> None:
+        """Update UsageLedger budget gate configuration mid-campaign."""
+        self._budget_config = budget_config
 
     def complete(self, request: LlmRequest) -> LlmResponse:
         """Execute completion or cleanly short-circuit in Tier A / budget-blocked mode."""

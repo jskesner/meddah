@@ -38,9 +38,15 @@ export function MudTerminal({
   pendingManualRoll,
   pendingReaction,
   aliases,
+  dialogueNpcs,
+  pendingRollPrompts,
+  pendingBlunderWarning,
+  pendingAbandonments,
+  hintStage,
   onSubmitManualRoll,
   onCancelManualRoll,
   onRespondReaction,
+  onDirectorAction,
   onSubmitCommand,
   onToggleBookmark,
   onVoteTimeSkip,
@@ -63,9 +69,42 @@ export function MudTerminal({
     prompts: Array<{ target_id: string; eligible_reaction_ids: string[] }>;
   } | null;
   aliases?: Record<string, string>;
+  dialogueNpcs?: Array<{
+    npc_id: string;
+    name: string;
+    disposition_tier: string;
+    chips: Array<{
+      entry_id: string;
+      label: string;
+      is_rumor: boolean;
+      unlocked: boolean;
+      lock_reason: string;
+      social_action?: string | null;
+    }>;
+  }>;
+  pendingRollPrompts?: Array<{
+    prompt_id: string;
+    action_summary: string;
+    difficulty_target: number;
+    stakes_summary: string;
+    is_improvised_stunt: boolean;
+  }>;
+  pendingBlunderWarning?: {
+    warning_id: string;
+    command_raw: string;
+    warning_message: string;
+    suggested_safer_action?: string;
+  } | null;
+  pendingAbandonments?: Array<{
+    proposal_id: string;
+    quest_id: string;
+    status: string;
+  }>;
+  hintStage?: number;
   onSubmitManualRoll?: (total: number) => void;
   onCancelManualRoll?: () => void;
   onRespondReaction?: (choice: string) => void;
+  onDirectorAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onSubmitCommand: (command: string, channel: CommsChannelId, language: string) => void;
   onToggleBookmark: (entryId: string) => void;
   onVoteTimeSkip: (vote: TimeSkipVote) => void;
@@ -86,6 +125,8 @@ export function MudTerminal({
   const [language, setLanguage] = useState("Common");
   const [commandInput, setCommandInput] = useState("");
   const [manualRollInput, setManualRollInput] = useState("15");
+  const [oracleQueryInput, setOracleQueryInput] = useState("");
+  const [directorFeedback, setDirectorFeedback] = useState("");
   const [history, setHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [activityInput, setActivityInput] = useState("");
@@ -98,6 +139,25 @@ export function MudTerminal({
   const cmdId = useId();
   const activityId = useId();
   const manualRollId = useId();
+  const rulesOracleId = useId();
+
+  async function runDirectorCall(action: string, params: Record<string, unknown>, fallbackMsg: string) {
+    if (!onDirectorAction) {
+      setDirectorFeedback(fallbackMsg);
+      announce(fallbackMsg);
+      return null;
+    }
+    try {
+      const res = await onDirectorAction(action, params);
+      setDirectorFeedback(fallbackMsg);
+      announce(fallbackMsg);
+      return res;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      setDirectorFeedback(msg);
+      return null;
+    }
+  }
 
   const filtered = filterMudEntries(entries, channelFilter, searchQuery);
 
@@ -353,6 +413,288 @@ export function MudTerminal({
             .join(" | ")}
         </p>
       )}
+
+      <div className="chronicle-bar" role="group" aria-label="Director Assistance Controls">
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={async () => {
+            const res = (await runDirectorCall(
+              "request_hint",
+              {},
+              `Requested hint stage ${Math.min(3, (hintStage ?? 0) + 1)}`,
+            )) as { hint_stage?: number; hint_text?: string } | null;
+            if (res?.hint_text) {
+              setDirectorFeedback(`[Hint ${res.hint_stage ?? ""}/3] ${res.hint_text}`);
+            }
+          }}
+        >
+          Ask GM for a Hint{hintStage ? ` (${hintStage}/3)` : ""}
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() =>
+            void runDirectorCall(
+              "crystallize_quest",
+              {
+                hook_text: commandInput.trim() || "Follow up on current investigation lead.",
+                accept: false,
+              },
+              "Crystallized lead into emergent quest.",
+            )
+          }
+        >
+          + Crystallize Quest
+        </button>
+        <div className="control-inline">
+          <label htmlFor={rulesOracleId}>Rules Oracle</label>
+          <input
+            id={rulesOracleId}
+            type="text"
+            value={oracleQueryInput}
+            onChange={(e) => setOracleQueryInput(e.target.value)}
+            placeholder="Lookup rule or action..."
+          />
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={async () => {
+              const q = oracleQueryInput.trim() || "action";
+              const res = (await runDirectorCall(
+                "rules_oracle_query",
+                { question: q },
+                `Rules Oracle citation for '${q}'`,
+              )) as { narrative_text?: string } | null;
+              if (res?.narrative_text) {
+                setDirectorFeedback(`[Rules Oracle] ${res.narrative_text}`);
+              }
+            }}
+          >
+            Lookup Rule
+          </button>
+        </div>
+      </div>
+
+      {directorFeedback && (
+        <p className="status-pill" role="status" data-testid="mud-director-feedback">
+          {directorFeedback}
+        </p>
+      )}
+
+      {pendingBlunderWarning && (
+        <div className="timeskip-banner" role="region" aria-label="Are You Sure Blunder Warning">
+          <div className="timeskip-header">
+            <strong>Are You Sure?</strong> {pendingBlunderWarning.warning_message}
+            {pendingBlunderWarning.suggested_safer_action && (
+              <span> ({pendingBlunderWarning.suggested_safer_action})</span>
+            )}
+          </div>
+          <div className="timeskip-actions">
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() =>
+                void runDirectorCall(
+                  "confirm_blunder",
+                  { proceed: true },
+                  "Confirmed risky action.",
+                )
+              }
+            >
+              Proceed Anyway
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() =>
+                void runDirectorCall(
+                  "confirm_blunder",
+                  { proceed: false },
+                  "Cancelled risky action.",
+                )
+              }
+            >
+              Cancel Action
+            </button>
+          </div>
+        </div>
+      )}
+
+      {pendingRollPrompts && pendingRollPrompts.length > 0 && (
+        <div className="timeskip-banner" role="region" aria-label="Improvised Stunt Cards">
+          {pendingRollPrompts.map((prompt) => (
+            <div key={prompt.prompt_id} className="drawer-section">
+              <div className="timeskip-header">
+                <strong>Improvised Stunt ({prompt.prompt_id}):</strong> {prompt.action_summary} ·{" "}
+                DC {prompt.difficulty_target} — {prompt.stakes_summary}
+              </div>
+              <div className="timeskip-actions">
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() =>
+                    void runDirectorCall(
+                      "stunt_resolve",
+                      { prompt_id: prompt.prompt_id, outcome_kind: "create_advantage" },
+                      `Resolved stunt ${prompt.prompt_id} (Create Advantage)`,
+                    )
+                  }
+                >
+                  Create Advantage
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    void runDirectorCall(
+                      "stunt_resolve",
+                      { prompt_id: prompt.prompt_id, outcome_kind: "inflict_condition" },
+                      `Resolved stunt ${prompt.prompt_id} (Inflict Condition)`,
+                    )
+                  }
+                >
+                  Inflict Condition
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    void runDirectorCall(
+                      "stunt_resolve",
+                      { prompt_id: prompt.prompt_id, outcome_kind: "improvised_damage_push" },
+                      `Resolved stunt ${prompt.prompt_id} (Damage & Push)`,
+                    )
+                  }
+                >
+                  Damage &amp; Push
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    void runDirectorCall(
+                      "stunt_resolve",
+                      { prompt_id: prompt.prompt_id, outcome_kind: "traverse_obstacle" },
+                      `Resolved stunt ${prompt.prompt_id} (Traverse Obstacle)`,
+                    )
+                  }
+                >
+                  Traverse Obstacle
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() =>
+                    void runDirectorCall(
+                      "stunt_dismiss",
+                      { prompt_id: prompt.prompt_id },
+                      `Dismissed stunt ${prompt.prompt_id}`,
+                    )
+                  }
+                >
+                  Dismiss
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {dialogueNpcs && dialogueNpcs.length > 0 && (
+        <div className="drawer-section" role="region" aria-label="Room NPCs and Topic Chips">
+          {dialogueNpcs.map((npc) => (
+            <div key={npc.npc_id} className="vtt-tool-subpanel">
+              <span>
+                <strong>{npc.name}</strong> ({npc.disposition_tier})
+              </span>
+              <div className="timeskip-actions">
+                {npc.chips.map((chip) => (
+                  <button
+                    key={chip.entry_id}
+                    type="button"
+                    className="btn btn-secondary"
+                    title={chip.unlocked ? chip.label : chip.lock_reason}
+                    onClick={async () => {
+                      const res = (await runDirectorCall(
+                        "dialogue_talk_chip",
+                        { npc_id: npc.npc_id, entry_id: chip.entry_id },
+                        `Asked ${npc.name} about ${chip.label}`,
+                      )) as { reply_text?: string } | null;
+                      if (res?.reply_text) {
+                        setDirectorFeedback(`${npc.name}: "${res.reply_text}"`);
+                      }
+                    }}
+                  >
+                    {chip.label}
+                    {!chip.unlocked ? " (Locked)" : ""}
+                  </button>
+                ))}
+                {(["persuade", "intimidate", "deceive", "bribe"] as const).map((social) => (
+                  <button
+                    key={social}
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={async () => {
+                      const res = (await runDirectorCall(
+                        "dialogue_social_contest",
+                        { npc_id: npc.npc_id, social_action: social },
+                        `Attempted ${social} against ${npc.name}`,
+                      )) as { reply_text?: string } | null;
+                      if (res?.reply_text) {
+                        setDirectorFeedback(res.reply_text);
+                      }
+                    }}
+                  >
+                    {social[0].toUpperCase() + social.slice(1)} {npc.name}
+                  </button>
+                ))}
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {pendingAbandonments &&
+        pendingAbandonments.filter((a) => a.status === "voting").length > 0 && (
+          <div className="timeskip-banner" role="region" aria-label="Quest Abandonment Vote">
+            {pendingAbandonments
+              .filter((a) => a.status === "voting")
+              .map((abd) => (
+                <div key={abd.proposal_id} className="timeskip-actions">
+                  <span>
+                    <strong>Abandon Quest Vote:</strong> {abd.quest_id}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    onClick={() =>
+                      void runDirectorCall(
+                        "quest_abandon_vote",
+                        { quest_id: abd.quest_id, choice: "abandon" },
+                        `Voted to abandon ${abd.quest_id}`,
+                      )
+                    }
+                  >
+                    Vote Abandon
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={() =>
+                      void runDirectorCall(
+                        "quest_abandon_vote",
+                        { quest_id: abd.quest_id, choice: "keep" },
+                        `Voted to keep ${abd.quest_id}`,
+                      )
+                    }
+                  >
+                    Vote Keep
+                  </button>
+                </div>
+              ))}
+          </div>
+        )}
 
       <ul className="mud-stream" aria-label="MUD Log Stream">
         {filtered.map((entry) => {

@@ -12,16 +12,19 @@ from pathlib import Path
 from typing import Literal, cast
 
 from app.agents import (
+    AbandonmentProposal,
     AiFallbackRouter,
     AiGmOrchestrator,
+    CampaignArcPlan,
     CanonicalDeedLedger,
     ContextSectionInput,
+    CustomTableRegistry,
     DeedFact,
     DeterministicDialogueBroker,
     DeterministicGmDirector,
-    LlmProviderConfig,
-    LlmProviderName,
-    LlmRouter,
+    DialogueOutcomeSpec,
+    GmDifficultyConfig,
+    GmStylePresetId,
     LocalLlmQueue,
     MysteryClueMatrix,
     NpcDialogueProfile,
@@ -29,6 +32,7 @@ from app.agents import (
     PromptLibrary,
     QuestGraph,
     QuestStageSpec,
+    RollPromptProposal,
     assemble_micro_prompt,
     build_gm_preset_config,
     compile_session_recap,
@@ -41,9 +45,18 @@ from app.agents import (
 )
 from app.agents.contracts import DispositionTier, OracleOdds, StuntOutcomeKind
 from app.agents.deterministic_dialogue_broker import disposition_tier_for_score
-from app.agents.quest_director import ClueSourceSpec, MysteryRevelationSpec
-from app.cli.models import MudTurnResult
+from app.cli.models import MudTurnResult, resolve_headless_secret
 from app.cli.mud_session import MudSessionEngine
+from app.cli.session_director_ops import (
+    build_configured_llm_router,
+    build_phase4_snapshot_sections,
+    dispatch_phase4_director_action,
+    handle_pre_engine_command,
+    maybe_precheck_blunder,
+    normalize_oracle_odds,
+    post_process_turn,
+    seed_phase4_quest_and_plan_state,
+)
 from app.ingestion import (
     CompendiumCategory,
     CompendiumEntry,
@@ -367,22 +380,17 @@ class SessionRuntime:
         self.dialogue_broker = DeterministicDialogueBroker()
         self._seed_dialogue_broker()
         self.gm_director = DeterministicGmDirector()
-        self.difficulty_config = build_gm_preset_config("rules_as_written")
-        self.prompt_library = PromptLibrary()
-        prov_name: LlmProviderName = (
-            cast(LlmProviderName, ai_provider)
-            if ai_provider in {"ollama", "openai", "anthropic", "gemini"}
-            else "none"
+        self.gm_preset_id: GmStylePresetId = "rules_as_written"
+        self.difficulty_config: GmDifficultyConfig = build_gm_preset_config("rules_as_written")
+        self.prompt_library = PromptLibrary(user_overrides_dir=self.campaign_dir / "prompts")
+        self.custom_tables = CustomTableRegistry(
+            storage_path=self.campaign_dir / "custom_tables.json"
         )
-        tier = (
-            "tier_a_none"
-            if prov_name == "none"
-            else ("tier_b_local" if prov_name == "ollama" else "tier_c_cloud")
+        self.ollama_base_url = (
+            resolve_headless_secret("OLLAMA_BASE_URL") or "http://localhost:11434"
         )
-        self.llm_router = LlmRouter(
-            LlmProviderConfig(tier=tier, provider=prov_name),
-            usage_ledger=self.usage_ledger,
-        )
+        self.ollama_model = resolve_headless_secret("OLLAMA_MODEL") or "llama3.1:8b"
+        self.llm_router = build_configured_llm_router(self, ai_provider=ai_provider)
         self.fallback_router = AiFallbackRouter(self.llm_router)
         self.llm_queue = LocalLlmQueue()
         self.ai_orchestrator = AiGmOrchestrator(
@@ -391,6 +399,24 @@ class SessionRuntime:
             self.prompt_library,
             difficulty_config=self.difficulty_config,
         )
+        self.pending_whispers: list[dict[str, object]] = []
+        self.pending_roll_prompts: dict[str, RollPromptProposal] = {}
+        self.pending_blunder_warning: dict[str, object] | None = None
+        self.last_mercy_decision: dict[str, object] | None = None
+        self.hint_stage: int = 0
+        self.tracked_quest_id: str | None = None
+        self.quests: dict[str, QuestGraph] = {}
+        self.pending_quest_proposals: dict[str, dict[str, object]] = {}
+        self.pending_abandonments: dict[str, AbandonmentProposal] = {}
+        self.clue_matrix = MysteryClueMatrix(
+            matrix_id=f"clues_{self.engine.adventure.module_id}",
+            title=self.engine.adventure.title,
+        )
+        self.campaign_plan = CampaignArcPlan(
+            plan_id=f"plan_{self.engine.adventure.module_id}",
+            title=self.engine.adventure.title,
+        )
+        self.last_deed_room_id: str = self.engine.adventure.start_room_id
 
         # Layer 3 safety & media
         self.safety_contract: AnonymousSessionSafetyContract = AnonymousSessionSafetyContract(
@@ -437,6 +463,7 @@ class SessionRuntime:
         self._stunt_counter = 0
 
         self._seed_adventure_extensions()
+        seed_phase4_quest_and_plan_state(self)
         self._sync_room_maps_with_engine()
 
     def _build_default_module_registry(self) -> ModuleRegistry:
@@ -1308,11 +1335,28 @@ class SessionRuntime:
             )
             return res
 
+        blunder_turn = maybe_precheck_blunder(self, expanded, seat_id=seat_id)
+        if blunder_turn is not None:
+            self.record_mud_turn(blunder_turn, seat_id=seat_id)
+            return blunder_turn
+
+        pre_turn = handle_pre_engine_command(
+            self,
+            expanded,
+            seat_id=seat_id,
+            seat_role=seat_role,
+        )
+        if pre_turn is not None:
+            return pre_turn
+
+        prev_event_count = len(self.engine.event_log)
         res = self.engine.execute_command(
             expanded,
             seat_id=seat_id,
             seat_role=seat_role,
         )
+        new_events = self.engine.event_log[prev_event_count:]
+        res = post_process_turn(self, res, seat_id=seat_id, new_events=new_events)
         self.record_mud_turn(res, seat_id=seat_id)
         return res
 
@@ -2025,6 +2069,19 @@ class SessionRuntime:
             )
         )
 
+        phase4_sections = build_phase4_snapshot_sections(
+            self,
+            is_gm_view=is_gm_view,
+            seat_id=seat.seat_id,
+        )
+        quests_payload = {
+            **quests_payload,
+            "quest_graphs": phase4_sections["quest_graphs"],
+            "tracked_quest_id": phase4_sections["tracked_quest_id"],
+            "pending_quest_proposals": phase4_sections["pending_quest_proposals"],
+            "pending_abandonments": phase4_sections["pending_abandonments"],
+        }
+
         return {
             "campaign": {
                 **self.engine.campaign.model_dump(mode="json"),
@@ -2159,6 +2216,8 @@ class SessionRuntime:
                     for lang in sorted(self.languages.values(), key=lambda x: x.language_id)
                 ],
             },
+            "director": phase4_sections["director"],
+            "dialogue": phase4_sections["dialogue"],
             "filtered_seat_view": filtered_view.model_dump(mode="json"),
         }
 
@@ -3174,19 +3233,7 @@ class SessionRuntime:
             raise PermissionError(f"Director action '{action}' requires Host/GM/Co-GM permission.")
         if action == "fate_oracle":
             self._oracle_counter += 1
-            odds_raw = str(params.get("odds", "fifty_fifty"))
-            valid_odds = {
-                "impossible",
-                "very_unlikely",
-                "unlikely",
-                "fifty_fifty",
-                "likely",
-                "very_likely",
-                "certain",
-            }
-            odds: OracleOdds = (
-                cast(OracleOdds, odds_raw) if odds_raw in valid_odds else "fifty_fifty"
-            )
+            odds: OracleOdds = normalize_oracle_odds(str(params.get("odds", "fifty_fifty")))
             chaos = max(1, min(9, _int_val(params.get("chaos_factor"), 5)))
             default_seed = f"{self.engine.campaign.scene_seed}_{self._oracle_counter}"
             seed = str(params.get("seed", default_seed))
@@ -3270,27 +3317,7 @@ class SessionRuntime:
                 ruleset=self.engine.ruleset,
             )
             f_issues = lint_dungeon_floors(self.dungeon_graph)
-            clue_matrix = MysteryClueMatrix(
-                matrix_id=f"clues_{self.engine.adventure.module_id}",
-                title=self.engine.adventure.title,
-                revelations={
-                    "rev_main": MysteryRevelationSpec(
-                        revelation_id="rev_main",
-                        title=self.engine.adventure.title,
-                        clue_sources=tuple(
-                            ClueSourceSpec(
-                                source_id=f"clue_{idx}",
-                                kind="room_prop",
-                                label=prop,
-                            )
-                            for idx, prop in enumerate(
-                                [p.name for rm in self.engine.rooms.values() for p in rm.props][:3]
-                            )
-                        ),
-                    )
-                },
-            )
-            clue_issues = lint_three_clue_matrix(clue_matrix)
+            clue_issues = lint_three_clue_matrix(self.clue_matrix)
             return {
                 "ruleset_diagnostics": [d.model_dump(mode="json") for d in rs_report.diagnostics],
                 "world_issues": [i.model_dump(mode="json") for i in w_issues],
@@ -3362,6 +3389,16 @@ class SessionRuntime:
                 },
             )
             return tick_res.model_dump(mode="json")
+
+        phase4_res = dispatch_phase4_director_action(
+            self,
+            action,
+            params,
+            seat_id=seat_id,
+            seat_role=seat_role,
+        )
+        if phase4_res is not None:
+            return phase4_res
 
         _ = seat_role
         raise KeyError(f"Unknown director action '{action}'.")
@@ -3702,9 +3739,16 @@ class SessionRuntime:
                             {
                                 "entry_id": entry.entry_id,
                                 "topic_label": entry.topic_label,
+                                "is_rumor": entry.is_rumor,
                                 "min_disposition_tier": entry.min_disposition_tier,
+                                "required_clue_ids": list(entry.required_clue_ids),
+                                "required_item_ids": list(entry.required_item_ids),
+                                "required_deed_tags": list(entry.required_deed_tags),
+                                "required_clock_id": entry.required_clock_id,
+                                "required_clock_min": entry.required_clock_min,
                                 "default_response": entry.default_response,
                                 "keywords": list(entry.keywords),
+                                "outcome": entry.outcome.model_dump(mode="json"),
                             }
                             for entry in prof.knowledge_entries
                         ],
@@ -3718,19 +3762,69 @@ class SessionRuntime:
             topic_label = str(params["topic_label"]).strip()
             reply = str(params["default_response"]).strip()
             min_raw = str(params.get("min_disposition_tier") or "neutral").strip()
-            valid_tiers = {"hostile", "wary", "neutral", "friendly", "trusted"}
+            if min_raw == "wary":
+                min_raw = "guarded"
+            valid_tiers = {"hostile", "guarded", "neutral", "friendly", "trusted"}
             min_tier: DispositionTier = (
                 cast(DispositionTier, min_raw) if min_raw in valid_tiers else "neutral"
             )
             topic_slug = topic_label.lower().replace(" ", "_")
             default_entry_id = f"{npc_id}_{topic_slug}_{len(prof.knowledge_entries) + 1}"
             entry_id = str(params.get("entry_id") or default_entry_id)
+
+            def _str_tuple(raw_val: object) -> tuple[str, ...]:
+                if isinstance(raw_val, Sequence) and not isinstance(raw_val, (str, bytes)):
+                    return tuple(str(x).strip() for x in raw_val if str(x).strip())
+                if isinstance(raw_val, str) and raw_val.strip():
+                    return tuple(s.strip() for s in raw_val.split(",") if s.strip())
+                return ()
+
+            raw_by_tier = params.get("responses_by_tier")
+            responses_by_tier: dict[DispositionTier, str] = {}
+            if isinstance(raw_by_tier, Mapping):
+                for tk, tv in raw_by_tier.items():
+                    tkey = "guarded" if str(tk) == "wary" else str(tk)
+                    if tkey in valid_tiers and str(tv).strip():
+                        responses_by_tier[cast(DispositionTier, tkey)] = str(tv).strip()
+
+            raw_outcome = params.get("outcome")
+            outcome_spec = (
+                DialogueOutcomeSpec.model_validate(raw_outcome)
+                if isinstance(raw_outcome, Mapping)
+                else DialogueOutcomeSpec(
+                    reveal_clue_ids=_str_tuple(params.get("reveal_clue_ids")),
+                    grant_item_ids=_str_tuple(params.get("grant_item_ids")),
+                    advance_clock_id=(
+                        str(params["advance_clock_id"]).strip()
+                        if params.get("advance_clock_id")
+                        else None
+                    ),
+                    advance_clock_delta=_int_val(params.get("advance_clock_delta"), 0),
+                    trust_delta=_int_val(params.get("trust_delta"), 0),
+                    respect_delta=_int_val(params.get("respect_delta"), 0),
+                    fear_delta=_int_val(params.get("fear_delta"), 0),
+                )
+            )
             new_entry = NpcKnowledgeEntry(
                 entry_id=entry_id,
                 topic_label=topic_label,
-                keywords=tuple(w for w in topic_label.lower().split() if w) or (entry_id,),
+                keywords=_str_tuple(params.get("keywords"))
+                or tuple(w for w in topic_label.lower().split() if w)
+                or (entry_id,),
+                is_rumor=bool(params.get("is_rumor", False)),
                 min_disposition_tier=min_tier,
+                required_clue_ids=_str_tuple(params.get("required_clue_ids")),
+                required_item_ids=_str_tuple(params.get("required_item_ids")),
+                required_deed_tags=_str_tuple(params.get("required_deed_tags")),
+                required_clock_id=(
+                    str(params["required_clock_id"]).strip()
+                    if params.get("required_clock_id")
+                    else None
+                ),
+                required_clock_min=_int_val(params.get("required_clock_min"), 0),
+                responses_by_tier=responses_by_tier,
                 default_response=reply,
+                outcome=outcome_spec,
             )
             updated_prof = prof.model_copy(
                 update={"knowledge_entries": (*prof.knowledge_entries, new_entry)}
@@ -3744,7 +3838,14 @@ class SessionRuntime:
         if action == "dialogue_preview":
             npc_id = str(params["npc_id"]).strip()
             prof = self.dialogue_broker.get_profile(npc_id)
-            tier_trust = {"hostile": -30, "wary": -10, "neutral": 0, "friendly": 20, "trusted": 40}
+            tier_trust = {
+                "hostile": -30,
+                "guarded": -10,
+                "wary": -10,
+                "neutral": 0,
+                "friendly": 20,
+                "trusted": 40,
+            }
             disp_raw = str(params.get("disposition") or "").strip().lower()
             preview_prof = (
                 prof.model_copy(update={"trust": tier_trust[disp_raw], "respect": 0, "fear": 0})
