@@ -63,6 +63,9 @@ from app.storage import (  # noqa: E402
     PortableCharacterPayload,
     UsageLedgerEntry,
 )
+from app.vtt import (  # noqa: E402
+    SpatialSceneMap,
+)
 from app.world_gen import (  # noqa: E402
     ChronologySnapshot,
     FactionClockSpec,
@@ -104,6 +107,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "ruleset": RulesetSchema,
     "safety_contract": AnonymousSessionSafetyContract,
     "seat_record": SeatRecord,
+    "spatial_scene_map": SpatialSceneMap,
     "staging_job": IngestionStagingJob,
     "time_skip": TimeSkipProposal,
     "usage_ledger": UsageLedgerEntry,

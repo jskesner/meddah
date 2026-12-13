@@ -1,0 +1,671 @@
+{
+  "$defs": {
+    "AoeStencilSpec": {
+      "additionalProperties": false,
+      "description": "Interactive area-of-effect template specification with optional wall clipping.",
+      "properties": {
+        "aperture_deg": {
+          "default": 60.0,
+          "exclusiveMinimum": 0.0,
+          "maximum": 360.0,
+          "title": "Aperture Deg",
+          "type": "number"
+        },
+        "direction_deg": {
+          "default": 0.0,
+          "title": "Direction Deg",
+          "type": "number"
+        },
+        "hazard_tag": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Hazard Tag"
+        },
+        "height_cells": {
+          "default": 4.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Height Cells",
+          "type": "number"
+        },
+        "inner_radius_cells": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Inner Radius Cells",
+          "type": "number"
+        },
+        "origin_x": {
+          "title": "Origin X",
+          "type": "number"
+        },
+        "origin_y": {
+          "title": "Origin Y",
+          "type": "number"
+        },
+        "origin_z": {
+          "default": 0.0,
+          "title": "Origin Z",
+          "type": "number"
+        },
+        "persistent": {
+          "default": false,
+          "title": "Persistent",
+          "type": "boolean"
+        },
+        "radius_or_length_cells": {
+          "exclusiveMinimum": 0.0,
+          "title": "Radius Or Length Cells",
+          "type": "number"
+        },
+        "shape": {
+          "enum": [
+            "circle",
+            "cone",
+            "line",
+            "cube",
+            "ring"
+          ],
+          "title": "Shape",
+          "type": "string"
+        },
+        "stencil_id": {
+          "minLength": 1,
+          "title": "Stencil Id",
+          "type": "string"
+        },
+        "wall_clipped": {
+          "default": true,
+          "title": "Wall Clipped",
+          "type": "boolean"
+        },
+        "width_cells": {
+          "default": 1.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Width Cells",
+          "type": "number"
+        }
+      },
+      "required": [
+        "stencil_id",
+        "shape",
+        "origin_x",
+        "origin_y",
+        "radius_or_length_cells"
+      ],
+      "title": "AoeStencilSpec",
+      "type": "object"
+    },
+    "LightSourceSpec": {
+      "additionalProperties": false,
+      "description": "Dynamic spatial light emitter with bright/dim radii and optional directional cone.",
+      "properties": {
+        "bright_radius_cells": {
+          "default": 4.0,
+          "minimum": 0.0,
+          "title": "Bright Radius Cells",
+          "type": "number"
+        },
+        "color_tint": {
+          "default": "#ffd27d",
+          "title": "Color Tint",
+          "type": "string"
+        },
+        "cone_angle_deg": {
+          "anyOf": [
+            {
+              "exclusiveMinimum": 0.0,
+              "maximum": 360.0,
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Cone Angle Deg"
+        },
+        "dim_radius_cells": {
+          "default": 8.0,
+          "minimum": 0.0,
+          "title": "Dim Radius Cells",
+          "type": "number"
+        },
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "facing_deg": {
+          "default": 0.0,
+          "title": "Facing Deg",
+          "type": "number"
+        },
+        "light_id": {
+          "minLength": 1,
+          "title": "Light Id",
+          "type": "string"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "z": {
+          "default": 0.0,
+          "title": "Z",
+          "type": "number"
+        }
+      },
+      "required": [
+        "light_id",
+        "x",
+        "y"
+      ],
+      "title": "LightSourceSpec",
+      "type": "object"
+    },
+    "MapAnnotation": {
+      "additionalProperties": false,
+      "description": "Persistent sticky pin, tactical arrow, or freehand stroke layered onto a scene map.",
+      "properties": {
+        "annotation_id": {
+          "minLength": 1,
+          "title": "Annotation Id",
+          "type": "string"
+        },
+        "author_seat_id": {
+          "minLength": 1,
+          "title": "Author Seat Id",
+          "type": "string"
+        },
+        "gm_only": {
+          "default": false,
+          "title": "Gm Only",
+          "type": "boolean"
+        },
+        "kind": {
+          "default": "sticky_pin",
+          "enum": [
+            "sticky_pin",
+            "arrow",
+            "freehand"
+          ],
+          "title": "Kind",
+          "type": "string"
+        },
+        "label": {
+          "default": "",
+          "title": "Label",
+          "type": "string"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "x2": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "X2"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "y2": {
+          "anyOf": [
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Y2"
+        }
+      },
+      "required": [
+        "annotation_id",
+        "author_seat_id",
+        "x",
+        "y"
+      ],
+      "title": "MapAnnotation",
+      "type": "object"
+    },
+    "MapPingEvent": {
+      "additionalProperties": false,
+      "description": "Seat-originated map ping or GM camera-pull focus beacon.",
+      "properties": {
+        "camera_pull": {
+          "default": false,
+          "title": "Camera Pull",
+          "type": "boolean"
+        },
+        "color": {
+          "default": "#38bdf8",
+          "title": "Color",
+          "type": "string"
+        },
+        "display_name": {
+          "minLength": 1,
+          "title": "Display Name",
+          "type": "string"
+        },
+        "floor_id": {
+          "default": "floor_0",
+          "title": "Floor Id",
+          "type": "string"
+        },
+        "ping_id": {
+          "minLength": 1,
+          "title": "Ping Id",
+          "type": "string"
+        },
+        "room_id": {
+          "minLength": 1,
+          "title": "Room Id",
+          "type": "string"
+        },
+        "seat_id": {
+          "minLength": 1,
+          "title": "Seat Id",
+          "type": "string"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        }
+      },
+      "required": [
+        "ping_id",
+        "seat_id",
+        "display_name",
+        "x",
+        "y",
+        "room_id"
+      ],
+      "title": "MapPingEvent",
+      "type": "object"
+    },
+    "OccluderWall": {
+      "additionalProperties": false,
+      "description": "2.5D ray-cast occluder wall or portal with independent movement/sight/height bounds.",
+      "properties": {
+        "cover_grade": {
+          "default": "total",
+          "enum": [
+            "none",
+            "half",
+            "three_quarters",
+            "total"
+          ],
+          "title": "Cover Grade",
+          "type": "string"
+        },
+        "door_state": {
+          "default": "none",
+          "enum": [
+            "none",
+            "open",
+            "closed",
+            "locked"
+          ],
+          "title": "Door State",
+          "type": "string"
+        },
+        "light_block": {
+          "default": true,
+          "title": "Light Block",
+          "type": "boolean"
+        },
+        "movement_block": {
+          "default": "normal",
+          "enum": [
+            "none",
+            "normal",
+            "ethereal"
+          ],
+          "title": "Movement Block",
+          "type": "string"
+        },
+        "sight_block": {
+          "default": "normal",
+          "enum": [
+            "none",
+            "normal",
+            "one_way",
+            "terrain_ledge"
+          ],
+          "title": "Sight Block",
+          "type": "string"
+        },
+        "wall_id": {
+          "minLength": 1,
+          "title": "Wall Id",
+          "type": "string"
+        },
+        "x1": {
+          "title": "X1",
+          "type": "number"
+        },
+        "x2": {
+          "title": "X2",
+          "type": "number"
+        },
+        "y1": {
+          "title": "Y1",
+          "type": "number"
+        },
+        "y2": {
+          "title": "Y2",
+          "type": "number"
+        },
+        "z_bottom": {
+          "default": 0.0,
+          "title": "Z Bottom",
+          "type": "number"
+        },
+        "z_top": {
+          "default": 10.0,
+          "title": "Z Top",
+          "type": "number"
+        }
+      },
+      "required": [
+        "wall_id",
+        "x1",
+        "y1",
+        "x2",
+        "y2"
+      ],
+      "title": "OccluderWall",
+      "type": "object"
+    },
+    "SpatialScaleConfig": {
+      "additionalProperties": false,
+      "description": "Ruleset & live-rescalable spatial topology, cell metric, and unit scale.",
+      "properties": {
+        "cell_distance": {
+          "default": 5.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Cell Distance",
+          "type": "number"
+        },
+        "diagonal_metric": {
+          "default": "chebyshev",
+          "enum": [
+            "chebyshev",
+            "alternating_diagonal",
+            "manhattan",
+            "euclidean"
+          ],
+          "title": "Diagonal Metric",
+          "type": "string"
+        },
+        "distance_unit": {
+          "default": "ft",
+          "minLength": 1,
+          "title": "Distance Unit",
+          "type": "string"
+        },
+        "height_cells": {
+          "default": 20,
+          "minimum": 1,
+          "title": "Height Cells",
+          "type": "integer"
+        },
+        "scale_preset": {
+          "default": "skirmish",
+          "enum": [
+            "skirmish",
+            "battlefield",
+            "fleet",
+            "abstract_zones"
+          ],
+          "title": "Scale Preset",
+          "type": "string"
+        },
+        "topology": {
+          "default": "square",
+          "enum": [
+            "square",
+            "hex_pointy",
+            "hex_flat",
+            "gridless_euclidean"
+          ],
+          "title": "Topology",
+          "type": "string"
+        },
+        "width_cells": {
+          "default": 20,
+          "minimum": 1,
+          "title": "Width Cells",
+          "type": "integer"
+        }
+      },
+      "title": "SpatialScaleConfig",
+      "type": "object"
+    },
+    "TokenSpatialState": {
+      "additionalProperties": false,
+      "description": "Authoritative spatial token state synchronized between 2.5D VTT and Ruleset VM.",
+      "properties": {
+        "awareness_badge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Awareness Badge"
+        },
+        "darkvision_range_cells": {
+          "default": 0.0,
+          "minimum": 0.0,
+          "title": "Darkvision Range Cells",
+          "type": "number"
+        },
+        "disguise_badge": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Disguise Badge"
+        },
+        "entity_id": {
+          "minLength": 1,
+          "title": "Entity Id",
+          "type": "string"
+        },
+        "faction_disposition": {
+          "default": "neutral",
+          "enum": [
+            "ally",
+            "hostile",
+            "neutral"
+          ],
+          "title": "Faction Disposition",
+          "type": "string"
+        },
+        "height": {
+          "default": 5.0,
+          "exclusiveMinimum": 0.0,
+          "title": "Height",
+          "type": "number"
+        },
+        "move_speed_cells": {
+          "default": 6.0,
+          "minimum": 0.0,
+          "title": "Move Speed Cells",
+          "type": "number"
+        },
+        "perceived_name": {
+          "default": "",
+          "title": "Perceived Name",
+          "type": "string"
+        },
+        "reach_cells": {
+          "default": 1.0,
+          "minimum": 0.0,
+          "title": "Reach Cells",
+          "type": "number"
+        },
+        "vision_range_cells": {
+          "default": 12.0,
+          "minimum": 0.0,
+          "title": "Vision Range Cells",
+          "type": "number"
+        },
+        "x": {
+          "title": "X",
+          "type": "number"
+        },
+        "y": {
+          "title": "Y",
+          "type": "number"
+        },
+        "z_elevation": {
+          "default": 0.0,
+          "title": "Z Elevation",
+          "type": "number"
+        }
+      },
+      "required": [
+        "entity_id",
+        "x",
+        "y"
+      ],
+      "title": "TokenSpatialState",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Authoritative 2.5D scene map state storing grid geometry, FoW memory, and overlays.",
+  "properties": {
+    "annotations": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/MapAnnotation"
+      },
+      "title": "Annotations",
+      "type": "array"
+    },
+    "cell_elevations": {
+      "additionalProperties": {
+        "type": "number"
+      },
+      "title": "Cell Elevations",
+      "type": "object"
+    },
+    "difficult_cells": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Difficult Cells",
+      "type": "array"
+    },
+    "explored_by_seat": {
+      "additionalProperties": {
+        "items": {
+          "type": "string"
+        },
+        "type": "array"
+      },
+      "title": "Explored By Seat",
+      "type": "object"
+    },
+    "floor_id": {
+      "default": "floor_0",
+      "title": "Floor Id",
+      "type": "string"
+    },
+    "lights": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/LightSourceSpec"
+      },
+      "title": "Lights",
+      "type": "array"
+    },
+    "pings": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/MapPingEvent"
+      },
+      "title": "Pings",
+      "type": "array"
+    },
+    "room_id": {
+      "minLength": 1,
+      "title": "Room Id",
+      "type": "string"
+    },
+    "scale": {
+      "$ref": "#/$defs/SpatialScaleConfig"
+    },
+    "scene_id": {
+      "minLength": 1,
+      "title": "Scene Id",
+      "type": "string"
+    },
+    "stencils": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/AoeStencilSpec"
+      },
+      "title": "Stencils",
+      "type": "array"
+    },
+    "tokens": {
+      "additionalProperties": {
+        "$ref": "#/$defs/TokenSpatialState"
+      },
+      "title": "Tokens",
+      "type": "object"
+    },
+    "walls": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/OccluderWall"
+      },
+      "title": "Walls",
+      "type": "array"
+    }
+  },
+  "required": [
+    "scene_id",
+    "room_id"
+  ],
+  "title": "SpatialSceneMap",
+  "type": "object"
+}
