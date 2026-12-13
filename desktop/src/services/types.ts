@@ -316,6 +316,10 @@ export interface SessionSnapshot {
     }>;
     overlay_version: number;
   };
+  comms?: {
+    channels: Array<{ id: string; label: string; frequency_or_address?: string }>;
+    languages: Array<{ id: string; label: string }>;
+  };
   filtered_seat_view: {
     seat_id: string;
     seat_role: SeatRoleId;

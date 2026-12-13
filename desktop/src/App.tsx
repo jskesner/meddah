@@ -215,6 +215,21 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       ? "Electron Desktop"
       : "Unified Web Client";
 
+  const liveCommsChannels = session.snapshot?.comms?.channels?.length
+    ? [
+        { id: "say", label: "Say (Room)" },
+        { id: "whisper", label: "Whisper" },
+        ...session.snapshot.comms.channels.map((c) => ({
+          id: c.id,
+          label: c.frequency_or_address ? `${c.label} (${c.frequency_or_address})` : c.label,
+        })),
+        { id: "ooc", label: "OOC (//)" },
+      ]
+    : undefined;
+  const liveLanguages = session.snapshot?.comms?.languages?.length
+    ? session.snapshot.comms.languages.map((l) => l.label)
+    : undefined;
+
   function handleSubmitCommand(command: string, channel: CommsChannelId, language: string) {
     if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
       void session.sendMudCommand(command);
@@ -228,10 +243,13 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         id: `m_${prev.length + 1}`,
         seq: prev.length + 1,
         channel: entryChannel,
-        speaker: channel === "party_tac" ? "PartyTac" : "Rowan",
+        speaker: session.snapshot?.character?.name ?? "Rowan",
         text: `> ${command}`,
         language,
-        roomId: "sunken_vestibule",
+        roomId:
+          session.snapshot?.mud?.current_room?.room_id ??
+          session.snapshot?.campaign?.active_room_id ??
+          "sandbox_origin",
         bookmarked: false,
         timestampLabel: "19:41",
       },
@@ -455,6 +473,8 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               entries={entries}
               hotbarSlots={hotbarSlots}
               timeSkip={timeSkip}
+              commsChannels={liveCommsChannels}
+              languages={liveLanguages}
               onSubmitCommand={handleSubmitCommand}
               onToggleBookmark={handleToggleBookmark}
               onVoteTimeSkip={handleVoteTimeSkip}

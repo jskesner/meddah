@@ -62,6 +62,15 @@ def _print_turn(out: TextIO, turn: MudTurnResult, *, as_json: bool) -> None:
         out.write(ln + "\n")
 
 
+def _resolve_ruleset_id(store: HeadlessLibraryStore, requested: str | None) -> str:
+    if requested is not None and requested.strip():
+        return requested
+    available = store.list_rulesets()
+    if not available:
+        raise ValueError("No rulesets found; specify --ruleset <id_or_path> or import a ruleset.")
+    return str(available[0]["package_id"])
+
+
 def _run_attach(
     args: argparse.Namespace,
     *,
@@ -79,7 +88,7 @@ def _run_attach(
     sock_raw = cast(str | None, getattr(args, "admin_sock", None))
     token = cast(str | None, getattr(args, "token", None)) or os.environ.get("MEDDAH_ADMIN_TOKEN")
     campaign_id = cast(str | None, getattr(args, "campaign", None))
-    ruleset_id = cast(str, getattr(args, "ruleset", "classic_d20_fantasy"))
+    requested_ruleset = cast(str | None, getattr(args, "ruleset", None))
 
     # Remote WebSocket attach
     if server_url:
@@ -125,28 +134,26 @@ def _run_attach(
         if existing:
             target_cid = existing[0].campaign_id
         else:
-            loaded_rs, loaded_path = store.load_ruleset(ruleset_id)
+            resolved_rs = _resolve_ruleset_id(store, requested_ruleset)
+            loaded_rs, loaded_path = store.load_ruleset(resolved_rs)
             adv = load_adventure_for_ruleset(
                 loaded_rs,
                 ruleset_path=loaded_path,
                 sample_rulesets_dir=store.sample_rulesets_dir,
             )
-            target_cid = (
-                "ashfall_solo"
-                if ruleset_id == "classic_d20_fantasy"
-                else f"{loaded_rs.manifest.package_id}_solo"
-            )
-            store.create_campaign(target_cid, adv.title, ruleset_id)
+            target_cid = f"{loaded_rs.manifest.package_id}_solo"
+            store.create_campaign(target_cid, adv.title, resolved_rs)
     else:
         known = {c.campaign_id for c in store.list_campaigns()}
         if target_cid not in known:
-            loaded_rs, loaded_path = store.load_ruleset(ruleset_id)
+            resolved_rs = _resolve_ruleset_id(store, requested_ruleset)
+            loaded_rs, loaded_path = store.load_ruleset(resolved_rs)
             adv = load_adventure_for_ruleset(
                 loaded_rs,
                 ruleset_path=loaded_path,
                 sample_rulesets_dir=store.sample_rulesets_dir,
             )
-            store.create_campaign(target_cid, adv.title, ruleset_id)
+            store.create_campaign(target_cid, adv.title, resolved_rs)
 
     store.start_session(target_cid)
     eng = store.active_engine
@@ -222,7 +229,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--host", default="127.0.0.1")
     p_serve.add_argument("--port", type=int, default=8765)
     p_serve.add_argument("--campaign", default=None)
-    p_serve.add_argument("--ruleset", default="classic_d20_fantasy")
+    p_serve.add_argument("--ruleset", default=None)
     p_serve.add_argument("--ai-provider", default="none")
     p_serve.add_argument("--mode", choices=["table", "guild-server"], default="table")
     p_serve.add_argument("--serve-web-client", action="store_true")
@@ -231,7 +238,7 @@ def build_parser() -> argparse.ArgumentParser:
     # meddah attach
     p_attach = sub.add_parser("attach", help="Attach interactive Terminal CLI MUD client")
     p_attach.add_argument("--campaign", default=None)
-    p_attach.add_argument("--ruleset", default="classic_d20_fantasy")
+    p_attach.add_argument("--ruleset", default=None)
     p_attach.add_argument("--actor-name", default=None)
     p_attach.add_argument("--manual-roll", action="store_true")
     p_attach.add_argument("--script", default=None, help="Non-interactive command script file")
@@ -246,7 +253,7 @@ def build_parser() -> argparse.ArgumentParser:
     p_cc = camp_sub.add_parser("create")
     p_cc.add_argument("campaign_id")
     p_cc.add_argument("--name", default=None)
-    p_cc.add_argument("--ruleset", default="classic_d20_fantasy")
+    p_cc.add_argument("--ruleset", default=None)
     p_ci = camp_sub.add_parser("import")
     p_ci.add_argument("archive_path")
     p_ci.add_argument("--campaign-id", default=None)

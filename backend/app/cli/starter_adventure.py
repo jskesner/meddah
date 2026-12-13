@@ -15,6 +15,8 @@ from app.cli.models import (
     RoomPropSpec,
 )
 from app.ruleset_vm import (
+    DEFAULT_BODY_LOCATIONS,
+    DEFAULT_WEARABLE_LAYERS,
     CapacityRule,
     CreationGraphSpec,
     EntityState,
@@ -34,103 +36,51 @@ from app.ruleset_vm import (
 DEFAULT_SAMPLE_RULESETS_DIR = Path(__file__).resolve().parents[3] / "sample_rulesets"
 
 
-def build_ashfall_rooms() -> dict[str, RoomNodeSpec]:
-    """Return the default 6-room Z0 <-> Z-1 starter graph (Ashfall fallback)."""
+def build_neutral_sandbox_rooms() -> dict[str, RoomNodeSpec]:
+    """Return a minimal 2-room Z0 <-> Z-1 neutral sandbox graph."""
     rooms = (
         RoomNodeSpec(
-            room_id="ashfall_courtyard",
-            name="Ashfall Courtyard",
+            room_id="sandbox_origin",
+            name="Sandbox Origin",
             floor_index=0,
             description=(
-                "Weathered flagstone surrounds a moss-grown well beside the sinkhole stairs."
+                "A clean, genre-neutral staging chamber with an inspection pylon and lower stair."
             ),
-            exits={"south": "gatehouse_arch", "down": "sunken_vestibule"},
-            npc_ids=("comp_vane",),
-            prop_notes=("iron brazier", "sunken stairwell"),
+            exits={"down": "sandbox_lower"},
+            npc_ids=("npc_guide",),
+            prop_notes=("inspection pylon", "lower stair"),
         ),
         RoomNodeSpec(
-            room_id="gatehouse_arch",
-            name="Broken Gatehouse",
-            floor_index=0,
-            description=(
-                "Rusted portcullis chains hang beside a carved lintel overlooking the yard."
-            ),
-            exits={"north": "ashfall_courtyard", "east": "watchtower_ruin"},
-            npc_ids=(),
-            prop_notes=("weathered notice board",),
-        ),
-        RoomNodeSpec(
-            room_id="watchtower_ruin",
-            name="Collapsed Watchtower",
-            floor_index=0,
-            description=(
-                "Cold wind sweeps cracked battlements where a translucent scholar lingers."
-            ),
-            exits={"west": "gatehouse_arch"},
-            npc_ids=("npc_archivist_shade",),
-            prop_notes=("fallen astrolabe",),
-        ),
-        RoomNodeSpec(
-            room_id="sunken_vestibule",
-            name="Sunken Vestibule",
+            room_id="sandbox_lower",
+            name="Sandbox Lower Chamber",
             floor_index=-1,
             description=(
-                "Damp slate steps descend beneath the earth into a pillared ante-chamber."
+                "A quiet testing sub-chamber beneath the staging floor with a practice station."
             ),
-            exits={
-                "up": "ashfall_courtyard",
-                "north": "ossuary_nave",
-                "east": "scriptorium_alcove",
-            },
-            npc_ids=("npc_crypt_warden",),
-            prop_notes=("sealed bronze urn", "hanging oil sconce"),
-        ),
-        RoomNodeSpec(
-            room_id="scriptorium_alcove",
-            name="Drowned Scriptorium",
-            floor_index=-1,
-            description=(
-                "Stone lecterns jut above ink-dark puddles with copper canisters sealed in wax."
-            ),
-            exits={"west": "sunken_vestibule"},
-            npc_ids=(),
-            prop_notes=("wax-sealed canister",),
-        ),
-        RoomNodeSpec(
-            room_id="ossuary_nave",
-            name="Ossuary Nave",
-            floor_index=-1,
-            description=(
-                "Vaulted ribs frame a central altar guarded by a rattling reliquary sentinel."
-            ),
-            exits={"south": "sunken_vestibule"},
-            npc_ids=("npc_bone_sentinel",),
-            prop_notes=("ash-covered altar",),
+            exits={"up": "sandbox_origin"},
+            npc_ids=("npc_sparring_dummy",),
+            prop_notes=("calibration marker",),
         ),
     )
     return {room.room_id: room for room in rooms}
 
 
-def build_fallback_ashfall_adventure(ruleset: RulesetSchema) -> AdventureModuleSpec:
-    """Build an agnostic default AdventureModuleSpec when no adventure.json is bundled."""
-    ashfall = build_ashfall_rooms()
+def build_neutral_sandbox_adventure(ruleset: RulesetSchema) -> AdventureModuleSpec:
+    """Build a minimal genre-neutral sandbox AdventureModuleSpec when no module is bundled."""
+    sandbox = build_neutral_sandbox_rooms()
     rooms = (
-        ashfall["ashfall_courtyard"],
-        ashfall["gatehouse_arch"],
-        ashfall["watchtower_ruin"],
-        ashfall["sunken_vestibule"],
-        ashfall["scriptorium_alcove"],
-        ashfall["ossuary_nave"].model_copy(
+        sandbox["sandbox_origin"],
+        sandbox["sandbox_lower"].model_copy(
             update={
                 "props": (
                     RoomPropSpec(
-                        prop_id="ash_altar",
-                        name="Ash-Covered Altar",
-                        aliases=("altar",),
-                        short_description="A cracked basalt slab overlooking the ossuary.",
-                        examine_text="Solar grooves wait to be consecrated.",
-                        search_text="You brush away soot from the solar sigil.",
-                        grants_flag="altar_surveyed",
+                        prop_id="sandbox_marker",
+                        name="Calibration Marker",
+                        aliases=("marker", "pylon"),
+                        short_description="A neutral geometric survey pedestal in the lower room.",
+                        examine_text="Baseline spatial coordinates are etched along the rim.",
+                        search_text="You confirm the calibration marker registers cleanly.",
+                        grants_flag="sandbox_surveyed",
                         one_time=True,
                     ),
                 )
@@ -139,101 +89,73 @@ def build_fallback_ashfall_adventure(ruleset: RulesetSchema) -> AdventureModuleS
     )
     npcs = (
         AdventureNpcSpec(
-            entity_id="comp_vane",
-            name="Vane",
-            room_id="ashfall_courtyard",
+            entity_id="npc_guide",
+            name="Guide",
+            room_id="sandbox_origin",
             role="companion",
-            description="A scarred scout watching the sunken stairwell.",
-            greeting='"Watch your footing on the wet slate stairs (`down`)."',
+            description="A calm attendant standing beside the staging stairwell.",
+            greeting='"Descend via `down`, inspect `actions`, or test covert and item systems."',
             stat_offset=0,
             topics=(
                 DialogueTopicSpec(
-                    topic_id="crypt",
-                    keywords=("crypt", "stairs", "warden"),
-                    response='"The Crypt Warden holds a Signet Vault Key in the vestibule below."',
-                    grants_flag="briefed_by_vane",
+                    topic_id="overview",
+                    keywords=("help", "overview", "sandbox"),
+                    response='"The practice chamber lies below (`down`)."',
+                    grants_flag="briefed_by_guide",
                 ),
             ),
         ),
         AdventureNpcSpec(
-            entity_id="npc_archivist_shade",
-            name="Archivist Shade",
-            room_id="watchtower_ruin",
-            role="neutral",
-            description="A translucent scholar drifting beside shattered battlements.",
-            greeting='"Seek the inner nave beneath the abbey flagstones."',
-            stat_offset=0,
-        ),
-        AdventureNpcSpec(
-            entity_id="npc_crypt_warden",
-            name="Crypt Warden",
-            room_id="sunken_vestibule",
+            entity_id="npc_sparring_dummy",
+            name="Sparring Construct",
+            room_id="sandbox_lower",
             role="hostile",
-            description="An iron-clad guardian blocking the lower stairs.",
-            greeting="The Crypt Warden hefts a rusted blade across the threshold.",
+            description="An inert calibration automaton holding a removable practice token.",
+            greeting="The Sparring Construct hums softly at ready stance.",
             stat_offset=-1,
             pool_overrides={},
-            carried_item_ids=("crypt_vault_key",),
-        ),
-        AdventureNpcSpec(
-            entity_id="npc_bone_sentinel",
-            name="Bone Sentinel",
-            room_id="ossuary_nave",
-            role="boss",
-            description="A towering bronze-and-bone guardian before the central altar.",
-            greeting="Cobalt sparks hiss inside the Bone Sentinel's ribs.",
-            stat_offset=-1,
+            carried_item_ids=("sandbox_token",),
         ),
     )
     items = (
         RoomItemSpec(
-            item_id="ashfall_lantern",
-            name="Brass Storm Lantern",
-            description="Casts warm amber light through dark corridors.",
-            tags=("light_source",),
+            item_id="sandbox_kit",
+            name="Field Kit",
+            description="A general-purpose utility pouch for testing inventory and equip flows.",
+            tags=("utility",),
         ),
         RoomItemSpec(
-            item_id="brass_lockpicks",
-            name="Fine Pickroll",
-            description="Tempered steel picks wrapped in oiled leather.",
-            tags=("tools",),
-        ),
-        RoomItemSpec(
-            item_id="crypt_vault_key",
-            name="Signet Vault Key",
-            description="An etched bronze key carried by the Crypt Warden.",
-            tags=("key",),
+            item_id="sandbox_token",
+            name="Practice Token",
+            description="A brass numbered disc carried by the Sparring Construct.",
+            concealable=True,
+            tags=("token",),
         ),
     )
     stages = (
         QuestStageSpec(
-            stage_id="fallback_explore",
-            title="Descend into the Sunken Crypt",
-            objective=(
-                "Explore the lower level (`down` -> `north`) and inspect the Ash-Covered Altar."
-            ),
-            hint="Use `down`, `north`, and `search ash_altar`.",
-            complete_if_flags=("altar_surveyed",),
-            completion_narrative="You complete your survey of the Sunken Crypt.",
+            stage_id="sandbox_explore",
+            title="Inspect the Lower Chamber",
+            objective="Descend (`down`) and survey the Calibration Marker.",
+            hint="Use `down` and `search sandbox_marker`.",
+            complete_if_flags=("sandbox_surveyed",),
+            completion_narrative="Sandbox calibration objective verified.",
         ),
     )
     return AdventureModuleSpec(
-        module_id=f"ashfall_{ruleset.manifest.package_id}",
-        title="The Sunken Crypt of Ashfall",
-        subtitle=f"{ruleset.manifest.name} — Agnostic Sandbox Scenario",
+        module_id=f"sandbox_{ruleset.manifest.package_id}",
+        title=f"{ruleset.manifest.name} Sandbox",
+        subtitle=f"{ruleset.manifest.name} — Neutral Agnostic Sandbox",
         ruleset_id=ruleset.manifest.package_id,
         opening_briefing=(
-            f"Loaded ruleset '{ruleset.manifest.name}' onto the Ashfall sandbox.",
-            (
-                "Explore the courtyard and lower crypt, test capabilities with `actions`, "
-                "or talk to Vane."
-            ),
+            f"Loaded ruleset '{ruleset.manifest.name}' into the neutral sandbox.",
+            "Move between levels (`down`/`up`), test `actions`, inventory, or covert checks.",
         ),
         victory_epilogue=(
-            "Sandbox objective complete! Continue exploring or try another ruleset.",
+            "Sandbox objective complete! Load an adventure module or continue testing.",
         ),
-        start_room_id="ashfall_courtyard",
-        starter_item_ids=("ashfall_lantern", "brass_lockpicks"),
+        start_room_id="sandbox_origin",
+        starter_item_ids=("sandbox_kit",),
         rooms=rooms,
         npcs=npcs,
         items=items,
@@ -247,7 +169,7 @@ def load_adventure_for_ruleset(
     ruleset_path: Path | None = None,
     sample_rulesets_dir: Path | None = None,
 ) -> AdventureModuleSpec:
-    """Resolve matching showcase `adventure.json` for ruleset, or fall back to Ashfall."""
+    """Resolve matching showcase `adventure.json` for ruleset, or fall back to neutral sandbox."""
     candidates: list[Path] = []
     if ruleset_path is not None:
         candidates.append(Path(ruleset_path).parent / "adventure.json")
@@ -257,7 +179,7 @@ def load_adventure_for_ruleset(
     for adv_path in candidates:
         if adv_path.is_file():
             return AdventureModuleSpec.model_validate_json(adv_path.read_text(encoding="utf-8"))
-    return build_fallback_ashfall_adventure(ruleset)
+    return build_neutral_sandbox_adventure(ruleset)
 
 
 def _baseline_maps_from_ruleset(
@@ -290,7 +212,7 @@ def _baseline_maps_from_ruleset(
 
 
 def _to_item_node(spec: RoomItemSpec, *, owner_entity_id: str | None = None) -> ItemNode:
-    concealed = "tools" in spec.tags or "key" in spec.tags
+    concealed = spec.concealable or spec.slot_accessibility == "concealed"
     wearable = (
         WearableLayerSpec(
             layer_id=spec.wearable_layer or "protective_armor",
@@ -403,7 +325,10 @@ def _apply_loadout(
         slot = entry.get("slot")
         wear_flag = bool(entry.get("wear") or entry.get("worn"))
         node = updated.items[item_id]
-        if wear_flag or slot == "worn_armor":
+        if wear_flag or (
+            node.wearable is not None
+            and (not isinstance(slot, str) or slot not in updated.attachment_nodes)
+        ):
             updated = wear_item(updated, item_id)
         elif isinstance(slot, str) and slot:
             updated = equip_to_node(updated, item_id, slot)
@@ -414,13 +339,27 @@ def _apply_loadout(
     return updated
 
 
+def _new_inventory_for_ruleset(ruleset: RulesetSchema) -> InventoryGraphState:
+    cfg = ruleset.inventory_config
+    if cfg is None:
+        return InventoryGraphState(root_capacity=CapacityRule(mode="unlimited"))
+    return InventoryGraphState(
+        root_capacity=CapacityRule(mode="unlimited"),
+        attachment_nodes=cfg.attachment_nodes or InventoryGraphState().attachment_nodes,
+        layer_order=cfg.layer_order or DEFAULT_WEARABLE_LAYERS,
+        body_locations=cfg.body_locations or DEFAULT_BODY_LOCATIONS,
+    )
+
+
 def _sync_with_base_actions(
+    ruleset: RulesetSchema,
     entity: EntityState,
     inv: InventoryGraphState,
     base_actions: tuple[str, ...],
 ) -> EntityState:
     """Sync active inventory auras & equipped slots while preserving base/archetype actions."""
-    synced = sync_inventory_auras_to_entity(entity, inv)
+    slot_aliases = ruleset.inventory_config.slot_aliases if ruleset.inventory_config else None
+    synced = sync_inventory_auras_to_entity(entity, inv, slot_aliases=slot_aliases)
     if base_actions:
         merged = tuple(dict.fromkeys([*base_actions, *synced.granted_actions]))
         synced = synced.model_copy(update={"granted_actions": merged})
@@ -467,9 +406,9 @@ def bootstrap_adventure_state(
 
     entity_rooms: dict[str, str] = {"pc_lead": adventure.start_room_id}
     inventories: dict[str, InventoryGraphState] = {
-        "pc_lead": InventoryGraphState(root_capacity=CapacityRule(mode="unlimited")),
-        "__scene_stash__": InventoryGraphState(root_capacity=CapacityRule(mode="unlimited")),
-        "__consumed__": InventoryGraphState(root_capacity=CapacityRule(mode="unlimited")),
+        "pc_lead": _new_inventory_for_ruleset(ruleset),
+        "__scene_stash__": _new_inventory_for_ruleset(ruleset),
+        "__consumed__": _new_inventory_for_ruleset(ruleset),
     }
 
     item_specs = {item.item_id: item for item in adventure.items}
@@ -492,7 +431,7 @@ def bootstrap_adventure_state(
         owner_entity_id="pc_lead",
         placed_in_owner=placed_in_owner,
     )
-    lead_entity = _sync_with_base_actions(lead_entity, inventories["pc_lead"], pc_actions)
+    lead_entity = _sync_with_base_actions(ruleset, lead_entity, inventories["pc_lead"], pc_actions)
     entities: list[EntityState] = [lead_entity]
 
     for npc in adventure.npcs:
@@ -507,7 +446,7 @@ def bootstrap_adventure_state(
             if pool_k in npc_pools or pool_k in ruleset.resource_pools:
                 npc_pools[pool_k] = override_val
 
-        npc_inv = InventoryGraphState(root_capacity=CapacityRule(mode="unlimited"))
+        npc_inv = _new_inventory_for_ruleset(ruleset)
         for item_id in npc.carried_item_ids:
             spec = item_specs.get(item_id)
             if spec is not None and item_id not in placed_in_owner:
@@ -531,7 +470,7 @@ def bootstrap_adventure_state(
             available_forms=forms_list if npc.role == "companion" else (),
             is_player_controlled=False,
         )
-        npc_entity = _sync_with_base_actions(npc_entity, npc_inv, npc_actions)
+        npc_entity = _sync_with_base_actions(ruleset, npc_entity, npc_inv, npc_actions)
         entities.append(npc_entity)
         entity_rooms[npc.entity_id] = npc.room_id
         inventories[npc.entity_id] = npc_inv
@@ -554,8 +493,8 @@ def bootstrap_entities_for_ruleset(
     *,
     actor_name: str = "Traveler",
 ) -> tuple[list[EntityState], dict[str, InventoryGraphState]]:
-    """Backwards-compatible entity + inventory initializer backed by Ashfall fallback."""
-    adventure = build_fallback_ashfall_adventure(ruleset)
+    """Backwards-compatible entity + inventory initializer backed by neutral sandbox."""
+    adventure = build_neutral_sandbox_adventure(ruleset)
     entities, inventories, _, _ = bootstrap_adventure_state(
         ruleset,
         adventure,

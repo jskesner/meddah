@@ -317,6 +317,7 @@
           "tier_id": "crit",
           "label": "Critical Hit (Natural 20)",
           "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -331,6 +332,7 @@
           "tier_id": "hit",
           "label": "Hit",
           "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -345,6 +347,7 @@
           "tier_id": "miss",
           "label": "Miss",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -378,6 +381,7 @@
           "tier_id": "crit",
           "label": "Critical Hit (Natural 20)",
           "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -392,6 +396,7 @@
           "tier_id": "hit",
           "label": "Hit",
           "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -406,6 +411,7 @@
           "tier_id": "miss",
           "label": "Miss",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -439,12 +445,14 @@
           "tier_id": "resisted",
           "label": "Save Succeeded",
           "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
           "effects": []
         },
         {
           "tier_id": "save_fail",
           "label": "Save Failed",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "modify_pool",
@@ -486,12 +494,14 @@
           "tier_id": "success",
           "label": "Check Succeeded",
           "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
           "effects": []
         },
         {
           "tier_id": "fail",
           "label": "Check Failed",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -525,6 +535,7 @@
           "tier_id": "stabilized",
           "label": "Stabilized",
           "condition": "@roll.total >= 10",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "remove_condition",
@@ -546,6 +557,7 @@
           "tier_id": "still_dying",
           "label": "No Improvement",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -579,6 +591,7 @@
           "tier_id": "nat_20",
           "label": "Natural 20 (Regain 1 HP)",
           "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -614,6 +627,7 @@
           "tier_id": "nat_1",
           "label": "Natural 1 (2 Failures)",
           "condition": "@roll.raw_min <= 1",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "modify_pool",
@@ -628,6 +642,7 @@
           "tier_id": "success",
           "label": "Death Save Success (10+)",
           "condition": "@roll.total >= 10",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -642,6 +657,7 @@
           "tier_id": "failure",
           "label": "Death Save Failure (<10)",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "modify_pool",
@@ -664,6 +680,7 @@
         "attack_bonus": "-2"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -675,6 +692,7 @@
         "attack_bonus": "-2"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -686,6 +704,7 @@
       "blocks_tags": [
         "action"
       ],
+      "capability_blocks": [],
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -698,6 +717,10 @@
         "action",
         "reaction"
       ],
+      "capability_blocks": [
+        "vocal",
+        "somatic"
+      ],
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -709,6 +732,7 @@
         "attack_bonus": "-2"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -720,6 +744,7 @@
         "attack_bonus": "-2"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -732,6 +757,7 @@
         "action",
         "reaction"
       ],
+      "capability_blocks": [],
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -744,6 +770,11 @@
         "action",
         "reaction"
       ],
+      "capability_blocks": [
+        "vocal",
+        "somatic",
+        "mental"
+      ],
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -755,6 +786,7 @@
         "armor_class": "4"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "default_duration_turns": 1,
       "visual_priority": 0
@@ -768,6 +800,12 @@
         "action",
         "reaction"
       ],
+      "capability_blocks": [
+        "vocal",
+        "somatic",
+        "mental"
+      ],
+      "alert_message": "CRITICAL: You are dying! Use 'use death_save' or seek aid.",
       "persistent_flag": true,
       "visual_priority": 0
     },
@@ -777,6 +815,7 @@
       "description": "Unconscious at 0 hit points but no longer making death saving throws.",
       "property_modifiers": {},
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "visual_priority": 0
     }
@@ -1102,7 +1141,8 @@
         "resets_pools_matching": [
           "short_rest"
         ],
-        "clears_non_persistent_conditions": false
+        "clears_non_persistent_conditions": false,
+        "is_default": true
       },
       "long_rest": {
         "tier_id": "long_rest",
@@ -1112,8 +1152,20 @@
           "short_rest",
           "long_rest"
         ],
-        "clears_non_persistent_conditions": true
+        "clears_non_persistent_conditions": true,
+        "is_default": false
       }
+    }
+  },
+  "inventory_config": {
+    "attachment_nodes": [],
+    "layer_order": [],
+    "body_locations": [],
+    "slot_aliases": {
+      "worn_armor": [
+        "protective_armor",
+        "torso"
+      ]
     }
   }
 }

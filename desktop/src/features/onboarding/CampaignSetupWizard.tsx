@@ -16,25 +16,31 @@ export interface OnboardingConfig {
 const DEFAULT_CONFIG: OnboardingConfig = {
   playMode: "solo",
   hardwareTier: "tier_a",
-  rulesetId: "classic_d20_fantasy",
+  rulesetId: "",
   moduleProfile: "classic_tabletop",
   paradigm: "serialized_epic",
-  worldStarter: "ashfall_crypt",
+  worldStarter: "blank_sandbox",
   contentRating: "teen",
   lines: [],
-  characterName: "Rowan",
+  characterName: "Traveler",
 };
+
+const DEFAULT_WORLD_STARTERS: readonly { id: string; label: string }[] = [
+  { id: "blank_sandbox", label: "Blank Sandbox" },
+];
 
 const TRIGGER_OPTIONS = ["Arachnophobia", "Body Horror", "Claustrophobia"] as const;
 
 export function CampaignSetupWizard({
   open,
   availableRulesets,
+  worldStarters,
   onComplete,
   onClose,
 }: {
   open: boolean;
   availableRulesets?: readonly { package_id: string; name: string }[];
+  worldStarters?: readonly { id: string; label: string }[];
   onComplete: (config: OnboardingConfig) => void;
   onClose: () => void;
 }) {
@@ -52,6 +58,17 @@ export function CampaignSetupWizard({
   const { announce } = useAccessibility();
   const [step, setStep] = useState(1);
   const [config, setConfig] = useState<OnboardingConfig>(DEFAULT_CONFIG);
+
+  useEffect(() => {
+    if (availableRulesets && availableRulesets.length > 0 && !config.rulesetId) {
+      setConfig((prev) =>
+        prev.rulesetId ? prev : { ...prev, rulesetId: availableRulesets[0].package_id },
+      );
+    }
+  }, [availableRulesets, config.rulesetId]);
+
+  const starterOptions =
+    worldStarters && worldStarters.length > 0 ? worldStarters : DEFAULT_WORLD_STARTERS;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -168,11 +185,7 @@ export function CampaignSetupWizard({
                     </option>
                   ))
                 ) : (
-                  <>
-                    <option value="classic_d20_fantasy">Classic d20 Fantasy</option>
-                    <option value="grimdark_d100_investigative">Grimdark d100 Investigative</option>
-                    <option value="narrative_2d6_clocks">Narrative 2d6 Clocks</option>
-                  </>
+                  <option value="">Select or import a ruleset...</option>
                 )}
               </select>
             </div>
@@ -228,10 +241,11 @@ export function CampaignSetupWizard({
                   }))
                 }
               >
-                <option value="ashfall_crypt">Sunken Crypt of Ashfall</option>
-                <option value="devils_reef">Lighthouse at Devil&apos;s Reef</option>
-                <option value="clockwork_train">Clockwork Train Heist</option>
-                <option value="blank_sandbox">Blank Sandbox</option>
+                {starterOptions.map((st) => (
+                  <option key={st.id} value={st.id}>
+                    {st.label}
+                  </option>
+                ))}
               </select>
             </div>
             <div className="field-group">
@@ -290,8 +304,9 @@ export function CampaignSetupWizard({
             </div>
             <div className="panel">
               <p>
-                Ready to launch <strong>{config.characterName || "Rowan"}</strong> in{" "}
-                <strong>{config.worldStarter}</strong> ({config.rulesetId} · {config.hardwareTier})
+                Ready to launch <strong>{config.characterName || "Traveler"}</strong> in{" "}
+                <strong>{config.worldStarter}</strong> ({config.rulesetId || "unselected"} ·{" "}
+                {config.hardwareTier})
               </p>
             </div>
           </div>

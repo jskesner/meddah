@@ -132,7 +132,7 @@ def test_mud_parser_and_comms_under_5ms_p95() -> None:
         raw = sample_cmds[idx % len(sample_cmds)]
 
         t0 = time.perf_counter()
-        _ = parse_mud_command(raw, custom_verbs=("toss_coin",))
+        _ = parse_mud_command(raw, custom_verbs=("toss_coin",), medium_verbs=("radio",))
         parse_times.append(time.perf_counter() - t0)
 
         t0 = time.perf_counter()

@@ -308,7 +308,7 @@ def test_all_six_comms_topologies_and_channel_registry() -> None:
         "The seal broke.",
         [other_plane_ally],
         medium=sending_med,
-        d100_roll_fn=lambda: 3,
+        percent_roll_fn=lambda: 3,
     )
     assert res_misfire.delivered is False
     assert res_misfire.planar_misfire is True

@@ -123,12 +123,37 @@
       "additionalProperties": false,
       "description": "Status condition with declarative property deltas and capability gating tags.",
       "properties": {
+        "alert_message": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Alert Message"
+        },
         "blocks_tags": {
           "default": [],
           "items": {
             "type": "string"
           },
           "title": "Blocks Tags",
+          "type": "array"
+        },
+        "capability_blocks": {
+          "default": [],
+          "items": {
+            "enum": [
+              "vocal",
+              "somatic",
+              "mental"
+            ],
+            "type": "string"
+          },
+          "title": "Capability Blocks",
           "type": "array"
         },
         "condition_id": {
@@ -724,6 +749,48 @@
       "title": "FormPoolSpec",
       "type": "object"
     },
+    "InventoryConfigBlock": {
+      "additionalProperties": false,
+      "description": "Declarative ruleset inventory topology and formula slot-alias bindings.",
+      "properties": {
+        "attachment_nodes": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Attachment Nodes",
+          "type": "array"
+        },
+        "body_locations": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Body Locations",
+          "type": "array"
+        },
+        "layer_order": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Layer Order",
+          "type": "array"
+        },
+        "slot_aliases": {
+          "additionalProperties": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
+          "title": "Slot Aliases",
+          "type": "object"
+        }
+      },
+      "title": "InventoryConfigBlock",
+      "type": "object"
+    },
     "OutcomeTier": {
       "additionalProperties": false,
       "description": "Ordered outcome predicate and resulting effects for a resolution mechanic.",
@@ -745,6 +812,24 @@
           "minLength": 1,
           "title": "Label",
           "type": "string"
+        },
+        "outcome_kind": {
+          "anyOf": [
+            {
+              "enum": [
+                "success",
+                "partial",
+                "failure",
+                "neutral"
+              ],
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Outcome Kind"
         },
         "tier_id": {
           "minLength": 1,
@@ -1119,6 +1204,11 @@
           "minimum": 0,
           "title": "Duration Seconds",
           "type": "integer"
+        },
+        "is_default": {
+          "default": false,
+          "title": "Is Default",
+          "type": "boolean"
         },
         "label": {
           "minLength": 1,
@@ -1505,6 +1595,17 @@
       },
       "title": "Forms",
       "type": "object"
+    },
+    "inventory_config": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/InventoryConfigBlock"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
     },
     "manifest": {
       "$ref": "#/$defs/PackageManifest"

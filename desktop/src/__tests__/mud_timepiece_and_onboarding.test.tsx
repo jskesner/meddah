@@ -124,7 +124,7 @@ describe("Phase 6B MUD Terminal, TimepieceWidget, Drawers & Onboarding Wizard", 
       target: { value: "Kale" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Launch Campaign" }));
-    expect(screen.getByText(/Initialized ashfall_crypt for Kale/i)).toBeTruthy();
+    expect(screen.getByText(/Initialized blank_sandbox for Kale/i)).toBeTruthy();
     expect(await runWcagAudit(container)).toEqual([]);
   });
 });

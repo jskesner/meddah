@@ -255,7 +255,11 @@ def test_client_command_aliases_expansion() -> None:
     aliases = ClientCommandAliases().define_alias("eb", 'cast "Eldritch Blast" @1')
     assert aliases.expand("eb @goblin") == 'cast "Eldritch Blast" @goblin'
 
-    parsed = parse_mud_command("eb @goblin", client_aliases=aliases.aliases)
+    parsed = parse_mud_command(
+        "eb @goblin",
+        action_verbs=("cast",),
+        client_aliases=aliases.aliases,
+    )
     assert parsed.category == "vm_action"
     assert parsed.verb == "cast"
     assert parsed.target_token == "goblin"

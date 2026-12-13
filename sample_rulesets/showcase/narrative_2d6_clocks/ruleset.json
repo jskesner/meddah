@@ -264,6 +264,7 @@
           "tier_id": "crit",
           "label": "Critical (Double 6s)",
           "condition": "@roll.hits >= 2",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -278,6 +279,7 @@
           "tier_id": "full_success",
           "label": "Full Success (6)",
           "condition": "@roll.kept_max >= 6",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -292,6 +294,7 @@
           "tier_id": "mixed_success",
           "label": "Partial Success (4-5)",
           "condition": "@roll.kept_max >= 4",
+          "outcome_kind": "partial",
           "effects": [
             {
               "kind": "advance_clock",
@@ -313,6 +316,7 @@
           "tier_id": "miss_hard_move",
           "label": "Bad Outcome (1-3)",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "advance_clock",
@@ -360,6 +364,7 @@
           "tier_id": "crit",
           "label": "Critical (Double 6s)",
           "condition": "@roll.hits >= 2",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -374,6 +379,7 @@
           "tier_id": "full_success",
           "label": "Full Success (6)",
           "condition": "@roll.kept_max >= 6",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -388,6 +394,7 @@
           "tier_id": "mixed_success",
           "label": "Partial Success (4-5)",
           "condition": "@roll.kept_max >= 4",
+          "outcome_kind": "partial",
           "effects": [
             {
               "kind": "advance_clock",
@@ -409,6 +416,7 @@
           "tier_id": "miss_hard_move",
           "label": "Bad Outcome (1-3)",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "advance_clock",
@@ -456,6 +464,7 @@
           "tier_id": "crit",
           "label": "Critical (Double 6s)",
           "condition": "@roll.hits >= 2",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -470,6 +479,7 @@
           "tier_id": "full_success",
           "label": "Full Success (6)",
           "condition": "@roll.kept_max >= 6",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -484,6 +494,7 @@
           "tier_id": "mixed_success",
           "label": "Partial Success (4-5)",
           "condition": "@roll.kept_max >= 4",
+          "outcome_kind": "partial",
           "effects": [
             {
               "kind": "advance_clock",
@@ -505,6 +516,7 @@
           "tier_id": "miss_hard_move",
           "label": "Bad Outcome (1-3)",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "advance_clock",
@@ -552,6 +564,7 @@
           "tier_id": "crit",
           "label": "Critical (Double 6s)",
           "condition": "@roll.hits >= 2",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -566,6 +579,7 @@
           "tier_id": "full_success",
           "label": "Full Success (6)",
           "condition": "@roll.kept_max >= 6",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -580,6 +594,7 @@
           "tier_id": "mixed_success",
           "label": "Partial Success (4-5)",
           "condition": "@roll.kept_max >= 4",
+          "outcome_kind": "partial",
           "effects": [
             {
               "kind": "advance_clock",
@@ -601,6 +616,7 @@
           "tier_id": "miss_hard_move",
           "label": "Bad Outcome (1-3)",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "advance_clock",
@@ -648,6 +664,7 @@
           "tier_id": "crit",
           "label": "Critical (Double 6s)",
           "condition": "@roll.hits >= 2",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -662,6 +679,7 @@
           "tier_id": "full_success",
           "label": "Full Success (6)",
           "condition": "@roll.kept_max >= 6",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -676,6 +694,7 @@
           "tier_id": "mixed_success",
           "label": "Partial Success (4-5)",
           "condition": "@roll.kept_max >= 4",
+          "outcome_kind": "partial",
           "effects": [
             {
               "kind": "advance_clock",
@@ -697,6 +716,7 @@
           "tier_id": "miss_hard_move",
           "label": "Bad Outcome (1-3)",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "advance_clock",
@@ -744,6 +764,7 @@
           "tier_id": "crit",
           "label": "Critical (Double 6s)",
           "condition": "@roll.hits >= 2",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -758,6 +779,7 @@
           "tier_id": "full_success",
           "label": "Full Success (6)",
           "condition": "@roll.kept_max >= 6",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -772,6 +794,7 @@
           "tier_id": "mixed_success",
           "label": "Partial Success (4-5)",
           "condition": "@roll.kept_max >= 4",
+          "outcome_kind": "partial",
           "effects": [
             {
               "kind": "advance_clock",
@@ -793,6 +816,7 @@
           "tier_id": "miss_hard_move",
           "label": "Bad Outcome (1-3)",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "advance_clock",
@@ -820,6 +844,7 @@
       "description": "Marked Armor or resisted a hard consequence.",
       "property_modifiers": {},
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "default_duration_turns": 1,
       "visual_priority": 0
@@ -832,6 +857,7 @@
         "prowl": "-1"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "default_duration_turns": 2,
       "visual_priority": 0
@@ -844,6 +870,7 @@
         "skirmish": "-1"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": true,
       "visual_priority": 0
     },
@@ -855,6 +882,8 @@
       "blocks_tags": [
         "strenuous"
       ],
+      "capability_blocks": [],
+      "alert_message": "CRITICAL: Level 3 Harm (Incapacitated)! Push yourself or receive aid to act.",
       "persistent_flag": true,
       "visual_priority": 0
     },
@@ -864,6 +893,7 @@
       "description": "Permanent psychological toll from maxing Stress.",
       "property_modifiers": {},
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": true,
       "visual_priority": 0
     }
@@ -1129,7 +1159,8 @@
         "resets_pools_matching": [
           "downtime"
         ],
-        "clears_non_persistent_conditions": false
+        "clears_non_persistent_conditions": false,
+        "is_default": true
       },
       "score_reset": {
         "tier_id": "score_reset",
@@ -1139,7 +1170,8 @@
           "downtime",
           "score"
         ],
-        "clears_non_persistent_conditions": true
+        "clears_non_persistent_conditions": true,
+        "is_default": false
       }
     }
   }

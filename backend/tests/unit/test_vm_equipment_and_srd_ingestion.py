@@ -29,6 +29,7 @@ from app.ruleset_vm import (
     EffectSpec,
     EntityState,
     FlowConfig,
+    InventoryConfigBlock,
     InventoryGraphState,
     ItemNode,
     OutcomeTier,
@@ -199,6 +200,9 @@ def _build_equipment_test_ruleset() -> RulesetSchema:
                     clears_non_persistent_conditions=True,
                 ),
             },
+        ),
+        inventory_config=InventoryConfigBlock(
+            slot_aliases={"worn_armor": ("protective_armor", "torso")},
         ),
     )
 

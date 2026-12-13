@@ -69,7 +69,6 @@ from app.media import (
     render_procedural_portrait_svg,
 )
 from app.mud_parser import (
-    ChannelPreset,
     ChannelPresetRegistry,
     CommandActionPipeline,
     CommandActorContext,
@@ -251,25 +250,9 @@ class SessionRuntime:
 
         # Layer 0 capabilities, comms, languages, reactions & advancement
         self.command_registry = CustomCommandRegistry()
-        self.channel_registry = ChannelPresetRegistry(
-            presets={
-                "party-tac": ChannelPreset(
-                    preset_id="party-tac",
-                    label="Party Tactical",
-                    frequency_or_address="142.8 MHz",
-                    aliases=("party", "tac", "#party-tac"),
-                    tier="shared_party",
-                )
-            }
-        )
+        self.channel_registry = ChannelPresetRegistry()
         self.languages: dict[str, LanguageBlock] = {
             "common": LanguageBlock(language_id="common", label="Common"),
-            "elder_cant": LanguageBlock(
-                language_id="elder_cant",
-                label="Elder Crypt Cant",
-                is_secret_cant=True,
-                flavor_adjective="chanted",
-            ),
         }
         self.reaction_policies: dict[str, str] = {}
         self.reaction_available: bool = True
@@ -1025,6 +1008,22 @@ class SessionRuntime:
                     for n in self.world_overlay.materialize_world().nodes.values()
                 ],
                 "overlay_version": self.world_overlay.overlay.overlay_version,
+            },
+            "comms": {
+                "channels": [
+                    {
+                        "id": p.preset_id,
+                        "label": p.label,
+                        "frequency_or_address": p.frequency_or_address,
+                    }
+                    for p in sorted(
+                        self.channel_registry.presets.values(), key=lambda x: x.preset_id
+                    )
+                ],
+                "languages": [
+                    {"id": lang.language_id, "label": lang.label}
+                    for lang in sorted(self.languages.values(), key=lambda x: x.language_id)
+                ],
             },
             "filtered_seat_view": filtered_view.model_dump(mode="json"),
         }

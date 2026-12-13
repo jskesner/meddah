@@ -471,8 +471,10 @@ class MudSessionEngine:
         if pc_delta:
             lines.append(pc_delta)
         fresh_pc = self.state.entities[self.active_entity_id]
-        if "dying" in fresh_pc.conditions or "incapacitated" in fresh_pc.conditions:
-            lines.append("CRITICAL: You are dying/incapacitated! Use 'use death_save' or seek aid.")
+        for cond_id in sorted(fresh_pc.conditions):
+            cond_def = self.ruleset.conditions.get(cond_id)
+            if cond_def is not None and cond_def.alert_message:
+                lines.append(cond_def.alert_message)
         lines.extend(self._evaluate_world_progress())
         return lines
 
@@ -967,14 +969,10 @@ class MudSessionEngine:
     def _pick_action(self, requested: str) -> ActionBlock | None:
         if requested in self.ruleset.actions:
             return self.ruleset.actions[requested]
+        req_low = requested.lower()
         for _aid, act in sorted(self.ruleset.actions.items()):
-            if requested in {"attack", "strike"} and act.requires_target:
+            if act.label.lower() == req_low or req_low in {t.lower() for t in act.tags}:
                 return act
-            if act.label.lower() == requested.lower():
-                return act
-        if requested in {"attack", "strike"} and self.ruleset.actions:
-            first_key = sorted(self.ruleset.actions)[0]
-            return self.ruleset.actions[first_key]
         return None
 
     def _run_vm_action(
@@ -1359,7 +1357,24 @@ class MudSessionEngine:
             if prop.success_tier_ids:
                 succeeded = tier_id in prop.success_tier_ids
             else:
-                succeeded = tier_id not in {"failure", "fumble", "fail", "miss", "miss_hard_move"}
+                matched_tier = None
+                if (
+                    act.resolution_id
+                    and act.resolution_id in self.ruleset.resolutions
+                    and tier_id is not None
+                ):
+                    matched_tier = next(
+                        (
+                            t
+                            for t in self.ruleset.resolutions[act.resolution_id].tiers
+                            if t.tier_id == tier_id
+                        ),
+                        None,
+                    )
+                if matched_tier is not None and matched_tier.outcome_kind is not None:
+                    succeeded = matched_tier.outcome_kind != "failure"
+                else:
+                    succeeded = tier_id != "failure"
 
         if succeeded:
             msg = prop.success_text or prop.search_text or prop.examine_text
@@ -1493,8 +1508,19 @@ class MudSessionEngine:
                 lines=("Usage: equip <item_id> [slot]",),
                 error="Missing item",
             )
+        slot_aliases = (
+            self.ruleset.inventory_config.slot_aliases
+            if self.ruleset.inventory_config is not None
+            else {}
+        )
+        known_slots = {
+            *inv.attachment_nodes,
+            *inv.body_locations,
+            *inv.layer_order,
+            *slot_aliases.keys(),
+        }
         requested_slot: str | None = None
-        if len(args) >= 2 and args[-1] in (*inv.attachment_nodes, "worn_armor"):
+        if len(args) >= 2 and args[-1] in known_slots:
             requested_slot = args[-1]
             tok = " ".join(args[:-1])
         else:
@@ -1509,15 +1535,28 @@ class MudSessionEngine:
             )
         node = inv.items[matched]
         try:
-            if (node.wearable is not None and requested_slot is None) or (
-                requested_slot == "worn_armor"
+            if node.wearable is not None and (
+                requested_slot is None or requested_slot not in inv.attachment_nodes
             ):
                 next_inv = wear_item(inv, matched)
-                target_label = node.wearable.covered_locations[0] if node.wearable else "worn_armor"
+                target_label = (
+                    node.wearable.covered_locations[0]
+                    if node.wearable.covered_locations
+                    else node.wearable.layer_id
+                )
             else:
                 slot = requested_slot or (
-                    node.attachable_nodes[0] if node.attachable_nodes else "main_hand"
+                    node.attachable_nodes[0]
+                    if node.attachable_nodes
+                    else (inv.attachment_nodes[0] if inv.attachment_nodes else None)
                 )
+                if slot is None:
+                    return self._make_turn_result(
+                        raw=raw,
+                        category="inventory",
+                        lines=(f"No attachment slot available for {node.name}.",),
+                        error="No attachment slot available",
+                    )
                 next_inv = equip_to_node(inv, matched, slot)
                 target_label = slot
         except (KeyError, ValueError, PermissionError) as exc:
@@ -1793,10 +1832,7 @@ class MudSessionEngine:
                         error="Unknown rest tier",
                     )
             else:
-                selected_tier = tier_map.get("short_rest") or next(
-                    (t for t in tiers if t.tier_id == "short_rest"),
-                    tiers[0],
-                )
+                selected_tier = next((t for t in tiers if t.is_default), tiers[0])
 
         duration_seconds = selected_tier.duration_seconds if selected_tier is not None else 300
         ts_res = advance_world_time(
@@ -2630,7 +2666,7 @@ class MudSessionEngine:
 
         parsed = parse_mud_command(
             raw,
-            custom_verbs=tuple(sorted(self.ruleset.actions)),
+            action_verbs=tuple(sorted(self.ruleset.actions)),
         )
 
         if parsed.category == "movement":
