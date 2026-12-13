@@ -1,19 +1,11 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App.tsx";
+import { runWcagAudit } from "./wcagHelper.ts";
 
 afterEach(() => {
   cleanup();
 });
-
-async function auditWcag(container: HTMLElement): Promise<axe.Result[]> {
-  const results = await axe.run(container, {
-    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
-    rules: { "color-contrast": { enabled: false } },
-  });
-  return results.violations;
-}
 
 describe("Phase 6D Dynamic Character Sheet, Capabilities Deck, Inventory & Visual Studios", () => {
   it("supports Form Switcher auto-swap, Disguise Wardrobe perceived view, SHEET_OVERRIDE & roll-bypass", async () => {
@@ -79,7 +71,7 @@ describe("Phase 6D Dynamic Character Sheet, Capabilities Deck, Inventory & Visua
     fireEvent.click(screen.getByRole("tab", { name: "Sheet Audit Log" }));
     expect(screen.getByText(/Updated direct-sheet overrides/)).toBeTruthy();
 
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
   });
 
   it("runs 3-Mode Character Builder and Advancement Drawer with zero WCAG violations", async () => {
@@ -89,7 +81,7 @@ describe("Phase 6D Dynamic Character Sheet, Capabilities Deck, Inventory & Visua
     // 3-Mode Character Builder modal
     fireEvent.click(screen.getByRole("button", { name: "3-Mode Builder" }));
     expect(screen.getByRole("heading", { level: 1, name: "3-Mode Character Builder" })).toBeTruthy();
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: "Point-Buy Editor" }));
     fireEvent.click(screen.getByRole("button", { name: "Increase INT" }));
@@ -102,7 +94,7 @@ describe("Phase 6D Dynamic Character Sheet, Capabilities Deck, Inventory & Visua
     expect(
       screen.getByRole("heading", { level: 1, name: "Character Advancement Drawer" }),
     ).toBeTruthy();
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: "Commit Level 2 Warden Tier" }));
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
@@ -163,6 +155,6 @@ describe("Phase 6D Dynamic Character Sheet, Capabilities Deck, Inventory & Visua
     expect(screen.getByText(/LINT-RULESET-VM/)).toBeTruthy();
     expect(screen.getByText(/LINT-3CLUE-MATRIX/)).toBeTruthy();
 
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
   });
 });

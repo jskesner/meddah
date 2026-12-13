@@ -1,21 +1,13 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App.tsx";
 import { exportChronicle } from "../features/mud/hypertextParser.ts";
 import { DEFAULT_KEYBINDINGS, detectKeybindingConflicts } from "../features/workspace/keybindings.ts";
+import { runWcagAudit } from "./wcagHelper.ts";
 
 afterEach(() => {
   cleanup();
 });
-
-async function auditWcag(container: HTMLElement): Promise<axe.Result[]> {
-  const results = await axe.run(container, {
-    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
-    rules: { "color-contrast": { enabled: false } },
-  });
-  return results.violations;
-}
 
 describe("Phase 6B MUD Terminal, TimepieceWidget, Drawers & Onboarding Wizard", () => {
   it("handles hypertext links, channel tabs, search, bookmarks, chronicle export, and hotbar", () => {
@@ -103,13 +95,13 @@ describe("Phase 6B MUD Terminal, TimepieceWidget, Drawers & Onboarding Wizard", 
     expect(screen.getByText(/\?\?\? \(Undiscovered Lore Entry\)/)).toBeTruthy();
     fireEvent.click(screen.getByRole("button", { name: "Reveal Discovery" }));
     expect(screen.getByText("Undiscovered Sovereign Construct")).toBeTruthy();
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
     fireEvent.click(screen.getByRole("button", { name: "Close" }));
 
     // Open Keybindings Dialog and audit WCAG.
     fireEvent.click(screen.getByRole("button", { name: "Keybindings" }));
     expect(screen.getByRole("heading", { level: 1, name: "Remappable Keybindings" })).toBeTruthy();
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
   });
 
   it("walks through the 5-step First-Run Onboarding Wizard and passes axe-core audit", async () => {
@@ -118,7 +110,7 @@ describe("Phase 6B MUD Terminal, TimepieceWidget, Drawers & Onboarding Wizard", 
     expect(
       screen.getByRole("heading", { level: 1, name: /Campaign Setup Wizard \(Step 1 of 5\)/i }),
     ).toBeTruthy();
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
 
     fireEvent.click(screen.getByRole("button", { name: "Next Step" }));
     fireEvent.click(screen.getByRole("button", { name: "Next Step" }));
@@ -133,6 +125,6 @@ describe("Phase 6B MUD Terminal, TimepieceWidget, Drawers & Onboarding Wizard", 
     });
     fireEvent.click(screen.getByRole("button", { name: "Launch Campaign" }));
     expect(screen.getByText(/Initialized ashfall_crypt for Kale/i)).toBeTruthy();
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
   });
 });
