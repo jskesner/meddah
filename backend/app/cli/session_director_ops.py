@@ -1,0 +1,1819 @@
+"""Phase 4 Director, Co-GM, Mercy, Dialogue, Custom Tables & Quest helpers for SessionRuntime."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import TYPE_CHECKING, Literal, cast
+
+from app.agents import (
+    FALLBACK_STATUS_BADGE,
+    AbandonmentProposal,
+    AiFallbackRouter,
+    AiGmOrchestrator,
+    CampaignArcPlan,
+    ClueSourceKind,
+    ClueSourceSpec,
+    CoGmAutomationMode,
+    CoGmDomain,
+    ContextSectionInput,
+    CustomTableKind,
+    CustomTableSpec,
+    EpisodeBlueprint,
+    FrontThreatSpec,
+    GmDifficultyConfig,
+    GmStylePresetId,
+    LlmProviderConfig,
+    LlmProviderName,
+    LlmRequest,
+    LlmRouter,
+    MysteryClueMatrix,
+    MysteryRevelationSpec,
+    OracleOdds,
+    QuestGraph,
+    QuestObjectiveSpec,
+    QuestStageSpec,
+    SceneBeatCard,
+    WeightedTableEntry,
+    advance_episode_beat,
+    advance_front_threat,
+    build_gm_preset_config,
+    discover_clue_source,
+    evaluate_anti_tpk,
+    evaluate_behind_screen_roll,
+    evaluate_blunder_and_hints,
+    evaluate_encounter_scaling,
+    evaluate_quest_trigger,
+    finalize_quest_abandonment,
+    gm_override_abandonment,
+    match_freeform_intent,
+    player_safe_quest_view,
+    propose_emergent_quest,
+    propose_quest_abandonment,
+    resolve_companion_confrontation,
+    resolve_improvised_stunt,
+    vote_quest_abandonment,
+)
+from app.agents.contracts import DialogueOutcomeSpec, DialogueSocialAction, StuntOutcomeKind
+from app.agents.deterministic_dialogue_broker import disposition_tier_for_score
+from app.agents.gm_difficulty_and_mercy_director import (
+    AntiTpkPolicy,
+    EncounterScalingMode,
+    EnemyRuthlessness,
+    HintPolicy,
+    RollFudgingPolicy,
+)
+from app.agents.quest_director import (
+    CampaignStructureMode,
+    CompanionStakeTier,
+    TriggerKind,
+)
+from app.cli.models import HeadlessSeatRole, MudTurnResult, resolve_headless_secret
+from app.ingestion.compendium_index import CompendiumEntry, SourceCitation
+from app.ruleset_vm.rng import DeterministicRngStream
+from app.ruleset_vm.vm import VmEvent, compute_entity_view, state_hash
+from app.vtt import MapAnnotation
+from app.world_gen.chronology import evaluate_chronology
+from app.world_gen.contracts import ChronologySnapshot
+from app.world_gen.cow_overlay import WorldOverlayEngine
+
+if TYPE_CHECKING:
+    from app.cli.session_runtime import SessionRuntime
+
+
+def int_val(raw: object, default: int = 0) -> int:
+    """Parse int from untyped RPC params safely."""
+    if isinstance(raw, bool):
+        return default
+    if isinstance(raw, int):
+        return raw
+    if isinstance(raw, float):
+        return int(raw)
+    if isinstance(raw, str):
+        try:
+            return int(raw.strip())
+        except ValueError:
+            return default
+    return default
+
+
+def float_val(raw: object, default: float = 0.0) -> float:
+    """Parse float from untyped RPC params safely."""
+    if isinstance(raw, bool):
+        return default
+    if isinstance(raw, (int, float)):
+        return float(raw)
+    if isinstance(raw, str):
+        try:
+            return float(raw.strip())
+        except ValueError:
+            return default
+    return default
+
+
+def build_configured_llm_router(
+    rt: SessionRuntime,
+    *,
+    ai_provider: str,
+    model_override: str | None = None,
+    endpoint_override: str | None = None,
+    api_key_override: str | None = None,
+    tier_override: str | None = None,
+) -> LlmRouter:
+    """Construct LlmRouter configured cleanly from env/secrets & optional hot-swap overrides."""
+    prov: LlmProviderName = (
+        cast(LlmProviderName, ai_provider)
+        if ai_provider in {"ollama", "openai", "anthropic", "gemini"}
+        else "none"
+    )
+    if tier_override in {"tier_a_none", "tier_b_local", "tier_c_cloud"}:
+        tier = cast(Literal["tier_a_none", "tier_b_local", "tier_c_cloud"], tier_override)
+    elif prov == "none":
+        tier = "tier_a_none"
+    elif prov == "ollama":
+        tier = "tier_b_local"
+    else:
+        tier = "tier_c_cloud"
+
+    ollama_url = resolve_headless_secret("OLLAMA_BASE_URL") or "http://127.0.0.1:11434"
+    ollama_model = resolve_headless_secret("OLLAMA_MODEL") or "llama3.1:8b"
+    model = model_override or "deterministic-zero-ai"
+    base_url = endpoint_override or "http://127.0.0.1:11434"
+    api_key = api_key_override or ""
+
+    if prov == "ollama":
+        model = model_override or ollama_model
+        base_url = endpoint_override or ollama_url
+    elif prov == "openai":
+        model = model_override or "gpt-4o-mini"
+        base_url = endpoint_override or "https://api.openai.com/v1"
+        api_key = api_key_override or (resolve_headless_secret("OPENAI_API_KEY") or "")
+    elif prov == "anthropic":
+        model = model_override or "claude-3-5-haiku-latest"
+        base_url = endpoint_override or "https://api.anthropic.com/v1"
+        api_key = api_key_override or (resolve_headless_secret("ANTHROPIC_API_KEY") or "")
+    elif prov == "gemini":
+        model = model_override or "gemini-2.0-flash"
+        base_url = endpoint_override or "https://generativelanguage.googleapis.com/v1beta"
+        api_key = api_key_override or (resolve_headless_secret("GEMINI_API_KEY") or "")
+
+    return LlmRouter(
+        LlmProviderConfig(
+            tier=tier,
+            provider=prov,
+            model=model,
+            base_url=base_url,
+            api_key=api_key,
+        ),
+        usage_ledger=rt.usage_ledger,
+    )
+
+
+def seed_phase4_quest_and_plan_state(rt: SessionRuntime) -> None:
+    """Seed QuestGraph, MysteryClueMatrix & CampaignArcPlan from loaded adventure data."""
+    adv = rt.engine.adventure
+    stages_map: dict[str, QuestStageSpec] = {}
+    stage_list = list(adv.quest_stages)
+    for idx, st in enumerate(stage_list):
+        next_sid = stage_list[idx + 1].stage_id if idx + 1 < len(stage_list) else None
+        trig_kind: TriggerKind = "room"
+        trig_target = adv.start_room_id
+        poi_node: str | None = (
+            st.complete_if_visited_rooms[0] if st.complete_if_visited_rooms else None
+        )
+        if st.complete_if_flags:
+            trig_kind = "rp_milestone"
+            trig_target = st.complete_if_flags[0]
+        elif st.complete_if_visited_rooms:
+            trig_kind = "room"
+            trig_target = st.complete_if_visited_rooms[0]
+        elif st.complete_if_items:
+            trig_kind = "item"
+            trig_target = st.complete_if_items[0]
+        elif st.complete_if_defeated_npcs:
+            trig_kind = "kill"
+            trig_target = st.complete_if_defeated_npcs[0]
+
+        stages_map[st.stage_id] = QuestStageSpec(
+            stage_id=st.stage_id,
+            title=st.title,
+            player_summary=st.objective,
+            hidden_gm_notes=st.hint,
+            next_stage_id=next_sid,
+            is_terminal_success=(idx == len(stage_list) - 1),
+            objectives=(
+                QuestObjectiveSpec(
+                    objective_id=f"obj_{st.stage_id}",
+                    description=st.objective or st.title,
+                    trigger_kind=trig_kind,
+                    trigger_target=trig_target,
+                    target_poi_node_id=poi_node,
+                    completed=(st.stage_id in rt.engine.completed_stages),
+                ),
+            ),
+        )
+
+    main_qid = f"quest_{adv.module_id}_main"
+    if stages_map:
+        first_pending = next(
+            (s.stage_id for s in stage_list if s.stage_id not in rt.engine.completed_stages),
+            stage_list[-1].stage_id,
+        )
+        all_done = all(s.stage_id in rt.engine.completed_stages for s in stage_list)
+        rt.quests[main_qid] = QuestGraph(
+            quest_id=main_qid,
+            title=adv.title,
+            tier="main_arc",
+            status="completed" if all_done else "active",
+            current_stage_id=first_pending,
+            completed_stage_ids=tuple(sorted(rt.engine.completed_stages)),
+            linked_poi_node_ids=tuple(
+                sorted({rid for s in stage_list for rid in s.complete_if_visited_rooms if rid})
+            ),
+            stages=stages_map,
+            locked_by_gm=True,
+        )
+        rt.tracked_quest_id = main_qid
+
+    prop_clues = [
+        ClueSourceSpec(
+            source_id=f"clue_prop_{rm.room_id}_{p.prop_id}",
+            kind="room_prop",
+            label=f"{p.name} ({rm.name})",
+        )
+        for rm in rt.engine.rooms.values()
+        for p in rm.props
+    ]
+    npc_clues = [
+        ClueSourceSpec(
+            source_id=f"clue_npc_{npc.entity_id}_{tp.topic_id}",
+            kind="npc_dialogue",
+            label=f"{npc.name}: {tp.topic_id}",
+        )
+        for npc in adv.npcs
+        for tp in npc.topics
+    ]
+    sources = tuple((prop_clues + npc_clues)[:8])
+    rt.clue_matrix = MysteryClueMatrix(
+        matrix_id=f"clues_{adv.module_id}",
+        title=adv.title,
+        revelations={
+            "rev_main": MysteryRevelationSpec(
+                revelation_id="rev_main",
+                title=adv.title,
+                clue_sources=sources,
+            )
+        },
+    )
+
+    scene_cards = tuple(
+        SceneBeatCard(
+            scene_id=f"scene_{idx + 1}",
+            title=st.title,
+            room_id=(
+                st.complete_if_visited_rooms[0]
+                if st.complete_if_visited_rooms
+                else adv.start_room_id
+            ),
+            summary=st.objective,
+        )
+        for idx, st in enumerate(stage_list)
+    )
+    ep = EpisodeBlueprint(
+        episode_id="ep_01",
+        title=f"{adv.title} — Episode 1",
+        scene_playlist=tuple(c.scene_id for c in scene_cards),
+        scene_cards=scene_cards,
+    )
+    fronts = {
+        f"front_{cid}": FrontThreatSpec(
+            front_id=f"front_{cid}",
+            title=cid.replace("_", " ").title(),
+            impending_doom=f"Clock '{cid}' reaches critical escalation.",
+            clock_id=cid,
+            segments=6,
+            current_value=min(6, max(0, val)),
+            resolved=(val >= 6),
+        )
+        for cid, val in sorted(rt.engine.state.clocks.items())
+    }
+    rt.campaign_plan = CampaignArcPlan(
+        plan_id=f"plan_{adv.module_id}",
+        title=adv.title,
+        act_titles=tuple(s.title for s in stage_list),
+        front_threats=fronts,
+        episodes={"ep_01": ep},
+    )
+
+
+def maybe_precheck_blunder(
+    rt: SessionRuntime,
+    raw_command: str,
+    *,
+    seat_id: str,
+) -> MudTurnResult | None:
+    """Pause lethal reckless commands if difficulty config enables diegetic nudges."""
+    if rt.difficulty_config.hint_policy != "diegetic_nudges":
+        return None
+    stripped = raw_command.strip()
+    lower = stripped.lower()
+    if lower.startswith(("confirm_blunder", "hint", "look", "quest", "sheet", "help", "?")):
+        return None
+
+    risky_verbs = ("attack", "strike", "charge", "dive", "leap", "provoke", "ambush")
+    has_risky_verb = any(lower.startswith(v) or f" {v} " in lower for v in risky_verbs)
+    lead = rt.engine.state.entities.get(rt.engine.active_entity_id)
+    critical_pool = False
+    if lead is not None:
+        view = compute_entity_view(rt.engine.ruleset, lead)
+        for pid, val in view.pools.items():
+            pmax = view.pool_maxes.get(pid)
+            if pmax is not None and pmax > 0 and (float(val) / float(pmax)) <= 0.30:
+                critical_pool = True
+                break
+    room_id = rt.engine.entity_rooms.get(
+        rt.engine.active_entity_id, rt.engine.adventure.start_room_id
+    )
+    cur_room = rt.engine.rooms.get(room_id)
+    hazard_tags = ("lethal_hazard",) if (has_risky_verb and critical_pool) else ()
+    if not has_risky_verb and not hazard_tags:
+        return None
+
+    target_tier = 4 if (cur_room and cur_room.entry_hazard_action_id) or critical_pool else 2
+    dec = evaluate_blunder_and_hints(
+        rt.difficulty_config,
+        target_threat_tier=target_tier,
+        party_tier=1,
+        hazard_tags=hazard_tags,
+    )
+    if not dec.trigger_are_you_sure_warning:
+        return None
+
+    rt.pending_blunder_warning = {
+        "warning_id": f"blunder_{rt.engine.state.event_seq + 1}",
+        "command_raw": stripped,
+        "seat_id": seat_id,
+        "warning_message": dec.warning_message,
+        "suggested_safer_action": (
+            "Take cover, inspect the room, or recover depleted resources first."
+        ),
+    }
+    return MudTurnResult(
+        command_raw=stripped,
+        category="meta",
+        current_room_id=room_id,
+        state_hash=state_hash(rt.engine.state),
+        event_seq=rt.engine.state.event_seq,
+        elapsed_world_seconds=rt.engine.state.elapsed_world_seconds,
+        output_lines=(
+            f"[Are You Sure?] {dec.warning_message}",
+            "Confirm with 'confirm_blunder' or use the UI prompt to proceed anyway.",
+        ),
+        adventure_outcome=rt.engine.adventure_outcome,
+    )
+
+
+def handle_pre_engine_command(
+    rt: SessionRuntime,
+    raw_command: str,
+    *,
+    seat_id: str,
+    seat_role: HeadlessSeatRole,
+) -> MudTurnResult | None:
+    """Handle `/stunt`, `hint`, `confirm_blunder`, and `quest abandon` cleanly."""
+    stripped = raw_command.strip()
+    lower = stripped.lower()
+    room_id = rt.engine.entity_rooms.get(
+        rt.engine.active_entity_id, rt.engine.adventure.start_room_id
+    )
+
+    if lower.startswith("confirm_blunder"):
+        pending = rt.pending_blunder_warning
+        rt.pending_blunder_warning = None
+        if pending is None:
+            return MudTurnResult(
+                command_raw=stripped,
+                category="meta",
+                current_room_id=room_id,
+                state_hash=state_hash(rt.engine.state),
+                event_seq=rt.engine.state.event_seq,
+                elapsed_world_seconds=rt.engine.state.elapsed_world_seconds,
+                output_lines=("No pending blunder confirmation.",),
+                adventure_outcome=rt.engine.adventure_outcome,
+            )
+        orig = str(pending["command_raw"])
+        prev_cnt = len(rt.engine.event_log)
+        res = rt.engine.execute_command(orig, seat_id=seat_id, seat_role=seat_role)
+        res = post_process_turn(rt, res, seat_id=seat_id, new_events=rt.engine.event_log[prev_cnt:])
+        rt.record_mud_turn(res, seat_id=seat_id)
+        return res
+
+    if lower.startswith(("/stunt", "stunt ")):
+        stunt_text = stripped[6:].strip() if lower.startswith("/stunt") else stripped[5:].strip()
+        stunt_text = stunt_text or "improvise a daring tactical maneuver"
+        rt._stunt_counter += 1
+        actor = rt.engine.state.entities[rt.engine.active_entity_id]
+        others = [
+            eid
+            for eid, rmid in sorted(rt.engine.entity_rooms.items())
+            if eid != rt.engine.active_entity_id
+            and not eid.startswith("__")
+            and rmid == room_id
+            and eid in rt.engine.state.entities
+        ]
+        proposal = match_freeform_intent(
+            rt.engine.ruleset,
+            actor,
+            stunt_text,
+            target_entity_id=others[0] if others else None,
+            prompt_seq=rt._stunt_counter,
+        )
+        rt.pending_roll_prompts[proposal.prompt_id] = proposal
+        return MudTurnResult(
+            command_raw=stripped,
+            category="meta",
+            current_room_id=room_id,
+            state_hash=state_hash(rt.engine.state),
+            event_seq=rt.engine.state.event_seq,
+            elapsed_world_seconds=rt.engine.state.elapsed_world_seconds,
+            output_lines=(
+                f"[Improvised Stunt Card: {proposal.prompt_id}] {proposal.action_summary}",
+                f"Stakes: {proposal.stakes_summary} (DC {proposal.difficulty_target})",
+                (
+                    "Outcomes: improvised_damage_push | inflict_condition | "
+                    "create_advantage | traverse_obstacle"
+                ),
+            ),
+            adventure_outcome=rt.engine.adventure_outcome,
+        )
+
+    if lower in {"hint", "/hint"}:
+        res = rt.engine.execute_command("hint", seat_id=seat_id, seat_role=seat_role)
+        rt.hint_stage = min(3, rt.hint_stage + 1)
+        active_st = rt.engine._active_quest_stage()
+        ladder = (
+            (
+                active_st.hint
+                if active_st and active_st.hint
+                else "Inspect exits, props, and NPC topics."
+            ),
+            (
+                f"Tactical Clue: Look closely around '{room_id}' or question locals for "
+                "hidden unlocks."
+            ),
+            (
+                f"Explicit Reveal: {active_st.objective}"
+                if active_st
+                else "Explicit Reveal: Complete remaining objectives."
+            ),
+        )
+        dec = evaluate_blunder_and_hints(
+            rt.difficulty_config,
+            target_threat_tier=2,
+            party_tier=1,
+            hint_ladder=ladder,
+            requested_stage=rt.hint_stage,
+        )
+        extra_line = (
+            f"[Hint Stage {dec.hint_stage_revealed}/3] {dec.hint_text}"
+            if dec.hint_text
+            else f"[Hint Stage {rt.hint_stage}/3] {ladder[rt.hint_stage - 1]}"
+        )
+        enriched = res.model_copy(update={"output_lines": (*res.output_lines, extra_line)})
+        rt.record_mud_turn(enriched, seat_id=seat_id)
+        return enriched
+
+    if lower.startswith("quest abandon"):
+        parts = stripped.split()
+        qid = parts[2] if len(parts) >= 3 else (rt.tracked_quest_id or next(iter(rt.quests), ""))
+        if qid and qid in rt.quests:
+            prop = propose_quest_abandonment(rt.quests[qid], proposer_seat_id=seat_id)
+            rt.pending_abandonments[qid] = prop
+            if prop.status == "abandoned":
+                rt.quests[qid] = finalize_quest_abandonment(rt.quests[qid], prop)
+            return MudTurnResult(
+                command_raw=stripped,
+                category="meta",
+                current_room_id=room_id,
+                state_hash=state_hash(rt.engine.state),
+                event_seq=rt.engine.state.event_seq,
+                elapsed_world_seconds=rt.engine.state.elapsed_world_seconds,
+                output_lines=(
+                    f"Quest '{rt.quests[qid].title}' abandonment status: {prop.status}.",
+                ),
+                adventure_outcome=rt.engine.adventure_outcome,
+            )
+
+    return None
+
+
+def post_process_turn(
+    rt: SessionRuntime,
+    turn: MudTurnResult,
+    *,
+    seat_id: str,
+    new_events: Sequence[VmEvent] = (),
+) -> MudTurnResult:
+    """Wire freeform AI GM orchestrator, DialogueBroker outcomes, Quest triggers & Scene digests."""
+    cmd_lower = turn.command_raw.strip().lower()
+    room_id = turn.current_room_id
+
+    if cmd_lower.startswith(("talk ", "ask ")) and turn.error is None:
+        _sync_npc_dialogue_turn(rt, turn.command_raw, room_id=room_id, seat_id=seat_id)
+
+    if turn.category == "narrative_fallback":
+        turn = _route_freeform_through_orchestrator(rt, turn, seat_id=seat_id)
+
+    if room_id != rt.last_deed_room_id:
+        prior_events = tuple(rt.engine.event_log[-10:])
+        rt.deed_ledger.record_scene_digest_from_events(
+            rt.engine.campaign.campaign_id,
+            "default",
+            rt.last_deed_room_id,
+            prior_events,
+        )
+        rt.last_deed_room_id = room_id
+        _advance_quests_for_trigger(rt, "room", room_id)
+
+    for ev in new_events:
+        if ev.event_type == "CLOCK_ADVANCED":
+            cid = str(ev.payload.get("clock_id", ""))
+            if cid:
+                _advance_quests_for_trigger(rt, "clock", cid)
+        elif ev.event_type in {"ENTITY_DEFEATED", "ENTITY_INCAPACITATED"}:
+            tid = str(ev.payload.get("target_id") or ev.payload.get("entity_id") or "")
+            if tid:
+                _advance_quests_for_trigger(rt, "kill", tid)
+        elif ev.event_type == "ITEM_ADDED":
+            iid = str(ev.payload.get("item_id", ""))
+            if iid:
+                _advance_quests_for_trigger(rt, "item", iid)
+
+    for q_flag in sorted(rt.engine.story_flags):
+        _advance_quests_for_trigger(rt, "rp_milestone", q_flag)
+
+    if rt.engine.adventure_outcome == "victory" or len(rt.engine.completed_stages) > 0:
+        rt.hint_stage = 0
+
+    if new_events:
+        party_ids = [
+            eid
+            for eid in rt.engine.state.entities
+            if not eid.startswith("__") and eid == rt.engine.active_entity_id
+        ]
+        if party_ids:
+            downed = sum(
+                1
+                for eid in party_ids
+                if any(
+                    "incap" in c.lower() or "dead" in c.lower() or "defeat" in c.lower()
+                    for c in rt.engine.state.entities[eid].conditions
+                )
+            )
+            tpk_dec = evaluate_anti_tpk(
+                rt.difficulty_config,
+                incapacitated_ratio=float(downed) / float(len(party_ids)),
+            )
+            if tpk_dec.intervened:
+                rt.last_mercy_decision = tpk_dec.model_dump(mode="json")
+
+    return turn
+
+
+def _sync_npc_dialogue_turn(
+    rt: SessionRuntime,
+    raw_cmd: str,
+    *,
+    room_id: str,
+    seat_id: str,
+) -> None:
+    """Mirror typed `talk`/`ask` commands into DialogueBroker & Co-GM Whisper queue."""
+    in_room_npcs = [
+        npc.entity_id
+        for npc in rt.engine.adventure.npcs
+        if rt.engine.entity_rooms.get(npc.entity_id) == room_id
+    ]
+    if not in_room_npcs:
+        return
+    lower = raw_cmd.strip().lower()
+    target_npc_id = in_room_npcs[0]
+    for nid in in_room_npcs:
+        if nid.lower() in lower:
+            target_npc_id = nid
+            break
+    question = lower.split("about", 1)[1].strip() if "about" in lower else lower
+    dir_resp = rt.gm_director.handle_dialogue(
+        rt.dialogue_broker,
+        target_npc_id,
+        question,
+        discovered_clues=_discovered_clue_ids(rt),
+        held_items=_held_item_ids(rt),
+    )
+    if dir_resp.dialogue_reply is not None:
+        if dir_resp.mode == "suggest_whisper":
+            _queue_whisper(
+                rt,
+                domain="npc_dialogue",
+                seat_id=seat_id,
+                summary=f"NPC dialogue suggestion for {target_npc_id}",
+                narration_preview=dir_resp.narrative_text,
+            )
+        elif dir_resp.mode == "auto_execute":
+            apply_dialogue_outcome(rt, dir_resp.dialogue_reply.outcome)
+
+
+def _route_freeform_through_orchestrator(
+    rt: SessionRuntime,
+    turn: MudTurnResult,
+    *,
+    seat_id: str,
+) -> MudTurnResult:
+    """Route unrecognized freeform input through AiGmOrchestrator + RollPromptProposal."""
+    world_now = rt.world_overlay.materialize_world()
+    node = world_now.nodes.get(turn.current_room_id)
+    chron = evaluate_chronology(world_now, rt.engine.state.elapsed_world_seconds)
+    recent_deeds = tuple(
+        d.summary
+        for d in rt.deed_ledger.query_deeds(campaign_id=rt.engine.campaign.campaign_id, limit=5)
+    )
+    active_st = rt.engine._active_quest_stage()
+    ctx = ContextSectionInput(
+        scene_text=node.description if node else turn.current_room_id,
+        chronology_stamp=(
+            f"{chron.season_name} · Day {chron.day_of_month} "
+            f"{chron.hour:02d}:{chron.minute:02d} ({chron.time_band})"
+        ),
+        setting_stamp=rt.engine.ruleset.manifest.name,
+        canonical_facts=recent_deeds,
+        deed_summaries=recent_deeds,
+        active_quest_summary=active_st.title if active_st else "",
+    )
+    ai_res = rt.ai_orchestrator.run_gm_turn(
+        rt.engine.ruleset,
+        rt.engine.state,
+        actor_id=rt.engine.active_entity_id,
+        player_input=turn.command_raw,
+        context_sections=ctx,
+        scene_node=node,
+        chronology=chron,
+        session_id=rt.engine.campaign.campaign_id,
+    )
+    if not ai_res.used_deterministic_fallback:
+        rt.engine.state = ai_res.scene_state
+        rt.engine.event_log.extend(ai_res.vm_events)
+
+    for prompt in ai_res.roll_prompts:
+        rt.pending_roll_prompts[prompt.prompt_id] = prompt
+    if not ai_res.roll_prompts:
+        rt._stunt_counter += 1
+        prop = match_freeform_intent(
+            rt.engine.ruleset,
+            rt.engine.state.entities[rt.engine.active_entity_id],
+            turn.command_raw,
+            prompt_seq=rt._stunt_counter,
+        )
+        rt.pending_roll_prompts[prop.prompt_id] = prop
+
+    cogm_mode = rt.gm_director.get_domain_mode("scene_description")
+    if cogm_mode == "suggest_whisper":
+        _queue_whisper(
+            rt,
+            domain="scene_description",
+            seat_id=seat_id,
+            summary=f"Scene narration draft for '{turn.command_raw}'",
+            narration_preview=ai_res.narration,
+        )
+
+    lines = list(turn.output_lines)
+    if ai_res.status_badge:
+        lines.append(ai_res.status_badge)
+    if ai_res.narration:
+        lines.append(ai_res.narration)
+    return turn.model_copy(
+        update={
+            "output_lines": tuple(lines),
+            "event_seq": rt.engine.state.event_seq,
+        }
+    )
+
+
+def _queue_whisper(
+    rt: SessionRuntime,
+    *,
+    domain: CoGmDomain,
+    seat_id: str,
+    summary: str,
+    narration_preview: str,
+    suggested_action: str = "",
+) -> dict[str, object]:
+    wid = f"whsp_{len(rt.pending_whispers) + 1:04d}"
+    item: dict[str, object] = {
+        "whisper_id": wid,
+        "domain": domain,
+        "seat_id": seat_id,
+        "summary": summary,
+        "narration_preview": narration_preview,
+        "suggested_action": suggested_action,
+        "status": "pending",
+    }
+    rt.pending_whispers.append(item)
+    return item
+
+
+def _discovered_clue_ids(rt: SessionRuntime) -> tuple[str, ...]:
+    found: list[str] = []
+    for rev in rt.clue_matrix.revelations.values():
+        for src in rev.clue_sources:
+            if src.discovered:
+                found.append(src.source_id)
+    return tuple(found)
+
+
+def _held_item_ids(rt: SessionRuntime) -> tuple[str, ...]:
+    inv = rt.engine.state.entity_inventories.get(rt.engine.active_entity_id)
+    return tuple(sorted(inv.items)) if inv else ()
+
+
+def apply_dialogue_outcome(rt: SessionRuntime, outcome: object) -> None:
+    """Apply DialogueOutcomeSpec side effects (clues, items, clocks) to live runtime."""
+    if not isinstance(outcome, DialogueOutcomeSpec):
+        return
+    for cid in outcome.reveal_clue_ids:
+        for rid, rev in rt.clue_matrix.revelations.items():
+            if any(s.source_id == cid for s in rev.clue_sources):
+                rt.clue_matrix = discover_clue_source(rt.clue_matrix, rid, cid)
+    if outcome.advance_clock_id and outcome.advance_clock_delta:
+        cur_val = rt.engine.state.clocks.get(outcome.advance_clock_id, 0)
+        next_val = max(0, cur_val + outcome.advance_clock_delta)
+        clocks = dict(rt.engine.state.clocks)
+        clocks[outcome.advance_clock_id] = next_val
+        rt.engine.state = rt.engine.state.model_copy(update={"clocks": clocks})
+        _advance_quests_for_trigger(rt, "clock", outcome.advance_clock_id)
+    for gid in outcome.grant_item_ids:
+        _advance_quests_for_trigger(rt, "item", gid)
+
+
+def _advance_quests_for_trigger(
+    rt: SessionRuntime,
+    trigger_kind: TriggerKind,
+    trigger_target: str,
+) -> None:
+    for qid, quest in list(rt.quests.items()):
+        updated, changed = evaluate_quest_trigger(quest, trigger_kind, trigger_target)
+        if changed:
+            rt.quests[qid] = updated
+            if updated.status == "completed":
+                rt.hint_stage = 0
+
+
+def _serialize_ai_status(rt: SessionRuntime) -> dict[str, object]:
+    st = rt.fallback_router.get_status()
+    return {
+        **st.model_dump(mode="json"),
+        "circuit_state": st.state,
+        "status_badge": FALLBACK_STATUS_BADGE if st.state == "open" else "",
+    }
+
+
+def build_phase4_snapshot_sections(
+    rt: SessionRuntime,
+    *,
+    is_gm_view: bool,
+    seat_id: str,
+) -> dict[str, object]:
+    """Build Phase 4 snapshot slices (`director`, `dialogue`, enriched `quests`)."""
+    fb_status = _serialize_ai_status(rt)
+    domains: dict[str, CoGmAutomationMode] = {
+        dom: rt.gm_director.get_domain_mode(dom)
+        for dom in (
+            "scene_description",
+            "npc_dialogue",
+            "combat_tactics",
+            "rules_oracle",
+            "world_generation",
+        )
+    }
+
+    pending_prompts = [p.model_dump(mode="json") for p in rt.pending_roll_prompts.values()]
+    pending_jobs = [
+        {
+            "job_id": j.job_id,
+            "prompt_id": j.request.prompt_id or j.request.task_id,
+            "label": j.request.task_id,
+            "scene_id": j.scene_id,
+            "coalesced_count": j.coalesced_count,
+            "status": j.status,
+        }
+        for j in rt.llm_queue.pending_jobs()
+    ]
+
+    cur_room_id = rt.engine.entity_rooms.get(
+        rt.engine.active_entity_id, rt.engine.adventure.start_room_id
+    )
+    clues = _discovered_clue_ids(rt)
+    held = _held_item_ids(rt)
+    dialogue_npcs: list[dict[str, object]] = []
+    for npc in rt.engine.adventure.npcs:
+        if (not is_gm_view) and rt.engine.entity_rooms.get(npc.entity_id) != cur_room_id:
+            continue
+        prof = rt.dialogue_broker.get_profile(npc.entity_id)
+        tier = disposition_tier_for_score(prof.trust, prof.respect, prof.fear)
+        chips = rt.dialogue_broker.list_topic_chips(
+            npc.entity_id,
+            discovered_clues=clues,
+            held_items=held,
+        )
+        dialogue_npcs.append(
+            {
+                "npc_id": prof.npc_id,
+                "name": prof.name,
+                "disposition_tier": tier,
+                "trust": prof.trust,
+                "respect": prof.respect,
+                "fear": prof.fear,
+                "chips": [c.model_dump(mode="json") for c in chips],
+            }
+        )
+
+    quest_views = [
+        (q.model_dump(mode="json") if is_gm_view else player_safe_quest_view(q))
+        for q in rt.quests.values()
+    ]
+
+    director_payload: dict[str, object] = {
+        "ai_status": fb_status,
+        "provider_config": rt.llm_router.config.model_dump(mode="json", exclude={"api_key"}),
+        "has_api_key": bool(rt.llm_router.config.api_key),
+        "ollama_base_url": rt.ollama_base_url,
+        "ollama_model": rt.ollama_model,
+        "pending_llm_jobs": pending_jobs,
+        "cogm_domains": domains,
+        "pending_whispers": [w for w in rt.pending_whispers if w.get("status") == "pending"]
+        if is_gm_view
+        else [],
+        "pending_roll_prompts": pending_prompts,
+        "pending_blunder_warning": rt.pending_blunder_warning,
+        "gm_preset_id": rt.gm_preset_id,
+        "difficulty_config": rt.difficulty_config.model_dump(mode="json"),
+        "blunder_warning_enabled": rt.difficulty_config.hint_policy == "diegetic_nudges",
+        "last_mercy_decision": rt.last_mercy_decision,
+        "hint_stage": rt.hint_stage,
+        "custom_tables": [
+            {
+                "table_id": t.table_id,
+                "title": t.title,
+                "kind": t.kind,
+                "entry_count": len(t.entries),
+                "entries": [e.model_dump(mode="json") for e in t.entries],
+            }
+            for t in rt.custom_tables.list_tables()
+        ],
+        "prompt_templates": [
+            {
+                "prompt_id": t.prompt_id,
+                "version": t.version,
+                "output_schema_name": t.output_schema_name,
+                "max_tokens": t.max_tokens,
+                "has_override": rt.prompt_library.diff_user_override(t.prompt_id) is not None,
+            }
+            for t in rt.prompt_library.list_templates()
+        ]
+        if is_gm_view
+        else [],
+        "clue_matrix": rt.clue_matrix.model_dump(mode="json") if is_gm_view else None,
+        "campaign_plan": rt.campaign_plan.model_dump(mode="json") if is_gm_view else None,
+        "seat_id": seat_id,
+    }
+
+    return {
+        "director": director_payload,
+        "dialogue": {"npcs": dialogue_npcs},
+        "quest_graphs": quest_views,
+        "tracked_quest_id": rt.tracked_quest_id,
+        "pending_quest_proposals": list(rt.pending_quest_proposals.values()),
+        "pending_abandonments": [
+            p.model_dump(mode="json") for p in rt.pending_abandonments.values()
+        ],
+    }
+
+
+def normalize_oracle_odds(raw: str) -> OracleOdds:
+    """Normalize UI or legacy odds tokens into valid `OracleOdds` literals."""
+    mapping: dict[str, OracleOdds] = {
+        "impossible": "impossible",
+        "very_unlikely": "unlikely",
+        "unlikely": "unlikely",
+        "fifty_fifty": "fifty_fifty",
+        "likely": "likely",
+        "very_likely": "very_likely",
+        "near_certain": "near_certain",
+        "certain": "near_certain",
+    }
+    return mapping.get(raw.strip().lower(), "fifty_fifty")
+
+
+def dispatch_phase4_director_action(
+    rt: SessionRuntime,
+    action: str,
+    params: Mapping[str, object],
+    *,
+    seat_id: str,
+    seat_role: HeadlessSeatRole,
+) -> dict[str, object] | None:
+    """Handle all Phase 4 Director / Co-GM / Mercy / Quest / Table / Prompt actions.
+
+    Returns None when `action` belongs to an earlier phase handler in `SessionRuntime`.
+    """
+    player_actions = {
+        "stunt_propose",
+        "stunt_resolve",
+        "stunt_dismiss",
+        "dialogue_talk_chip",
+        "dialogue_ask_freeform",
+        "dialogue_social_contest",
+        "rules_oracle_query",
+        "request_hint",
+        "confirm_blunder",
+        "track_quest",
+        "propose_emergent_quest",
+        "crystallize_quest",
+        "quest_abandon_propose",
+        "quest_abandon_vote",
+        "resolve_llm_now",
+        "custom_table_list",
+        "custom_table_roll",
+    }
+    gm_only_actions = {
+        "set_ai_provider",
+        "reset_ai_circuit",
+        "enqueue_llm_job",
+        "cogm_set_mode",
+        "cogm_run_domain",
+        "cogm_resolve_whisper",
+        "set_gm_preset",
+        "evaluate_mercy",
+        "custom_table_upsert",
+        "custom_table_delete",
+        "custom_table_export",
+        "custom_table_import",
+        "accept_quest_proposal",
+        "dismiss_quest_proposal",
+        "spawn_quest_poi",
+        "quest_abandon_gm_override",
+        "quest_abandon_confrontation",
+        "clue_add_source",
+        "clue_discover",
+        "episode_upsert",
+        "episode_advance_beat",
+        "front_upsert",
+        "front_advance",
+        "deed_pin",
+        "deed_edit",
+        "deed_delete",
+        "deed_rollup",
+        "prompt_list",
+        "prompt_get",
+        "prompt_save_override",
+        "prompt_diff_override",
+        "prompt_reset_override",
+    }
+    if action not in player_actions and action not in gm_only_actions:
+        return None
+    if seat_role == "spectator":
+        raise PermissionError("Spectator seats are read-only.")
+    if action in gm_only_actions and seat_role not in {"host", "gm", "co_gm"}:
+        raise PermissionError(f"Director action '{action}' requires Host/GM/Co-GM permission.")
+
+    if action == "stunt_propose":
+        rt._stunt_counter += 1
+        actor = rt.engine.state.entities[rt.engine.active_entity_id]
+        tgt = str(params["target_entity_id"]) if params.get("target_entity_id") else None
+        dc = max(1, int_val(params.get("obstacle_dc"), 12))
+        prop = match_freeform_intent(
+            rt.engine.ruleset,
+            actor,
+            str(params.get("text", "improvise a maneuver")),
+            target_entity_id=tgt,
+            obstacle_dc=dc,
+            prompt_seq=rt._stunt_counter,
+        )
+        rt.pending_roll_prompts[prop.prompt_id] = prop
+        return {"prompt": prop.model_dump(mode="json")}
+
+    if action == "stunt_resolve":
+        prompt_id = str(params.get("prompt_id") or "").strip()
+        prop = rt.pending_roll_prompts.pop(prompt_id, None)
+        if prop is None:
+            rt._stunt_counter += 1
+            actor = rt.engine.state.entities[rt.engine.active_entity_id]
+            prop = match_freeform_intent(
+                rt.engine.ruleset,
+                actor,
+                str(params.get("text", "leap over the fallen pillar")),
+                prompt_seq=rt._stunt_counter,
+            )
+        stunt_raw = str(params.get("outcome_kind", "create_advantage"))
+        valid_stunts = {
+            "improvised_damage_push",
+            "inflict_condition",
+            "create_advantage",
+            "traverse_obstacle",
+        }
+        stunt_kind: StuntOutcomeKind = (
+            cast(StuntOutcomeKind, stunt_raw) if stunt_raw in valid_stunts else "create_advantage"
+        )
+        cond_id = str(params["condition_id"]) if params.get("condition_id") else None
+        stunt_res = resolve_improvised_stunt(
+            rt.engine.ruleset,
+            rt.engine.state,
+            prop,
+            chosen_outcome=stunt_kind,
+            condition_id=cond_id,
+            actor_seat_id=seat_id,
+        )
+        rt.engine.state = stunt_res.scene_state
+        rt.engine.event_log.extend(stunt_res.events)
+        return {
+            "prompt_id": prop.prompt_id,
+            "success": stunt_res.success,
+            "roll_total": stunt_res.roll_total,
+            "roll_breakdown": stunt_res.roll_breakdown,
+            "applied_summary": stunt_res.applied_summary,
+        }
+
+    if action == "stunt_dismiss":
+        pid = str(params.get("prompt_id", ""))
+        removed = rt.pending_roll_prompts.pop(pid, None)
+        return {"dismissed": removed is not None, "prompt_id": pid}
+
+    if action == "dialogue_talk_chip":
+        npc_id = str(params["npc_id"])
+        entry_id = str(params["entry_id"])
+        reply = rt.dialogue_broker.select_topic_chip(
+            npc_id,
+            entry_id,
+            discovered_clues=_discovered_clue_ids(rt),
+            held_items=_held_item_ids(rt),
+        )
+        apply_dialogue_outcome(rt, reply.outcome)
+        return reply.model_dump(mode="json")
+
+    if action == "dialogue_ask_freeform":
+        npc_id = str(params["npc_id"])
+        question = str(params.get("question", ""))
+        reply = rt.dialogue_broker.ask_freeform(
+            npc_id,
+            question,
+            discovered_clues=_discovered_clue_ids(rt),
+            held_items=_held_item_ids(rt),
+        )
+        apply_dialogue_outcome(rt, reply.outcome)
+        return reply.model_dump(mode="json")
+
+    if action == "dialogue_social_contest":
+        npc_id = str(params["npc_id"])
+        act_raw = str(params.get("social_action", "persuade"))
+        social_act: DialogueSocialAction = (
+            cast(DialogueSocialAction, act_raw)
+            if act_raw in {"persuade", "intimidate", "deceive", "bribe"}
+            else "persuade"
+        )
+        clock_id = str(params["clock_id"]) if params.get("clock_id") else None
+        reply, new_state, evts = rt.dialogue_broker.attempt_social_contest(
+            npc_id,
+            social_act,
+            ruleset=rt.engine.ruleset,
+            state=rt.engine.state,
+            actor_id=rt.engine.active_entity_id,
+            clock_id=clock_id,
+        )
+        rt.engine.state = new_state
+        rt.engine.event_log.extend(evts)
+        apply_dialogue_outcome(rt, reply.outcome)
+        return {**reply.model_dump(mode="json"), "emitted_events": len(evts)}
+
+    if action == "rules_oracle_query":
+        query = str(params.get("question") or params.get("query") or "").strip() or "action"
+        if rt.compendium_index.count() == 0:
+            for aid, act in list(rt.engine.ruleset.actions.items())[:8]:
+                rt.compendium_index.upsert_entry(
+                    CompendiumEntry(
+                        entry_id=f"rule_act_{aid}",
+                        category="action",
+                        title=act.label,
+                        body=f"Ruleset action '{aid}' ({act.category}).",
+                        tags=("action", act.category),
+                        citation=SourceCitation(
+                            source_name=rt.engine.ruleset.manifest.name,
+                            source_kind="rpgrules",
+                        ),
+                        content_hash=f"act_{aid}",
+                    )
+                )
+        resp = rt.gm_director.query_rules_oracle(rt.compendium_index, query)
+        return resp.model_dump(mode="json")
+
+    if action == "request_hint":
+        rt.hint_stage = min(3, rt.hint_stage + 1)
+        st = rt.engine._active_quest_stage()
+        ladder = (
+            st.hint if st and st.hint else "Inspect nearby exits, props, or NPC dialogue.",
+            f"Tactical Clue: Look in {rt.engine.entity_rooms.get(rt.engine.active_entity_id, '')}.",
+            st.objective if st else "Complete the active objective.",
+        )
+        dec = evaluate_blunder_and_hints(
+            rt.difficulty_config,
+            target_threat_tier=2,
+            party_tier=1,
+            hint_ladder=ladder,
+            requested_stage=rt.hint_stage,
+        )
+        text = dec.hint_text or ladder[rt.hint_stage - 1]
+        return {"hint_stage": rt.hint_stage, "hint_text": text}
+
+    if action == "confirm_blunder":
+        proceed = bool(params.get("proceed", True))
+        pending = rt.pending_blunder_warning
+        rt.pending_blunder_warning = None
+        if proceed and pending is not None:
+            prev_cnt = len(rt.engine.event_log)
+            res = rt.engine.execute_command(
+                str(pending["command_raw"]),
+                seat_id=seat_id,
+                seat_role=seat_role,
+            )
+            res = post_process_turn(
+                rt, res, seat_id=seat_id, new_events=rt.engine.event_log[prev_cnt:]
+            )
+            rt.record_mud_turn(res, seat_id=seat_id)
+            return {"proceeded": True, "turn": res.model_dump(mode="json")}
+        return {"proceeded": False}
+
+    if action == "track_quest":
+        qid = str(params.get("quest_id") or "").strip()
+        if qid and qid in rt.quests:
+            rt.tracked_quest_id = qid
+        return {"tracked_quest_id": rt.tracked_quest_id}
+
+    if action in {"propose_emergent_quest", "crystallize_quest"}:
+        world_now = rt.world_overlay.materialize_world()
+        cur_rm = rt.engine.entity_rooms.get(
+            rt.engine.active_entity_id, rt.engine.adventure.start_room_id
+        )
+        idx = len(rt.quests) + len(rt.pending_quest_proposals) + 1
+        qid = str(params.get("quest_id") or f"quest_emergent_{idx}")
+        hook = str(params.get("hook_text") or "Investigate a newly whispered lead.")
+        title = str(params.get("title") or f"Lead #{idx}: {hook[:32]}")
+        poi_id = str(params.get("target_poi_id") or f"poi_emergent_{idx}")
+        poi_name = str(params.get("target_poi_name") or f"Uncharted Site {idx}")
+        quest_obj, next_ov = propose_emergent_quest(
+            hook,
+            quest_id=qid,
+            title=title,
+            giver_npc_id=str(params["giver_npc_id"]) if params.get("giver_npc_id") else None,
+            target_poi_id=poi_id,
+            target_poi_name=poi_name,
+            anchor_node_id=cur_rm,
+            world=world_now,
+            overlay=rt.world_overlay.overlay,
+        )
+        auto_accept = bool(params.get("accept", False)) or seat_role in {"host", "gm", "co_gm"}
+        if auto_accept:
+            rt.quests[quest_obj.quest_id] = quest_obj
+            rt.world_overlay = WorldOverlayEngine(
+                rt.world_overlay.base_template,
+                next_ov,
+                campaign_id=rt.engine.campaign.campaign_id,
+            )
+            rt.tracked_quest_id = quest_obj.quest_id
+            return {"accepted": True, "quest": quest_obj.model_dump(mode="json")}
+        proposal_payload: dict[str, object] = {
+            "proposal_id": f"qp_{qid}",
+            "quest": quest_obj.model_dump(mode="json"),
+            "overlay": next_ov.model_dump(mode="json"),
+        }
+        rt.pending_quest_proposals[qid] = proposal_payload
+        return {"accepted": False, "proposal": proposal_payload}
+
+    if action == "accept_quest_proposal":
+        qid = str(params["quest_id"])
+        prop_raw = rt.pending_quest_proposals.pop(qid, None)
+        if prop_raw is None:
+            raise KeyError(f"Unknown quest proposal '{qid}'.")
+        q_obj = QuestGraph.model_validate(prop_raw["quest"])
+        rt.quests[q_obj.quest_id] = q_obj
+        rt.tracked_quest_id = q_obj.quest_id
+        return {"accepted": True, "quest": q_obj.model_dump(mode="json")}
+
+    if action == "dismiss_quest_proposal":
+        qid = str(params["quest_id"])
+        removed = rt.pending_quest_proposals.pop(qid, None)
+        return {"dismissed": removed is not None}
+
+    if action == "spawn_quest_poi":
+        qid = str(params.get("quest_id") or rt.tracked_quest_id or "")
+        room_id = str(
+            params.get("room_id")
+            or rt.engine.entity_rooms.get(
+                rt.engine.active_entity_id, rt.engine.adventure.start_room_id
+            )
+        )
+        label = str(
+            params.get("label") or (rt.quests[qid].title if qid in rt.quests else "Quest POI")
+        )
+        scene_map = rt._room_maps.get(room_id) or rt._build_room_map(room_id)
+        rt._pin_counter += 1
+        pin = MapAnnotation(
+            annotation_id=f"quest_poi_{rt._pin_counter}",
+            author_seat_id=seat_id,
+            kind="sticky_pin",
+            x=float_val(params.get("x"), 3.0),
+            y=float_val(params.get("y"), 3.0),
+            label=label,
+            gm_only=False,
+        )
+        rt._room_maps[room_id] = scene_map.model_copy(
+            update={"annotations": (*scene_map.annotations, pin)}
+        )
+        return {"pin": pin.model_dump(mode="json"), "room_id": room_id}
+
+    if action == "quest_abandon_propose":
+        qid = str(params["quest_id"])
+        if qid not in rt.quests:
+            raise KeyError(f"Unknown quest '{qid}'.")
+        raw_voters = params.get("required_voters")
+        voters = (
+            tuple(str(v) for v in raw_voters)
+            if isinstance(raw_voters, Sequence) and not isinstance(raw_voters, (str, bytes))
+            else ()
+        )
+        stake_raw = str(params.get("companion_stake_tier", "none"))
+        stake: CompanionStakeTier = (
+            cast(CompanionStakeTier, stake_raw) if stake_raw in {"none", "low", "high"} else "none"
+        )
+        prop = propose_quest_abandonment(
+            rt.quests[qid],
+            seat_id,
+            required_voters=voters,
+            companion_stake_tier=stake,
+        )
+        rt.pending_abandonments[qid] = prop
+        if prop.status == "abandoned":
+            rt.quests[qid] = finalize_quest_abandonment(rt.quests[qid], prop)
+        return prop.model_dump(mode="json")
+
+    if action == "quest_abandon_vote":
+        qid = str(params["quest_id"])
+        prop = rt.pending_abandonments.get(qid)
+        if prop is None:
+            raise KeyError(f"No active abandonment vote for '{qid}'.")
+        choice_raw = str(params.get("choice", "abandon"))
+        choice: Literal["abandon", "keep"] = "keep" if choice_raw == "keep" else "abandon"
+        raw_voters = params.get("required_voters")
+        voters = (
+            tuple(str(v) for v in raw_voters)
+            if isinstance(raw_voters, Sequence) and not isinstance(raw_voters, (str, bytes))
+            else tuple({*prop.votes.keys(), seat_id})
+        )
+        updated = vote_quest_abandonment(prop, seat_id, choice, required_voters=voters)
+        rt.pending_abandonments[qid] = updated
+        if updated.status == "abandoned":
+            rt.quests[qid] = finalize_quest_abandonment(rt.quests[qid], updated)
+        return updated.model_dump(mode="json")
+
+    if action == "quest_abandon_gm_override":
+        qid = str(params["quest_id"])
+        prop = rt.pending_abandonments.get(qid)
+        if prop is None:
+            prop = AbandonmentProposal(
+                proposal_id=f"abd_{qid}",
+                quest_id=qid,
+                proposer_seat_id=seat_id,
+            )
+        updated = gm_override_abandonment(
+            prop,
+            gm_seat_id=seat_id,
+            approve=bool(params.get("approve", False)),
+        )
+        rt.pending_abandonments[qid] = updated
+        if updated.status == "abandoned" and qid in rt.quests:
+            rt.quests[qid] = finalize_quest_abandonment(rt.quests[qid], updated)
+        return updated.model_dump(mode="json")
+
+    if action == "quest_abandon_confrontation":
+        qid = str(params["quest_id"])
+        prop = rt.pending_abandonments[qid]
+        winner_raw = str(params.get("winner", "player"))
+        winner: Literal["player", "companion"] = (
+            "companion" if winner_raw == "companion" else "player"
+        )
+        updated = resolve_companion_confrontation(prop, winner=winner)
+        rt.pending_abandonments[qid] = updated
+        if updated.status == "abandoned" and qid in rt.quests:
+            rt.quests[qid] = finalize_quest_abandonment(rt.quests[qid], updated)
+        return updated.model_dump(mode="json")
+
+    if action == "resolve_llm_now":
+        job_id = str(params.get("job_id") or "").strip()
+        if not job_id and rt.llm_queue.pending_jobs():
+            job_id = rt.llm_queue.pending_jobs()[0].job_id
+        if job_id:
+            res_job = rt.llm_queue.resolve_deterministically_now(job_id)
+            return {
+                "resolved": True,
+                "job_id": res_job.job_id,
+                "label": res_job.request.task_id,
+                "pending_count": len(rt.llm_queue.pending_jobs()),
+            }
+        return {"resolved": False, "pending_count": 0}
+
+    if action == "enqueue_llm_job":
+        room_id = rt.engine.entity_rooms.get(
+            rt.engine.active_entity_id, rt.engine.adventure.start_room_id
+        )
+        job = rt.llm_queue.enqueue(
+            room_id,
+            LlmRequest(
+                task_id=str(params.get("label") or "Async AI Turn"),
+                prompt_id=str(params.get("prompt_id") or "tool_proposal"),
+                prompt_text=str(params.get("prompt_text") or "Evaluate current scene."),
+            ),
+            priority=max(1, int_val(params.get("priority"), 1)),
+            logical_ts_ms=max(0, int_val(params.get("logical_ts_ms"), 0)),
+        )
+        return {
+            "job_id": job.job_id,
+            "label": job.request.task_id,
+            "pending_count": len(rt.llm_queue.pending_jobs()),
+        }
+
+    if action == "set_ai_provider":
+        prov = str(params.get("provider", rt.ai_provider))
+        tier = str(params.get("tier") or "")
+        model = str(params["model"]) if params.get("model") else None
+        endpoint = str(params["endpoint_url"]) if params.get("endpoint_url") else None
+        api_key = str(params["api_key"]) if params.get("api_key") else None
+        rt.ai_provider = prov
+        rt.llm_router = build_configured_llm_router(
+            rt,
+            ai_provider=prov,
+            model_override=model,
+            endpoint_override=endpoint,
+            api_key_override=api_key,
+            tier_override=tier or None,
+        )
+        rt.fallback_router = AiFallbackRouter(rt.llm_router)
+        rt.ai_orchestrator = AiGmOrchestrator(
+            rt.fallback_router,
+            rt.gm_director,
+            rt.prompt_library,
+            difficulty_config=rt.difficulty_config,
+        )
+        return {
+            "ai_status": _serialize_ai_status(rt),
+            "provider_config": rt.llm_router.config.model_dump(mode="json", exclude={"api_key"}),
+            "has_api_key": bool(rt.llm_router.config.api_key),
+        }
+
+    if action == "reset_ai_circuit":
+        rt.fallback_router.reset_circuit()
+        return {"ai_status": _serialize_ai_status(rt)}
+
+    if action == "cogm_set_mode":
+        dom_raw = str(params.get("domain", "scene_description"))
+        valid_doms = {
+            "scene_description",
+            "npc_dialogue",
+            "combat_tactics",
+            "rules_oracle",
+            "world_generation",
+        }
+        if dom_raw not in valid_doms:
+            raise ValueError(f"Unknown Co-GM domain '{dom_raw}'.")
+        mode_raw = str(params.get("mode", "auto_execute"))
+        mode: CoGmAutomationMode = (
+            cast(CoGmAutomationMode, mode_raw)
+            if mode_raw in {"off", "suggest_whisper", "auto_execute"}
+            else "auto_execute"
+        )
+        dom = cast(CoGmDomain, dom_raw)
+        rt.gm_director.set_domain_mode(dom, mode)
+        return {"domain": dom, "mode": mode}
+
+    if action == "cogm_run_domain":
+        return _run_cogm_domain(rt, params, seat_id=seat_id)
+
+    if action == "cogm_resolve_whisper":
+        wid = str(params["whisper_id"])
+        decision = str(params.get("decision", "approve"))
+        found = next((w for w in rt.pending_whispers if w.get("whisper_id") == wid), None)
+        if found is None:
+            raise KeyError(f"Unknown whisper '{wid}'.")
+        found["status"] = "approved" if decision == "approve" else "dismissed"
+        return {"whisper": dict(found)}
+
+    if action == "set_gm_preset":
+        preset_raw = str(params.get("preset_id", "rules_as_written"))
+        preset: GmStylePresetId = (
+            cast(GmStylePresetId, preset_raw)
+            if preset_raw
+            in {"rules_as_written", "tactical_grit", "forgiving_narrative", "curated_story_mode"}
+            else "rules_as_written"
+        )
+        cfg = build_gm_preset_config(preset)
+        updates: dict[str, object] = {}
+        if "fudge_rolls" in params:
+            updates["fudge_rolls"] = bool(params["fudge_rolls"])
+        if "anti_tpk_override" in params:
+            updates["anti_tpk_override"] = bool(params["anti_tpk_override"])
+        if "blunder_warning_enabled" in params:
+            updates["hint_policy"] = (
+                "diegetic_nudges" if bool(params["blunder_warning_enabled"]) else "raw_checks_only"
+            )
+        if "encounter_scaling" in params:
+            updates["encounter_scaling"] = cast(
+                EncounterScalingMode, str(params["encounter_scaling"])
+            )
+        if "roll_fudging_policy" in params:
+            updates["roll_fudging_policy"] = cast(
+                RollFudgingPolicy, str(params["roll_fudging_policy"])
+            )
+        if "anti_tpk_policy" in params:
+            updates["anti_tpk_policy"] = cast(AntiTpkPolicy, str(params["anti_tpk_policy"]))
+        if "hint_policy" in params:
+            updates["hint_policy"] = cast(HintPolicy, str(params["hint_policy"]))
+        if "enemy_ruthlessness" in params:
+            updates["enemy_ruthlessness"] = cast(
+                EnemyRuthlessness, str(params["enemy_ruthlessness"])
+            )
+        rt.gm_preset_id = preset
+        rt.difficulty_config = cast(
+            GmDifficultyConfig, cfg.model_copy(update=updates) if updates else cfg
+        )
+        rt.ai_orchestrator = AiGmOrchestrator(
+            rt.fallback_router,
+            rt.gm_director,
+            rt.prompt_library,
+            difficulty_config=rt.difficulty_config,
+        )
+        return {
+            "gm_preset_id": rt.gm_preset_id,
+            "difficulty_config": rt.difficulty_config.model_dump(mode="json"),
+        }
+
+    if action == "evaluate_mercy":
+        mercy_eval = str(params.get("evaluator", "encounter_scaling"))
+        if mercy_eval == "behind_screen_roll":
+            dec = evaluate_behind_screen_roll(
+                rt.difficulty_config,
+                is_boss=bool(params.get("is_boss", False)),
+                is_lethal_crit=bool(params.get("is_lethal_crit", False)),
+                consecutive_party_failures=int_val(params.get("consecutive_party_failures"), 0),
+                would_instant_kill=bool(params.get("would_instant_kill", False)),
+                has_min_survivable_state=bool(params.get("has_min_survivable_state", True)),
+            )
+        elif mercy_eval == "anti_tpk":
+            dec = evaluate_anti_tpk(
+                rt.difficulty_config,
+                incapacitated_ratio=float_val(params.get("incapacitated_ratio"), 0.0),
+                enemies_intelligent=bool(params.get("enemies_intelligent", True)),
+            )
+        else:
+            dec = evaluate_encounter_scaling(
+                rt.difficulty_config,
+                base_threat_tier=max(1, int_val(params.get("base_threat_tier"), 2)),
+                party_tier=max(1, int_val(params.get("party_tier"), 1)),
+            )
+        payload = dec.model_dump(mode="json")
+        rt.last_mercy_decision = payload
+        return payload
+
+    if action == "custom_table_list":
+        return {"tables": [t.model_dump(mode="json") for t in rt.custom_tables.list_tables()]}
+
+    if action == "custom_table_roll":
+        tid = str(params["table_id"])
+        rt._oracle_counter += 1
+        seed = str(params.get("seed") or f"{rt.engine.campaign.scene_seed}_{rt._oracle_counter}")
+        rng = DeterministicRngStream(seed=seed, stream_name="custom_table")
+        res = rt.custom_tables.roll_table(tid, rng)
+        return res.model_dump(mode="json")
+
+    if action == "custom_table_upsert":
+        tid = (
+            str(params.get("table_id") or "").strip()
+            or f"table_{len(rt.custom_tables.list_tables()) + 1}"
+        )
+        title = str(params.get("title") or tid)
+        table_kind = _coerce_table_kind(str(params.get("kind", "rumor")))
+        raw_entries = params.get("entries", ())
+        entries: list[WeightedTableEntry] = []
+        if isinstance(raw_entries, Sequence) and not isinstance(raw_entries, (str, bytes)):
+            for idx, item in enumerate(raw_entries):
+                if isinstance(item, Mapping):
+                    entries.append(
+                        WeightedTableEntry(
+                            entry_id=str(item.get("entry_id") or f"{tid}_{idx + 1}"),
+                            text=str(item.get("text") or "Entry"),
+                            weight=max(1, int_val(item.get("weight"), 1)),
+                        )
+                    )
+        if not entries:
+            entries.append(WeightedTableEntry(entry_id=f"{tid}_1", text="Default entry", weight=1))
+        spec = rt.custom_tables.upsert_table(
+            CustomTableSpec(
+                table_id=tid,
+                title=title,
+                kind=table_kind,
+                entries=tuple(entries),
+            )
+        )
+        return spec.model_dump(mode="json")
+
+    if action == "custom_table_delete":
+        tid = str(params["table_id"])
+        return {"deleted": rt.custom_tables.delete_table(tid)}
+
+    if action == "custom_table_export":
+        tid = str(params["table_id"])
+        fmt = str(params.get("format", "csv"))
+        export_fmt: Literal["csv", "markdown", "yaml"] = (
+            cast(Literal["csv", "markdown", "yaml"], fmt)
+            if fmt in {"csv", "markdown", "yaml"}
+            else "csv"
+        )
+        return {
+            "table_id": tid,
+            "format": export_fmt,
+            "content": rt.custom_tables.export_table(tid, export_fmt),
+        }
+
+    if action == "custom_table_import":
+        tid = str(params.get("table_id") or "imported_table")
+        title = str(params.get("title") or tid)
+        fmt = str(params.get("format", "csv"))
+        import_fmt: Literal["csv", "markdown", "yaml"] = (
+            cast(Literal["csv", "markdown", "yaml"], fmt)
+            if fmt in {"csv", "markdown", "yaml"}
+            else "csv"
+        )
+        table_kind = _coerce_table_kind(str(params.get("kind", "rumor")))
+        spec = rt.custom_tables.import_table(
+            str(params.get("content", "")),
+            fmt=import_fmt,
+            table_id=tid,
+            title=title,
+            kind=table_kind,
+        )
+        return spec.model_dump(mode="json")
+
+    if action == "clue_add_source":
+        rev_id = str(params.get("revelation_id") or "rev_main")
+        kind_raw = str(params.get("kind", "room_prop"))
+        clue_kind: ClueSourceKind = (
+            cast(ClueSourceKind, kind_raw)
+            if kind_raw in {"npc_dialogue", "room_prop", "handout", "item", "rumor"}
+            else "room_prop"
+        )
+        src = ClueSourceSpec(
+            source_id=str(params["source_id"]),
+            kind=clue_kind,
+            label=str(params.get("label", params["source_id"])),
+        )
+        revs = dict(rt.clue_matrix.revelations)
+        existing = revs.get(rev_id) or MysteryRevelationSpec(revelation_id=rev_id, title=rev_id)
+        revs[rev_id] = existing.model_copy(update={"clue_sources": (*existing.clue_sources, src)})
+        rt.clue_matrix = rt.clue_matrix.model_copy(update={"revelations": revs})
+        return rt.clue_matrix.model_dump(mode="json")
+
+    if action == "clue_discover":
+        rev_id = str(params.get("revelation_id") or "rev_main")
+        src_id = str(params["source_id"])
+        rt.clue_matrix = discover_clue_source(rt.clue_matrix, rev_id, src_id)
+        return rt.clue_matrix.model_dump(mode="json")
+
+    if action == "episode_upsert":
+        ep_id = str(params.get("episode_id") or "ep_01")
+        ep = EpisodeBlueprint(
+            episode_id=ep_id,
+            title=str(params.get("title") or ep_id),
+            target_turns=max(5, int_val(params.get("target_turns"), 40)),
+        )
+        eps = dict(rt.campaign_plan.episodes)
+        eps[ep_id] = ep
+        mode_raw = str(params.get("structure_mode") or rt.campaign_plan.structure_mode)
+        struct_mode: CampaignStructureMode = (
+            cast(CampaignStructureMode, mode_raw)
+            if mode_raw in {"serialized_acts", "tv_episodic", "west_marches_sandbox"}
+            else "serialized_acts"
+        )
+        rt.campaign_plan = rt.campaign_plan.model_copy(
+            update={"episodes": eps, "structure_mode": struct_mode}
+        )
+        return rt.campaign_plan.model_dump(mode="json")
+
+    if action == "episode_advance_beat":
+        ep_id = str(params.get("episode_id") or next(iter(rt.campaign_plan.episodes), "ep_01"))
+        ep = rt.campaign_plan.episodes.get(ep_id)
+        if ep is None:
+            raise KeyError(f"Unknown episode '{ep_id}'.")
+        updated = advance_episode_beat(
+            ep,
+            turns_delta=int_val(params.get("turns_delta"), 1),
+            force_next_beat=bool(params.get("force_next_beat", False)),
+        )
+        eps = dict(rt.campaign_plan.episodes)
+        eps[ep_id] = updated
+        rt.campaign_plan = rt.campaign_plan.model_copy(update={"episodes": eps})
+        return updated.model_dump(mode="json")
+
+    if action == "front_upsert":
+        fid = str(params.get("front_id") or f"front_{len(rt.campaign_plan.front_threats) + 1}")
+        front = FrontThreatSpec(
+            front_id=fid,
+            title=str(params.get("title") or fid),
+            impending_doom=str(params.get("impending_doom") or "Threat escalates."),
+            clock_id=str(params.get("clock_id") or fid),
+            segments=max(1, int_val(params.get("segments"), 6)),
+        )
+        fronts = dict(rt.campaign_plan.front_threats)
+        fronts[fid] = front
+        rt.campaign_plan = rt.campaign_plan.model_copy(update={"front_threats": fronts})
+        return front.model_dump(mode="json")
+
+    if action == "front_advance":
+        fid = str(params["front_id"])
+        front = rt.campaign_plan.front_threats.get(fid)
+        if front is None:
+            raise KeyError(f"Unknown front '{fid}'.")
+        updated = advance_front_threat(front, steps=int_val(params.get("steps"), 1))
+        fronts = dict(rt.campaign_plan.front_threats)
+        fronts[fid] = updated
+        rt.campaign_plan = rt.campaign_plan.model_copy(update={"front_threats": fronts})
+        return updated.model_dump(mode="json")
+
+    if action == "deed_pin":
+        did = str(params["deed_id"])
+        deed = rt.deed_ledger.pin_deed(did, pinned=bool(params.get("pinned", True)))
+        return deed.model_dump(mode="json")
+
+    if action == "deed_edit":
+        did = str(params["deed_id"])
+        deed = rt.deed_ledger.edit_deed_summary(did, str(params["summary"]))
+        return deed.model_dump(mode="json")
+
+    if action == "deed_delete":
+        did = str(params["deed_id"])
+        return {"deleted": rt.deed_ledger.delete_deed(did), "deed_id": did}
+
+    if action == "deed_rollup":
+        rolled = rt.deed_ledger.roll_up_summaries(
+            rt.engine.campaign.campaign_id,
+            source_tier="scene",
+            target_tier="session",
+            scope_id=str(params.get("scope_id") or "default"),
+        )
+        hot_ctx = rt.deed_ledger.export_hot_swap_context(rt.engine.campaign.campaign_id)
+        return {
+            "rolled_up": rolled.model_dump(mode="json"),
+            "hot_swap_context": hot_ctx,
+        }
+
+    if action == "prompt_list":
+        return {
+            "prompts": [
+                {
+                    "prompt_id": t.prompt_id,
+                    "version": t.version,
+                    "output_schema_name": t.output_schema_name,
+                    "max_tokens": t.max_tokens,
+                    "template_body": t.template_body,
+                    "has_override": rt.prompt_library.diff_user_override(t.prompt_id) is not None,
+                }
+                for t in rt.prompt_library.list_templates()
+            ]
+        }
+
+    if action == "prompt_get":
+        pid = str(params["prompt_id"])
+        tpl = rt.prompt_library.get_template(pid)
+        return {
+            **tpl.model_dump(mode="json"),
+            "diff": rt.prompt_library.diff_user_override(pid),
+        }
+
+    if action == "prompt_save_override":
+        pid = str(params["prompt_id"])
+        text = str(params.get("template_text") or params.get("template_body") or "")
+        path = rt.prompt_library.save_user_override(pid, text)
+        return {
+            "prompt_id": pid,
+            "path": str(path),
+            "diff": rt.prompt_library.diff_user_override(pid),
+        }
+
+    if action == "prompt_diff_override":
+        pid = str(params["prompt_id"])
+        return {"prompt_id": pid, "diff": rt.prompt_library.diff_user_override(pid)}
+
+    if action == "prompt_reset_override":
+        pid = str(params["prompt_id"])
+        return {"prompt_id": pid, "reset": rt.prompt_library.reset_user_override(pid)}
+
+    return None
+
+
+def _coerce_table_kind(raw: str) -> CustomTableKind:
+    valid = {"oracle_odds", "meaning_action", "meaning_theme", "rumor", "sensory_emote"}
+    return cast(CustomTableKind, raw) if raw in valid else "rumor"
+
+
+def _run_cogm_domain(
+    rt: SessionRuntime,
+    params: Mapping[str, object],
+    *,
+    seat_id: str,
+) -> dict[str, object]:
+    dom = str(params.get("domain", "scene_description"))
+    cur_rm = rt.engine.entity_rooms.get(
+        rt.engine.active_entity_id, rt.engine.adventure.start_room_id
+    )
+    world_now = rt.world_overlay.materialize_world()
+
+    if dom == "scene_description":
+        node = world_now.nodes[cur_rm]
+        chron: ChronologySnapshot = evaluate_chronology(
+            world_now, rt.engine.state.elapsed_world_seconds
+        )
+        resp = rt.gm_director.narrate_scene(
+            node,
+            chron,
+            visible_entities=tuple(e.name for e in rt.engine.state.entities.values()),
+        )
+    elif dom == "npc_dialogue":
+        npc_id = str(params.get("npc_id") or "")
+        if not npc_id:
+            in_rm = [
+                n.entity_id
+                for n in rt.engine.adventure.npcs
+                if rt.engine.entity_rooms.get(n.entity_id) == cur_rm
+            ]
+            npc_id = in_rm[0] if in_rm else rt.engine.adventure.npcs[0].entity_id
+        resp = rt.gm_director.handle_dialogue(
+            rt.dialogue_broker,
+            npc_id,
+            str(params.get("question") or ""),
+            discovered_clues=_discovered_clue_ids(rt),
+            held_items=_held_item_ids(rt),
+        )
+    elif dom == "combat_tactics":
+        resp = rt.gm_director.recommend_tactical_turn(
+            rt.engine.ruleset,
+            rt.engine.state,
+            rt.engine.active_entity_id,
+        )
+    elif dom == "rules_oracle":
+        resp = rt.gm_director.query_rules_oracle(
+            rt.compendium_index,
+            str(params.get("question") or "action"),
+        )
+    elif dom == "world_generation":
+        target_nid = str(params.get("node_id") or cur_rm)
+        resp, next_ov = rt.gm_director.expand_world_stub(
+            rt.world_overlay.base_template,
+            rt.world_overlay.overlay,
+            target_nid,
+            seed=rt.engine.campaign.scene_seed,
+        )
+        if resp.executed:
+            rt.world_overlay = WorldOverlayEngine(
+                rt.world_overlay.base_template,
+                next_ov,
+                campaign_id=rt.engine.campaign.campaign_id,
+            )
+    else:
+        raise ValueError(f"Unknown Co-GM domain '{dom}'.")
+
+    if resp.mode == "suggest_whisper" and resp.narrative_text:
+        _queue_whisper(
+            rt,
+            domain=resp.domain,
+            seat_id=seat_id,
+            summary=f"Co-GM {resp.domain} whisper",
+            narration_preview=resp.narrative_text,
+        )
+    return resp.model_dump(mode="json")
+
+
+__all__ = [
+    "apply_dialogue_outcome",
+    "build_configured_llm_router",
+    "build_phase4_snapshot_sections",
+    "dispatch_phase4_director_action",
+    "float_val",
+    "handle_pre_engine_command",
+    "int_val",
+    "maybe_precheck_blunder",
+    "normalize_oracle_odds",
+    "post_process_turn",
+    "seed_phase4_quest_and_plan_state",
+]

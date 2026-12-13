@@ -2,10 +2,13 @@ import { useEffect, useId, useState } from "react";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
 import type { SessionSnapshot } from "../../services/types.ts";
 
+import { QuestAndCampaignPlannerPanel } from "./QuestAndCampaignPlannerPanel.tsx";
+
 const WORLD_SUBTABS = [
   { id: "world_dungeon", label: "World & Multi-Floor Dungeon" },
   { id: "npc_dialogue", label: "NPC & Dialogue Broker" },
   { id: "oracle_director", label: "Solo Oracle & Director" },
+  { id: "quest_planner", label: "Quest & Campaign Planner" },
   { id: "linter", label: "Consistency Linter" },
 ] as const;
 
@@ -20,7 +23,7 @@ interface RoomFloorNode {
 interface DialogueChip {
   entryId?: string;
   topic: string;
-  minDisposition: "hostile" | "wary" | "neutral" | "friendly" | "trusted";
+  minDisposition: "hostile" | "guarded" | "neutral" | "friendly" | "trusted";
   reply: string;
 }
 
@@ -45,7 +48,7 @@ interface LinterFinding {
 
 const DISPOSITION_RANK: Record<DialogueChip["minDisposition"], number> = {
   hostile: 0,
-  wary: 1,
+  guarded: 1,
   neutral: 2,
   friendly: 3,
   trusted: 4,
@@ -56,11 +59,15 @@ const MEANING_THEMES = ["Oath", "Relic", "Crypt", "Shadow", "Beacon"];
 
 export function WorldAndDirectorStudio({
   liveStudios,
+  liveDirector,
+  liveQuests,
   readOnly = false,
   onStudioAction,
   onDirectorAction,
 }: {
   liveStudios?: SessionSnapshot["studios"] | null;
+  liveDirector?: SessionSnapshot["director"] | null;
+  liveQuests?: SessionSnapshot["quests"] | null;
   readOnly?: boolean;
   onStudioAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onDirectorAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
@@ -117,7 +124,15 @@ export function WorldAndDirectorStudio({
   const [newTopic, setNewTopic] = useState("");
   const [newReply, setNewReply] = useState("");
   const [newMinDisp, setNewMinDisp] = useState<DialogueChip["minDisposition"]>("neutral");
+  const [reqCluesInput, setReqCluesInput] = useState("");
+  const [reqItemsInput, setReqItemsInput] = useState("");
+  const [revealClueInput, setRevealClueInput] = useState("");
   const [dialoguePreview, setDialoguePreview] = useState("");
+  const [tableIdInput, setTableIdInput] = useState("rumors_local");
+  const [tableResult, setTableResult] = useState("");
+  const [newTableTitle, setNewTableTitle] = useState("");
+  const [newTableEntries, setNewTableEntries] = useState("");
+  const [tableCsvPayload, setTableCsvPayload] = useState("");
 
   // Solo Oracle & Meaning Table state
   const [oracleQuestion, setOracleQuestion] = useState("Is the vault trap still armed?");
@@ -187,6 +202,13 @@ export function WorldAndDirectorStudio({
   const oddsId = useId();
   const chaosId = useId();
   const seedId = useId();
+  const reqCluesId = useId();
+  const reqItemsId = useId();
+  const revealClueId = useId();
+  const customTableSelectId = useId();
+  const newTableTitleId = useId();
+  const newTableEntriesId = useId();
+  const tableCsvId = useId();
 
   async function runOracle() {
     setDirectorError(null);
@@ -567,7 +589,7 @@ export function WorldAndDirectorStudio({
                       }
                     >
                       <option value="hostile">Hostile</option>
-                      <option value="wary">Wary</option>
+                      <option value="guarded">Guarded</option>
                       <option value="neutral">Neutral</option>
                       <option value="friendly">Friendly</option>
                       <option value="trusted">Trusted</option>
@@ -654,10 +676,42 @@ export function WorldAndDirectorStudio({
                         setNewMinDisp(e.target.value as DialogueChip["minDisposition"])
                       }
                     >
+                      <option value="hostile">Hostile</option>
+                      <option value="guarded">Guarded</option>
                       <option value="neutral">Neutral</option>
                       <option value="friendly">Friendly</option>
                       <option value="trusted">Trusted</option>
                     </select>
+                  </div>
+                  <div className="control-inline">
+                    <label htmlFor={reqCluesId}>Required Clues (comma-sep)</label>
+                    <input
+                      id={reqCluesId}
+                      type="text"
+                      disabled={readOnly}
+                      value={reqCluesInput}
+                      onChange={(e) => setReqCluesInput(e.target.value)}
+                    />
+                  </div>
+                  <div className="control-inline">
+                    <label htmlFor={reqItemsId}>Required Items (comma-sep)</label>
+                    <input
+                      id={reqItemsId}
+                      type="text"
+                      disabled={readOnly}
+                      value={reqItemsInput}
+                      onChange={(e) => setReqItemsInput(e.target.value)}
+                    />
+                  </div>
+                  <div className="control-inline">
+                    <label htmlFor={revealClueId}>Reveals Clue ID</label>
+                    <input
+                      id={revealClueId}
+                      type="text"
+                      disabled={readOnly}
+                      value={revealClueInput}
+                      onChange={(e) => setRevealClueInput(e.target.value)}
+                    />
                   </div>
                   <button
                     type="button"
@@ -673,6 +727,9 @@ export function WorldAndDirectorStudio({
                             topic_label: newTopic.trim(),
                             default_response: newReply.trim(),
                             min_disposition_tier: newMinDisp,
+                            required_clue_ids: reqCluesInput.trim(),
+                            required_item_ids: reqItemsInput.trim(),
+                            reveal_clue_ids: revealClueInput.trim(),
                           })) as { entry?: { entry_id?: string } };
                           createdEntryId = res.entry?.entry_id;
                         } catch (err) {
@@ -691,6 +748,9 @@ export function WorldAndDirectorStudio({
                       ]);
                       setNewTopic("");
                       setNewReply("");
+                      setReqCluesInput("");
+                      setReqItemsInput("");
+                      setRevealClueInput("");
                     }}
                   >
                     Add Dialogue Topic
@@ -722,9 +782,12 @@ export function WorldAndDirectorStudio({
                       value={oracleOdds}
                       onChange={(e) => setOracleOdds(e.target.value)}
                     >
+                      <option value="impossible">Impossible</option>
+                      <option value="unlikely">Unlikely</option>
                       <option value="fifty_fifty">50/50</option>
                       <option value="likely">Likely</option>
                       <option value="very_likely">Very Likely</option>
+                      <option value="near_certain">Near Certain</option>
                     </select>
                   </div>
                   <div className="control-inline">
@@ -788,7 +851,140 @@ export function WorldAndDirectorStudio({
                     {meaningOutput}
                   </p>
                 )}
+
+                <div className="vtt-tool-subpanel" aria-label="Custom Weighted Tables">
+                  <div className="control-inline">
+                    <label htmlFor={customTableSelectId}>Custom Weighted Table</label>
+                    <select
+                      id={customTableSelectId}
+                      disabled={readOnly}
+                      value={tableIdInput}
+                      onChange={(e) => setTableIdInput(e.target.value)}
+                    >
+                      {(liveDirector?.custom_tables ?? [
+                        { table_id: "rumors_local", title: "Local Rumors & Leads" },
+                        { table_id: "sensory_cues", title: "Atmospheric Sensory Cues" },
+                      ]).map((tbl) => (
+                        <option key={tbl.table_id} value={tbl.table_id}>
+                          {tbl.title} ({tbl.table_id})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={readOnly}
+                    onClick={async () => {
+                      if (!onDirectorAction) {
+                        setTableResult(`Rolled table '${tableIdInput}' (preview).`);
+                        return;
+                      }
+                      try {
+                        const res = (await onDirectorAction("custom_table_roll", {
+                          table_id: tableIdInput,
+                          seed: String(oracleSeed),
+                        })) as { entry?: { text?: string }; roll_value?: number };
+                        setTableResult(
+                          `Table Roll (${res.roll_value ?? "?"}): ${res.entry?.text ?? ""}`,
+                        );
+                      } catch (err) {
+                        setDirectorError(err instanceof Error ? err.message : String(err));
+                      }
+                    }}
+                  >
+                    Roll Custom Table
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={readOnly}
+                    onClick={async () => {
+                      if (!onDirectorAction) return;
+                      const res = (await onDirectorAction("custom_table_export", {
+                        table_id: tableIdInput,
+                        format: "csv",
+                      })) as { content?: string };
+                      if (res.content) setTableCsvPayload(res.content);
+                    }}
+                  >
+                    Export CSV
+                  </button>
+                  <div className="control-inline">
+                    <label htmlFor={newTableTitleId}>New Table Title</label>
+                    <input
+                      id={newTableTitleId}
+                      type="text"
+                      disabled={readOnly}
+                      value={newTableTitle}
+                      onChange={(e) => setNewTableTitle(e.target.value)}
+                    />
+                  </div>
+                  <div className="control-inline">
+                    <label htmlFor={newTableEntriesId}>Entries (comma-separated)</label>
+                    <input
+                      id={newTableEntriesId}
+                      type="text"
+                      disabled={readOnly}
+                      value={newTableEntries}
+                      onChange={(e) => setNewTableEntries(e.target.value)}
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    className="btn btn-primary"
+                    disabled={readOnly}
+                    onClick={async () => {
+                      const title = newTableTitle.trim() || "Custom Table";
+                      const items = newTableEntries
+                        .split(",")
+                        .map((s) => s.trim())
+                        .filter(Boolean)
+                        .map((text, idx) => ({ entry_id: `e_${idx + 1}`, text, weight: 1 }));
+                      if (onDirectorAction) {
+                        await onDirectorAction("custom_table_upsert", {
+                          table_id: title.toLowerCase().replace(/[^a-z0-9]+/g, "_"),
+                          title,
+                          kind: "rumor",
+                          entries: items,
+                        });
+                      }
+                      setTableResult(`Saved custom table '${title}' (${items.length} entries).`);
+                      setNewTableTitle("");
+                      setNewTableEntries("");
+                    }}
+                  >
+                    Save Custom Table
+                  </button>
+                  {tableCsvPayload && (
+                    <div className="control-inline">
+                      <label htmlFor={tableCsvId}>CSV / Import Payload</label>
+                      <textarea
+                        id={tableCsvId}
+                        rows={2}
+                        value={tableCsvPayload}
+                        onChange={(e) => setTableCsvPayload(e.target.value)}
+                      />
+                    </div>
+                  )}
+                  {tableResult && (
+                    <p role="status" data-testid="custom-table-result">
+                      {tableResult}
+                    </p>
+                  )}
+                </div>
               </div>
+            );
+          }
+
+          if (tabId === "quest_planner") {
+            return (
+              <QuestAndCampaignPlannerPanel
+                liveDirector={liveDirector}
+                liveQuests={liveQuests}
+                readOnly={readOnly}
+                onDirectorAction={onDirectorAction}
+              />
             );
           }
 

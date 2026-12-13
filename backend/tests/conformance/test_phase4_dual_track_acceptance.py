@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import os
 from pathlib import Path
 
 import pytest
@@ -301,3 +302,55 @@ def test_phase4_dual_track_tier_a_deterministic_and_tier_b_gate() -> None:
         )
         assert "Ashfall Gate" in recap
         assert len(deeds) >= 2
+
+
+@pytest.mark.tier_b_eval
+def test_phase4_live_ollama_tier_b_eval() -> None:
+    """Opt-in live Ollama Tier-B evaluation gate enabled when OLLAMA_BASE_URL is configured."""
+    base_url = os.environ.get("OLLAMA_BASE_URL", "").strip()
+    if not base_url:
+        pytest.skip(
+            "Set OLLAMA_BASE_URL (and optionally OLLAMA_MODEL) to run live Ollama Tier-B eval."
+        )
+
+    model = os.environ.get("OLLAMA_MODEL", "qwen2.5:7b-instruct").strip() or "qwen2.5:7b-instruct"
+    ruleset = _load_classic_d20()
+    hero = EntityState(
+        entity_id="pc_hero",
+        name="Vesper",
+        is_player_controlled=True,
+        base_properties={"might": 14, "agility": 12, "tier": 1},
+        pools={"hp": 22, "spell_slots": 2},
+    )
+    sentinel = EntityState(
+        entity_id="npc_sentinel",
+        name="Bone Sentinel",
+        base_properties={"might": 14, "armor_class": 13, "tier": 1},
+        pools={"hp": 18},
+    )
+    init_state = initialize_scene_state(ruleset, "live_tier_b", [hero, sentinel])
+    orch = AiGmOrchestrator(
+        AiFallbackRouter(
+            LlmRouter(
+                LlmProviderConfig(
+                    tier="tier_b_local",
+                    provider="ollama",
+                    model=model,
+                    base_url=base_url,
+                    timeout_seconds=30.0,
+                )
+            )
+        ),
+        DeterministicGmDirector(),
+        PromptLibrary(),
+        budget_config=ContextBudgetConfig(max_total_tokens=4096),
+    )
+    turn = orch.run_gm_turn(
+        ruleset,
+        init_state,
+        actor_id="pc_hero",
+        player_input="inspect the ancient archway carefully",
+        context_sections=ContextSectionInput(scene_text="Sunken Crypt"),
+    )
+    assert isinstance(turn.narration, str)
+    assert len(turn.narration) > 0

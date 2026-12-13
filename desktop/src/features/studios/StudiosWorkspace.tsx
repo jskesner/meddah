@@ -11,6 +11,8 @@ const STUDIO_TOP_TABS = [
 
 export function StudiosWorkspace({
   liveStudios,
+  liveDirector,
+  liveQuests,
   availableRulesets,
   seatRole,
   isAdmin = true,
@@ -21,6 +23,8 @@ export function StudiosWorkspace({
   onRefreshLibrary,
 }: {
   liveStudios?: SessionSnapshot["studios"] | null;
+  liveDirector?: SessionSnapshot["director"] | null;
+  liveQuests?: SessionSnapshot["quests"] | null;
   availableRulesets?: readonly RulesetSummary[];
   seatRole?: SeatRoleId;
   isAdmin?: boolean;
@@ -62,6 +66,8 @@ export function StudiosWorkspace({
           ) : (
             <WorldAndDirectorStudio
               liveStudios={liveStudios}
+              liveDirector={liveDirector}
+              liveQuests={liveQuests}
               readOnly={!gmAccess}
               onStudioAction={onStudioAction}
               onDirectorAction={onDirectorAction}

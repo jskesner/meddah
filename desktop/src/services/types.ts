@@ -394,10 +394,161 @@ export interface SessionSnapshot {
     }>;
   };
   quests: {
-    stages: Array<{ stage_id?: string; title?: string; description?: string }>;
+    stages: Array<{ stage_id?: string; title?: string; description?: string; objective?: string; hint?: string }>;
     completed_stages: string[];
     clocks: Record<string, number>;
     deeds_count: number;
+    quest_graphs?: Array<Record<string, unknown>>;
+    tracked_quest_id?: string | null;
+    pending_quest_proposals?: Array<Record<string, unknown>>;
+    pending_abandonments?: Array<Record<string, unknown>>;
+  };
+  director?: {
+    ai_status: {
+      circuit_state?: string;
+      status_badge?: string;
+      consecutive_failures?: number;
+      provider?: string;
+      tier?: string;
+    };
+    provider_config?: {
+      tier?: string;
+      provider?: string;
+      model?: string;
+      base_url?: string;
+    };
+    has_api_key?: boolean;
+    ollama_base_url?: string;
+    ollama_model?: string;
+    pending_llm_jobs?: Array<{
+      job_id: string;
+      prompt_id?: string;
+      label: string;
+      scene_id?: string;
+      coalesced_count?: number;
+      status?: string;
+    }>;
+    cogm_domains?: Record<string, "off" | "suggest_whisper" | "auto_execute">;
+    pending_whispers?: Array<{
+      whisper_id: string;
+      domain: string;
+      seat_id: string;
+      summary: string;
+      narration_preview: string;
+      suggested_action?: string;
+      status: string;
+    }>;
+    pending_roll_prompts?: Array<{
+      prompt_id: string;
+      actor_id: string;
+      action_summary: string;
+      matched_action_id?: string | null;
+      matched_property_id?: string | null;
+      difficulty_target: number;
+      stakes_summary: string;
+      is_improvised_stunt: boolean;
+      suggested_condition_id?: string | null;
+      target_entity_id?: string | null;
+    }>;
+    pending_blunder_warning?: {
+      warning_id: string;
+      command_raw: string;
+      warning_message: string;
+      suggested_safer_action?: string;
+    } | null;
+    gm_preset_id?: string;
+    difficulty_config?: {
+      preset_id: string;
+      encounter_scaling: string;
+      roll_fudging_policy: string;
+      fudge_rolls: boolean;
+      allow_boss_fudging?: boolean;
+      hint_policy: string;
+      enemy_ruthlessness: string;
+      anti_tpk_policy: string;
+      anti_tpk_override: boolean;
+    };
+    blunder_warning_enabled?: boolean;
+    last_mercy_decision?: Record<string, unknown> | null;
+    hint_stage?: number;
+    custom_tables?: Array<{
+      table_id: string;
+      title: string;
+      kind: string;
+      entry_count: number;
+      entries: Array<{ entry_id: string; text: string; weight: number; tags?: string[] }>;
+    }>;
+    prompt_templates?: Array<{
+      prompt_id: string;
+      version: string;
+      output_schema_name?: string;
+      max_tokens?: number;
+      has_override?: boolean;
+    }>;
+    clue_matrix?: {
+      matrix_id: string;
+      title: string;
+      revelations: Record<
+        string,
+        {
+          revelation_id: string;
+          title: string;
+          clue_sources: Array<{
+            source_id: string;
+            kind: string;
+            label: string;
+            discovered: boolean;
+          }>;
+        }
+      >;
+    } | null;
+    campaign_plan?: {
+      plan_id: string;
+      title: string;
+      structure_mode: string;
+      act_titles?: string[];
+      front_threats: Record<
+        string,
+        {
+          front_id: string;
+          title: string;
+          impending_doom: string;
+          clock_id: string;
+          segments: number;
+          current_value: number;
+          resolved: boolean;
+        }
+      >;
+      episodes: Record<
+        string,
+        {
+          episode_id: string;
+          title: string;
+          current_beat: string;
+          turns_elapsed: number;
+          target_turns: number;
+          scene_cards?: Array<{ scene_id: string; title: string; room_id?: string | null; summary?: string }>;
+        }
+      >;
+    } | null;
+  };
+  dialogue?: {
+    npcs: Array<{
+      npc_id: string;
+      name: string;
+      disposition_tier: string;
+      trust: number;
+      respect: number;
+      fear: number;
+      chips: Array<{
+        entry_id: string;
+        label: string;
+        is_rumor: boolean;
+        unlocked: boolean;
+        lock_reason: string;
+        social_action?: string | null;
+      }>;
+    }>;
   };
   safety: {
     rating?: Record<string, unknown>;

@@ -3,9 +3,11 @@ import { AccessibilityProvider, useAccessibility } from "./accessibility/Accessi
 import { AccessibilityDialog } from "./accessibility/AccessibilityDialog.tsx";
 import { CharacterWorkspace } from "./features/character/CharacterWorkspace.tsx";
 import type { CapabilityEntry } from "./features/character/characterTypes.ts";
+import { DirectorControlDrawer } from "./features/director/DirectorControlDrawer.tsx";
 import { HandoutsDrawer } from "./features/handouts/HandoutsDrawer.tsx";
 import { LibraryAndServerHub } from "./features/hub/LibraryAndServerHub.tsx";
 import { MudTerminal } from "./features/mud/MudTerminal.tsx";
+import { QuestJournalDrawer } from "./features/quests/QuestJournalDrawer.tsx";
 import { StudiosWorkspace } from "./features/studios/StudiosWorkspace.tsx";
 import { TacticalVttStage } from "./features/vtt/TacticalVttStage.tsx";
 import type {
@@ -118,6 +120,8 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("play_table");
   const [a11yOpen, setA11yOpen] = useState(false);
   const [handoutsOpen, setHandoutsOpen] = useState(false);
+  const [questsOpen, setQuestsOpen] = useState(false);
+  const [directorOpen, setDirectorOpen] = useState(false);
   const [modulesOpen, setModulesOpen] = useState(false);
   const [keybindingsOpen, setKeybindingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
@@ -375,6 +379,25 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
                 : "Offline Preview"}
             </span>
           </button>
+          {session.snapshot?.director?.ai_status?.circuit_state === "open" && (
+            <span className="status-pill" role="status" data-testid="ai-fallback-badge">
+              {session.snapshot.director.ai_status.status_badge ||
+                "[AI Unavailable -> Using Deterministic Engine]"}
+            </span>
+          )}
+          {(session.snapshot?.director?.pending_llm_jobs?.length ?? 0) > 0 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() =>
+                void session.callDirectorAction("resolve_llm_now", {
+                  job_id: session.snapshot?.director?.pending_llm_jobs?.[0]?.job_id,
+                })
+              }
+            >
+              Resolve Deterministically Now
+            </button>
+          )}
         </div>
 
         <div className="header-controls">
@@ -431,6 +454,12 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           <button type="button" className="btn btn-secondary" onClick={() => setHandoutsOpen(true)}>
             Handouts &amp; Codex
           </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setQuestsOpen(true)}>
+            Quests
+          </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setDirectorOpen(true)}>
+            GM Director
+          </button>
           <button type="button" className="btn btn-secondary" onClick={() => setModulesOpen(true)}>
             Modules
           </button>
@@ -485,6 +514,18 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               pendingManualRoll={session.snapshot?.mud?.pending_manual_roll}
               pendingReaction={session.snapshot?.mud?.pending_reaction}
               aliases={session.snapshot?.mud?.aliases}
+              dialogueNpcs={session.snapshot?.dialogue?.npcs}
+              pendingRollPrompts={session.snapshot?.director?.pending_roll_prompts}
+              pendingBlunderWarning={session.snapshot?.director?.pending_blunder_warning}
+              pendingAbandonments={
+                session.snapshot?.quests?.pending_abandonments as
+                  | Array<{ proposal_id: string; quest_id: string; status: string }>
+                  | undefined
+              }
+              hintStage={session.snapshot?.director?.hint_stage}
+              onDirectorAction={
+                session.connectionState === "connected" ? session.callDirectorAction : undefined
+              }
               onSubmitManualRoll={(total) =>
                 void session.callSheetAction("submit_manual_roll", { total })
               }
@@ -540,6 +581,8 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           {activeTab === "studios" && (
             <StudiosWorkspace
               liveStudios={session.snapshot?.studios}
+              liveDirector={session.snapshot?.director}
+              liveQuests={session.snapshot?.quests}
               availableRulesets={session.rulesets}
               seatRole={session.seatRole}
               isAdmin={session.isAdmin}
@@ -671,6 +714,24 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           session.connectionState === "connected" ? session.callHandoutAction : undefined
         }
         onClose={() => setHandoutsOpen(false)}
+      />
+      <QuestJournalDrawer
+        open={questsOpen}
+        quests={session.snapshot?.quests}
+        seatRole={session.seatRole}
+        onDirectorAction={
+          session.connectionState === "connected" ? session.callDirectorAction : undefined
+        }
+        onClose={() => setQuestsOpen(false)}
+      />
+      <DirectorControlDrawer
+        open={directorOpen}
+        director={session.snapshot?.director}
+        seatRole={session.seatRole}
+        onDirectorAction={
+          session.connectionState === "connected" ? session.callDirectorAction : undefined
+        }
+        onClose={() => setDirectorOpen(false)}
       />
       <ModuleManagerDrawer
         open={modulesOpen}
