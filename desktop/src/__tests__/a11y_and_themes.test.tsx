@@ -1,5 +1,4 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App.tsx";
 import { BUILTIN_THEMES, THEME_LIST } from "../themes/presets.ts";
@@ -8,24 +7,11 @@ import {
   parseRpgThemeJson,
   resolveLutOverlay,
 } from "../themes/themeEngine.ts";
+import { runWcagAudit } from "./wcagHelper.ts";
 
 afterEach(() => {
   cleanup();
 });
-
-async function runWcagAudit(container: HTMLElement): Promise<axe.Result[]> {
-  const results = await axe.run(container, {
-    runOnly: {
-      type: "tag",
-      values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"],
-    },
-    rules: {
-      // JSDOM does not compute real stylesheet contrast; color-pair contrast is verified separately.
-      "color-contrast": { enabled: false },
-    },
-  });
-  return results.violations;
-}
 
 describe("Meddah 6-Theme Engine & WCAG 2.2 AA Accessibility Gate", () => {
   it("passes axe-core WCAG 2.2 AA audit across all 6 built-in themes", async () => {

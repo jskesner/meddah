@@ -1,5 +1,4 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import axe from "axe-core";
 import { afterEach, describe, expect, it } from "vitest";
 import { App } from "../App.tsx";
 import {
@@ -12,18 +11,11 @@ import {
   hasLineOfSight,
 } from "../features/vtt/vttGeometry.ts";
 import { createInitialVttScene } from "../features/vtt/vttTypes.ts";
+import { runWcagAudit } from "./wcagHelper.ts";
 
 afterEach(() => {
   cleanup();
 });
-
-async function auditWcag(container: HTMLElement): Promise<axe.Result[]> {
-  const results = await axe.run(container, {
-    runOnly: { type: "tag", values: ["wcag2a", "wcag2aa", "wcag21aa", "wcag22aa"] },
-    rules: { "color-contrast": { enabled: false } },
-  });
-  return results.violations;
-}
 
 describe("Phase 6C Multi-Scale 2.5D Tactical VTT", () => {
   it("computes grid/hex/gridless metrics, 2.5D LoS, 3-state FoW, cover, and all 5 AoE shapes", () => {
@@ -189,7 +181,7 @@ describe("Phase 6C Multi-Scale 2.5D Tactical VTT", () => {
     fireEvent.keyDown(topCell, { key: "ArrowUp" });
 
     // WCAG 2.2 AA gate on full VTT stage
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
   });
 
   it("clamps TimeOfDayColorLUT under High-Contrast accessibility mode", async () => {
@@ -199,6 +191,6 @@ describe("Phase 6C Multi-Scale 2.5D Tactical VTT", () => {
     const frame = container.querySelector(".vtt-board-frame");
     expect(frame?.getAttribute("data-lut-clamped")).toBe("true");
     expect(screen.getByText(/LUT: Neutral Clamped \(High Contrast\)/)).toBeTruthy();
-    expect(await auditWcag(container)).toEqual([]);
+    expect(await runWcagAudit(container)).toEqual([]);
   });
 });
