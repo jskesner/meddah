@@ -24,8 +24,29 @@ from app.cli.models import (
     resolve_headless_secret,
 )
 from app.cli.mud_session import MudSessionEngine
+from app.cli.session_runtime import SessionRuntime
 from app.ingestion import import_ruleset_data, import_ruleset_file, lint_ruleset_schema
-from app.ruleset_vm import PackageManifest, RulesetSchema, replay_events, state_hash
+from app.multiplayer import (
+    ConnectionTier,
+    ConnectionTierConfig,
+    HandshakeRequest,
+    LobbyManager,
+    SpectatorAudienceMode,
+    SpectatorDelayBuffer,
+    TablePolicyConfig,
+    TunnelProvider,
+    build_connection_descriptor,
+    resolve_seat_permissions,
+)
+from app.multiplayer import SeatRecord as MultiplayerSeatRecord
+from app.ruleset_vm import (
+    PackageManifest,
+    PvpCovertPolicy,
+    RulesetSchema,
+    SeatRole,
+    replay_events,
+    state_hash,
+)
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -109,6 +130,21 @@ class HeadlessLibraryStore:
         self.server_mode: ServerMode = server_mode
         self.ai_provider: AiProviderChoice = ai_provider
         self._active_engine: MudSessionEngine | None = None
+        self._active_runtime: SessionRuntime | None = None
+        self.lobby = LobbyManager()
+        self.lobby.register_seat(
+            MultiplayerSeatRecord(
+                seat_id="seat_host",
+                display_name="Host GM",
+                seat_role="host",
+                is_server_admin=True,
+                controlled_entity_ids=("pc_lead",),
+                connected=True,
+            )
+        )
+        self._lobby_seat_tokens: dict[str, str] = {}
+        self._spectator_buffers: dict[str, SpectatorDelayBuffer] = {}
+        self._lobby_seq = 0
         self._seats_file = self.config_dir / "seats.json"
         self._ensure_default_host_seat()
 
@@ -237,7 +273,7 @@ class HeadlessLibraryStore:
 
     def import_ruleset(self, source_path: Path) -> dict[str, object]:
         """Validate and copy a .rpgrules or ruleset.json file into <data_dir>/rulesets/."""
-        ruleset, warnings = import_ruleset_file(source_path)
+        ruleset, staging_job = import_ruleset_file(source_path)
         pkg_id = _safe_id(ruleset.manifest.package_id, "package_id")
         dest = self.rulesets_dir / f"{pkg_id}.json"
         dest.write_text(ruleset.model_dump_json(indent=2), encoding="utf-8")
@@ -246,15 +282,18 @@ class HeadlessLibraryStore:
             "name": ruleset.manifest.name,
             "ruleset_hash": ruleset.content_hash(),
             "path": str(dest),
-            "warnings": list(warnings),
+            "warnings": list(staging_job.warnings),
         }
 
     def validate_ruleset(self, target: Path | str) -> dict[str, object]:
         """Run deterministic importer, graph validation, and Phase 2B static linter."""
         path = Path(target)
-        ruleset, import_warnings = (
-            import_ruleset_file(path) if path.is_file() else (self.load_ruleset(str(target))[0], ())
-        )
+        if path.is_file():
+            ruleset, staging_job = import_ruleset_file(path)
+            import_warnings = list(staging_job.warnings)
+        else:
+            ruleset = self.load_ruleset(str(target))[0]
+            import_warnings = []
         graph_errors = ruleset.validate_graph()
         lint_report = lint_ruleset_schema(ruleset)
         return {
@@ -263,7 +302,7 @@ class HeadlessLibraryStore:
             "valid": lint_report.is_valid and not graph_errors,
             "graph_errors": list(graph_errors),
             "lint_diagnostics": [d.model_dump(mode="json") for d in lint_report.diagnostics],
-            "import_warnings": list(import_warnings),
+            "import_warnings": import_warnings,
         }
 
     # ------------------------------------------------------------------
@@ -363,6 +402,7 @@ class HeadlessLibraryStore:
         if not cdir.is_dir():
             raise KeyError(f"Unknown campaign '{cid}'.")
         if self._active_engine is not None and self._active_engine.campaign.campaign_id == cid:
+            self._close_active_runtime()
             self._active_engine = None
         shutil.rmtree(cdir)
 
@@ -477,16 +517,49 @@ class HeadlessLibraryStore:
             encoding="utf-8",
         )
 
+    def _close_active_runtime(self) -> None:
+        if self._active_runtime is not None:
+            self._active_runtime.close()
+            self._active_runtime = None
+
+    def _rebuild_active_runtime(self) -> SessionRuntime | None:
+        self._close_active_runtime()
+        if self._active_engine is None:
+            return None
+        cdir = self._campaign_dir(self._active_engine.campaign.campaign_id)
+        self._active_runtime = SessionRuntime(
+            self._active_engine,
+            cdir,
+            ai_provider=self.ai_provider,
+        )
+        return self._active_runtime
+
     @property
     def active_engine(self) -> MudSessionEngine | None:
         """Return currently loaded hot-swappable MudSessionEngine if active."""
         return self._active_engine
+
+    @property
+    def active_runtime(self) -> SessionRuntime | None:
+        """Return currently active unified SessionRuntime if a campaign session is running."""
+        return self._active_runtime
+
+    def ensure_active_runtime(self) -> SessionRuntime:
+        """Return active SessionRuntime or initialize it cleanly for the active engine."""
+        if self._active_engine is None:
+            raise RuntimeError("No active campaign session running.")
+        if self._active_runtime is None or self._active_runtime.engine is not self._active_engine:
+            rt = self._rebuild_active_runtime()
+            assert rt is not None
+            return rt
+        return self._active_runtime
 
     def start_session(self, campaign_id: str) -> SessionStatusSnapshot:
         """Start (or resume) the specified campaign as the single active session."""
         if self._active_engine is not None:
             self._persist_active_engine()
         self._active_engine = self._load_engine_from_disk(campaign_id)
+        self._rebuild_active_runtime()
         self._persist_active_engine()
         return self.session_status()
 
@@ -496,6 +569,7 @@ class HeadlessLibraryStore:
             self._active_engine.create_checkpoint(label="auto_switch")
             self._persist_active_engine()
         self._active_engine = self._load_engine_from_disk(campaign_id)
+        self._rebuild_active_runtime()
         self._persist_active_engine()
         return self.session_status()
 
@@ -512,6 +586,7 @@ class HeadlessLibraryStore:
         if self._active_engine is not None:
             self._active_engine.create_checkpoint(label=label)
             self._persist_active_engine()
+            self._close_active_runtime()
             self._active_engine = None
         return self.session_status()
 
@@ -528,6 +603,7 @@ class HeadlessLibraryStore:
         if self._active_engine is None:
             raise RuntimeError("No active session running.")
         cp = self._active_engine.rewind_to_event(target_event_seq)
+        self._rebuild_active_runtime()
         self._persist_active_engine()
         return cp
 
@@ -651,11 +727,244 @@ class HeadlessLibraryStore:
         raise KeyError(f"No matching seat or token '{seat_or_token}'.")
 
     def authenticate_seat_token(self, raw_token: str | None) -> SeatRecord | None:
-        """Authenticate an approved seat token in constant time."""
+        """Authenticate an approved Phase 2.5 or Phase 5A seat token in constant time."""
         if not raw_token:
             return None
         candidate_hash = _hash_token(raw_token.strip())
+        for tok_hash, seat_id in self._lobby_seat_tokens.items():
+            if hmac.compare_digest(tok_hash, candidate_hash):
+                m_seat = self.lobby.seats.get(seat_id)
+                if m_seat is not None and not m_seat.kicked and not m_seat.banned:
+                    return SeatRecord(
+                        seat_id=m_seat.seat_id,
+                        label=m_seat.display_name,
+                        role=cast(HeadlessSeatRole, m_seat.seat_role),
+                        status="approved",
+                        token_hash=tok_hash,
+                        entity_id=(
+                            m_seat.controlled_entity_ids[0]
+                            if m_seat.controlled_entity_ids
+                            else "pc_lead"
+                        ),
+                    )
         for rec in self._load_seats().values():
             if rec.status == "approved" and hmac.compare_digest(rec.token_hash, candidate_hash):
                 return rec
         return None
+
+    # ------------------------------------------------------------------
+    # Phase 5A Lobby, Connection Tiers, Waiting Room & Table Policies
+    # ------------------------------------------------------------------
+
+    def resolve_multiplayer_seat(self, seat_id: str, seat_role: SeatRole) -> MultiplayerSeatRecord:
+        """Return Phase 5A MultiplayerSeatRecord for any authenticated seat_id."""
+        if seat_id in self.lobby.seats:
+            return self.lobby.seats[seat_id]
+        return MultiplayerSeatRecord(
+            seat_id=seat_id,
+            display_name=seat_id,
+            seat_role=seat_role,
+            is_server_admin=(seat_id == "seat_host" or seat_role == "host"),
+            controlled_entity_ids=("pc_lead",),
+            connected=True,
+        )
+
+    def get_spectator_buffer(self, seat_id: str) -> SpectatorDelayBuffer | None:
+        """Return per-seat SpectatorDelayBuffer when seat is a spectator."""
+        seat = self.lobby.seats.get(seat_id)
+        if seat is None or seat.seat_role != "spectator":
+            return None
+        if seat_id not in self._spectator_buffers:
+            self._spectator_buffers[seat_id] = SpectatorDelayBuffer(
+                delay_seconds=self.lobby.connection.spectator_delay_seconds
+            )
+        return self._spectator_buffers[seat_id]
+
+    def lobby_status(self) -> dict[str, object]:
+        """Return serialized Phase 5A lobby state: connection, policy, invites, seats & queue."""
+        return {
+            "connection": self.lobby.connection.model_dump(mode="json"),
+            "policy": self.lobby.policy.model_dump(mode="json"),
+            "invites": [inv.model_dump(mode="json") for inv in self.lobby.invites.values()],
+            "seats": [
+                {
+                    **seat.model_dump(mode="json"),
+                    "permissions": resolve_seat_permissions(seat, self.lobby.policy).model_dump(
+                        mode="json"
+                    ),
+                }
+                for seat in self.lobby.seats.values()
+            ],
+            "waiting_room": [w.model_dump(mode="json") for w in self.lobby.waiting_room.values()],
+        }
+
+    def configure_lobby(self, params: Mapping[str, object]) -> dict[str, object]:
+        """Update Phase 5A ConnectionTierConfig and TablePolicyConfig cleanly."""
+        conn = self.lobby.connection
+        tier_raw = str(params.get("tier", conn.tier))
+        tier: ConnectionTier = (
+            cast(ConnectionTier, tier_raw)
+            if tier_raw in {"lan_direct", "one_click_tunnel", "vpn"}
+            else conn.tier
+        )
+        tun_raw = str(params.get("tunnel_provider", conn.tunnel_provider))
+        tunnel: TunnelProvider = (
+            cast(TunnelProvider, tun_raw)
+            if tun_raw in {"none", "cloudflare_tunnel", "custom"}
+            else conn.tunnel_provider
+        )
+        raw_port = params.get("port", conn.port)
+        port_val = int(raw_port) if isinstance(raw_port, (int, float, str)) else conn.port
+        spec_cap = params.get("spectator_cap", conn.spectator_cap)
+        spec_delay = params.get("spectator_delay_seconds", conn.spectator_delay_seconds)
+        self.lobby.connection = ConnectionTierConfig(
+            tier=tier,
+            bind_host=str(params.get("bind_host", conn.bind_host)),
+            port=max(1, min(65535, port_val)),
+            tls_enabled=bool(params.get("tls_enabled", conn.tls_enabled)),
+            tunnel_provider=tunnel,
+            public_url=(str(params["public_url"]) if params.get("public_url") else conn.public_url),
+            require_waiting_room=bool(
+                params.get("require_waiting_room", conn.require_waiting_room)
+            ),
+            spectator_cap=max(0, int(str(spec_cap))),
+            spectator_delay_seconds=max(0, min(120, int(str(spec_delay)))),
+        )
+
+        pol = self.lobby.policy
+        cov_raw = str(params.get("pvp_covert_policy", pol.pvp_covert_policy))
+        pvp_cov: PvpCovertPolicy = (
+            cast(PvpCovertPolicy, cov_raw)
+            if cov_raw in {"disabled", "npc_only", "pvp_opt_in", "pvp_full"}
+            else pol.pvp_covert_policy
+        )
+        next_pol = TablePolicyConfig(
+            disable_player_facing_rolls=bool(
+                params.get("disable_player_facing_rolls", pol.disable_player_facing_rolls)
+            ),
+            allow_player_sheet_override=bool(
+                params.get("allow_player_sheet_override", pol.allow_player_sheet_override)
+            ),
+            pvp_covert_policy=pvp_cov,
+            spectator_can_view_sheets=bool(
+                params.get("spectator_can_view_sheets", pol.spectator_can_view_sheets)
+            ),
+        )
+        self.lobby.update_table_policy("seat_host", next_pol)
+        return self.lobby_status()
+
+    def create_lobby_invite(self, params: Mapping[str, object]) -> dict[str, object]:
+        """Issue an RPG-XXXX-YYYY invite code and connection tier descriptor."""
+        role_raw = str(params.get("seat_role", "player"))
+        valid_roles = {"host", "gm", "co_gm", "host_player", "player", "spectator"}
+        seat_role: SeatRole = cast(SeatRole, role_raw) if role_raw in valid_roles else "player"
+        aud_raw = str(params.get("spectator_audience", "public"))
+        aud: SpectatorAudienceMode = "party" if aud_raw == "party" else "public"
+        max_uses_raw = params.get("max_uses")
+        max_uses = int(str(max_uses_raw)) if max_uses_raw is not None else None
+        inv = self.lobby.issue_invite(
+            "seat_host",
+            seat_role=seat_role,
+            single_use=bool(params.get("single_use", False)),
+            max_uses=max_uses,
+            spectator_audience=aud,
+        )
+        desc = build_connection_descriptor(self.lobby.connection, inv.invite_code)
+        return {"invite": inv.model_dump(mode="json"), "connection_descriptor": desc}
+
+    def revoke_lobby_invite(self, invite_code: str) -> dict[str, object]:
+        """Revoke an issued invite code immediately."""
+        inv = self.lobby.revoke_invite("seat_host", invite_code)
+        return {"invite": inv.model_dump(mode="json")}
+
+    def process_lobby_handshake(self, params: Mapping[str, object]) -> dict[str, object]:
+        """Run Phase 5A version/hash handshake & waiting-room admission flow."""
+        self._lobby_seq += 1
+        req = HandshakeRequest(
+            protocol_version=str(params.get("protocol_version", "1.0")),
+            client_kind="web" if params.get("client_kind") != "desktop" else "desktop",
+            invite_code=str(params["invite_code"]) if params.get("invite_code") else None,
+            device_token=str(params["device_token"]) if params.get("device_token") else None,
+            seat_id=str(params["seat_id"]) if params.get("seat_id") else None,
+            display_name=str(params.get("display_name", "Guest")),
+            ruleset_hash=str(params["ruleset_hash"]) if params.get("ruleset_hash") else None,
+            world_hash=str(params["world_hash"]) if params.get("world_hash") else None,
+        )
+        if self._active_engine is not None:
+            r_hash = self._active_engine.ruleset.content_hash()
+            w_hash = (
+                self._active_runtime.world_template.content_hash()
+                if self._active_runtime is not None
+                else "world_default"
+            )
+            seq = self._active_engine.state.event_seq
+        else:
+            r_hash = "no_active_ruleset"
+            w_hash = "world_default"
+            seq = 0
+        resp = self.lobby.request_join(
+            req,
+            ruleset_hash=r_hash,
+            world_hash=w_hash,
+            current_event_seq=seq,
+            now_epoch_seconds=self._lobby_seq,
+        )
+        out: dict[str, object] = {"handshake": resp.model_dump(mode="json")}
+        if resp.accepted and resp.status == "connected" and resp.seat_id is not None:
+            tok = f"mdh_seat_{secrets.token_urlsafe(18)}"
+            self._lobby_seat_tokens[_hash_token(tok)] = resp.seat_id
+            out["seat_token"] = tok
+        return out
+
+    def approve_waiting_request(self, params: Mapping[str, object]) -> dict[str, object]:
+        """Approve a pending waiting-room guest and mint a bearer token for that seat."""
+        req_id = str(params["request_id"])
+        raw_ents = params.get("controlled_entity_ids", ("pc_lead",))
+        ents = (
+            tuple(str(x) for x in raw_ents) if isinstance(raw_ents, (list, tuple)) else ("pc_lead",)
+        )
+        seat = self.lobby.approve_waiting_request(
+            "seat_host",
+            req_id,
+            controlled_entity_ids=ents,
+            remember_device=bool(params.get("remember_device", False)),
+        )
+        tok = f"mdh_seat_{secrets.token_urlsafe(18)}"
+        self._lobby_seat_tokens[_hash_token(tok)] = seat.seat_id
+        return {"seat": seat.model_dump(mode="json"), "seat_token": tok}
+
+    def reject_waiting_request(self, request_id: str, reason: str = "") -> dict[str, object]:
+        """Reject a pending guest in the waiting room."""
+        req = self.lobby.reject_waiting_request("seat_host", request_id, reason=reason)
+        return {"waiting_request": req.model_dump(mode="json")}
+
+    def kick_lobby_seat(self, seat_id: str) -> dict[str, object]:
+        """Kick a Phase 5A multiplayer seat."""
+        seat = self.lobby.kick_seat("seat_host", seat_id)
+        return {"seat": seat.model_dump(mode="json")}
+
+    def ban_lobby_seat(self, seat_id: str) -> dict[str, object]:
+        """Ban a Phase 5A multiplayer seat and revoke its remembered device."""
+        seat = self.lobby.ban_seat("seat_host", seat_id)
+        return {"seat": seat.model_dump(mode="json")}
+
+    def update_lobby_seat(self, seat_id: str, params: Mapping[str, object]) -> dict[str, object]:
+        """Update per-seat RBAC flags (module toggle, sheet override, or spoiler peek)."""
+        if "can_toggle_campaign_modules" in params:
+            self.lobby.set_seat_module_toggle_permission(
+                "seat_host",
+                seat_id,
+                bool(params["can_toggle_campaign_modules"]),
+            )
+        if "can_direct_edit_sheet" in params:
+            self.lobby.set_seat_sheet_override_permission(
+                "seat_host",
+                seat_id,
+                bool(params["can_direct_edit_sheet"]),
+            )
+        if "spoiler_peek_enabled" in params:
+            self.lobby.toggle_host_player_spoiler_peek(
+                seat_id,
+                bool(params["spoiler_peek_enabled"]),
+            )
+        return {"seat": self.lobby.seats[seat_id].model_dump(mode="json")}

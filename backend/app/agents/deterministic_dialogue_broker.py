@@ -136,7 +136,7 @@ class DeterministicDialogueBroker:
 
     def __init__(self) -> None:
         self._profiles: dict[str, NpcDialogueProfile] = {}
-        self._conn = sqlite3.connect(":memory:")
+        self._conn = sqlite3.connect(":memory:", check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         with self._conn:
             self._conn.execute(

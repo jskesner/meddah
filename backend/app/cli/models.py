@@ -81,6 +81,10 @@ class RoomNodeSpec(BaseModel):
     entry_hazard_action_id: str | None = None
     entry_hazard_flag: str | None = None
     entry_hazard_text: str = ""
+    vtt_map: dict[str, object] | None = None
+    ambient_cues: tuple[str, ...] = ()
+    exposure_type: str = "outdoor"
+    z_stratum: str = "Z0"
 
 
 class RoomItemSpec(BaseModel):
@@ -100,6 +104,10 @@ class RoomItemSpec(BaseModel):
     use_grants_flag: str | None = None
     consumable: bool = False
     tags: tuple[str, ...] = ()
+    weight: float = Field(default=1.0, ge=0.0)
+    apparel_layer: str | None = None
+    container_id: str | None = None
+    provenance: str = "starter"
 
 
 class DialogueTopicSpec(BaseModel):
@@ -140,6 +148,10 @@ class AdventureNpcSpec(BaseModel):
     invulnerable_narrative: str = ""
     topics: tuple[DialogueTopicSpec, ...] = ()
     carried_item_ids: tuple[str, ...] = ()
+    initial_disposition: int = 0
+    safety_tags: tuple[str, ...] = ()
+    awareness_state: str | None = None
+    disguise_alias: str | None = None
 
 
 class QuestStageSpec(BaseModel):
@@ -182,6 +194,17 @@ class AdventureModuleSpec(BaseModel):
     quest_stages: tuple[QuestStageSpec, ...] = ()
     action_narratives: dict[str, dict[str, str]] = Field(default_factory=dict)
     action_unlock_requirements: dict[str, ActionUnlockSpec] = Field(default_factory=dict)
+    recommended_theme: str = "obsidian_grimdark"
+    default_time_of_day: str = "dusk"
+    world_clock_start_seconds: int = Field(default=0, ge=0)
+    flow_mode: Literal["freeform", "round_initiative", "popcorn_spotlight"] = "round_initiative"
+    handouts: tuple[dict[str, object], ...] = ()
+    codex_entries: tuple[dict[str, object], ...] = ()
+    custom_commands: tuple[dict[str, object], ...] = ()
+    custom_emotes: tuple[dict[str, object], ...] = ()
+    disguise_presets: tuple[dict[str, object], ...] = ()
+    advancement_options: tuple[dict[str, object], ...] = ()
+    endings: tuple[dict[str, object], ...] = ()
 
 
 class CampaignMetadata(BaseModel):

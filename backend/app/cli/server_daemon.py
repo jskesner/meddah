@@ -20,8 +20,10 @@ from pathlib import Path
 from typing import cast
 
 from app.cli.campaign_store import HeadlessLibraryStore
+from app.cli.gpu_and_service import run_gpu_check
 from app.cli.models import MudTurnResult
 from app.media import GpuInventorySpec, plan_gpu_allocation
+from app.multiplayer import find_forbidden_guest_fields
 from app.ruleset_vm import SeatRole
 from app.safety import AccessibilityProfile
 
@@ -250,6 +252,107 @@ def dispatch_rpc_method(
     if method == "admin.rotate_token":
         return {"admin_token": store.rotate_admin_token()}
 
+    if method == "system.gpu_check":
+        report = run_gpu_check()
+        inv = GpuInventorySpec(
+            gpu_count=len(report.gpu_names),
+            vram_gb=report.vram_gb_estimate or 0.0,
+        )
+        plan = plan_gpu_allocation(
+            inv,
+            ai_provider_configured=(store.ai_provider != "none"),
+        )
+        return {
+            "gpu_report": report.model_dump(mode="json"),
+            "allocation_plan": plan.model_dump(mode="json"),
+        }
+
+    if method == "lobby.status":
+        return store.lobby_status()
+    if method == "lobby.configure":
+        return store.configure_lobby(args)
+    if method == "lobby.create_invite":
+        return store.create_lobby_invite(args)
+    if method == "lobby.revoke_invite":
+        return store.revoke_lobby_invite(str(args["invite_code"]))
+    if method == "lobby.handshake":
+        return store.process_lobby_handshake(args)
+    if method == "lobby.approve_request":
+        return store.approve_waiting_request(args)
+    if method == "lobby.reject_request":
+        return store.reject_waiting_request(
+            str(args["request_id"]),
+            reason=str(args.get("reason", "")),
+        )
+    if method == "lobby.kick_seat":
+        return store.kick_lobby_seat(str(args["seat_id"]))
+    if method == "lobby.ban_seat":
+        return store.ban_lobby_seat(str(args["seat_id"]))
+    if method == "lobby.update_seat":
+        return store.update_lobby_seat(str(args["seat_id"]), args)
+
+    if method == "session.snapshot":
+        rt = store.ensure_active_runtime()
+        m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+        buf = store.get_spectator_buffer(seat_id)
+        return rt.build_snapshot(seat=m_seat, policy=store.lobby.policy, spectator_buffer=buf)
+
+    if method == "vtt.action":
+        rt = store.ensure_active_runtime()
+        m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+        is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
+            m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
+        )
+        return rt.handle_vtt_action(
+            str(args["action"]),
+            args,
+            seat_id=seat_id,
+            is_gm_view=is_gm_view,
+        )
+
+    if method == "sheet.action":
+        rt = store.ensure_active_runtime()
+        out = rt.handle_sheet_action(
+            str(args["action"]),
+            args,
+            seat_id=seat_id,
+            seat_role=seat_role,
+        )
+        store._persist_active_engine()
+        return out
+
+    if method == "handout.action":
+        rt = store.ensure_active_runtime()
+        m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+        is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
+            m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
+        )
+        return rt.handle_handout_action(
+            str(args["action"]),
+            args,
+            seat_id=seat_id,
+            is_gm_view=is_gm_view,
+        )
+
+    if method == "director.action":
+        rt = store.ensure_active_runtime()
+        out = rt.handle_director_action(
+            str(args["action"]),
+            args,
+            seat_id=seat_id,
+            seat_role=seat_role,
+        )
+        store._persist_active_engine()
+        return out
+
+    if method == "studio.action":
+        rt = store.ensure_active_runtime()
+        return rt.handle_studio_action(str(args["action"]), args, seat_role=seat_role)
+
+    if method == "safety.action":
+        rt = store.ensure_active_runtime()
+        return rt.handle_safety_action(str(args["action"]), args, seat_id=seat_id)
+
     if method == "mud.attach_info":
         return store.session_status().model_dump(mode="json")
 
@@ -270,6 +373,8 @@ def dispatch_rpc_method(
             seat_id=seat_id,
             seat_role=seat_role,
         )
+        rt = store.ensure_active_runtime()
+        rt.record_mud_turn(res, seat_id=seat_id)
         store._persist_active_engine()
         return res.model_dump(mode="json")
 
@@ -348,6 +453,7 @@ class MeddahHeadlessServer:
         if self.store.active_engine is not None and not self.shutdown_checkpoint_written:
             self.store.checkpoint_session(label="shutdown_checkpoint")
             self.shutdown_checkpoint_written = True
+        self.store._close_active_runtime()
 
         if self._tcp_server is not None:
             self._tcp_server.close()
@@ -411,6 +517,9 @@ class MeddahHeadlessServer:
             f"HTTP/1.1 {status_code} {reason}\r\n"
             f"Content-Type: {content_type}\r\n"
             f"Content-Length: {len(body)}\r\n"
+            "Access-Control-Allow-Origin: *\r\n"
+            "Access-Control-Allow-Headers: Authorization, Content-Type\r\n"
+            "Access-Control-Allow-Methods: GET, POST, OPTIONS\r\n"
             "Connection: close\r\n\r\n"
         ).encode("ascii")
         writer.write(hdr + body)
@@ -450,11 +559,16 @@ class MeddahHeadlessServer:
                 k, v = ln.split(":", 1)
                 headers[k.strip().lower()] = v.strip()
 
+        if method == "OPTIONS":
+            await self._send_http(writer, 204, "No Content", b"")
+            writer.close()
+            return
+
         if method == "GET" and path == "/api/health":
             payload = json.dumps(
                 {
                     "status": "ok",
-                    "version": "0.2.5",
+                    "version": "0.6.0",
                     "mode": self.store.server_mode,
                     "ai_provider": self.store.ai_provider,
                 }
@@ -516,12 +630,25 @@ class MeddahHeadlessServer:
                 return
 
             rpc_method = str(rpc_req.get("method", ""))
-            allow_seat = rpc_method in {"mud.command", "mud.attach_info"}
-            if is_unix:
+            allow_seat_methods = {
+                "mud.command",
+                "mud.attach_info",
+                "session.snapshot",
+                "vtt.action",
+                "sheet.action",
+                "handout.action",
+                "director.action",
+                "safety.action",
+            }
+            if rpc_method == "lobby.handshake":
+                authed, seat_id, seat_role = True, "guest_handshake", "player"
+            elif is_unix:
                 authed, seat_id, seat_role = True, "seat_host", "gm"
             else:
                 authed, seat_id, seat_role = self._authenticate_tcp(
-                    headers, q_token, allow_seat=allow_seat
+                    headers,
+                    q_token,
+                    allow_seat=(rpc_method in allow_seat_methods),
                 )
             if not authed:
                 await self._send_http(writer, 401, "Unauthorized", b'{"error":"Unauthorized"}')
@@ -529,6 +656,22 @@ class MeddahHeadlessServer:
                 return
 
             rpc_params = rpc_req.get("params")
+            if (
+                seat_id != "seat_host"
+                and seat_role not in {"host", "gm", "co_gm"}
+                and rpc_params is not None
+            ):
+                forbidden = find_forbidden_guest_fields(rpc_params)
+                if forbidden:
+                    err_out = json.dumps(
+                        {
+                            "ok": False,
+                            "error": f"Forbidden guest mutation fields: {', '.join(forbidden)}",
+                        }
+                    ).encode("utf-8")
+                    await self._send_http(writer, 400, "Bad Request", err_out)
+                    writer.close()
+                    return
             try:
                 result = dispatch_rpc_method(
                     self.store,
@@ -600,6 +743,18 @@ class MeddahHeadlessServer:
                     continue
 
                 msg = json.loads(payload.decode("utf-8"))
+                if seat_id != "seat_host" and seat_role not in {"host", "gm", "co_gm"}:
+                    forbidden = find_forbidden_guest_fields(msg)
+                    if forbidden:
+                        err = json.dumps(
+                            {
+                                "type": "error",
+                                "error": f"Forbidden guest mutation fields: {', '.join(forbidden)}",
+                            }
+                        ).encode("utf-8")
+                        writer.write(_encode_ws_frame(err, opcode=0x1, mask=False))
+                        await writer.drain()
+                        continue
                 cmd_text = str(msg.get("command", "look"))
                 cid = str(msg["campaign_id"]) if msg.get("campaign_id") else None
                 try:
