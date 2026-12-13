@@ -34,6 +34,11 @@ from app.mud_parser import (  # noqa: E402
     CustomMudCommandBlock,
     LanguageBlock,
 )
+from app.multiplayer import (  # noqa: E402
+    FilteredSeatStateView,
+    HandshakeResponse,
+    SeatRecord,
+)
 from app.ruleset_vm import (  # noqa: E402
     AdvancementGraphSpec,
     CovertOpsConfigBlock,
@@ -69,6 +74,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "disguise_preset": DisguisePreset,
     "event": VmEvent,
     "faction_clock": FactionClockSpec,
+    "filtered_seat_view": FilteredSeatStateView,
     "form": FormBlock,
     "gm_difficulty_config": GmDifficultyConfig,
     "handout": HandoutBlock,
@@ -76,6 +82,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "language": LanguageBlock,
     "manifest": PackageManifest,
     "multi_floor_dungeon": MultiFloorDungeonGraph,
+    "multiplayer_handshake": HandshakeResponse,
     "mystery_clue_matrix": MysteryClueMatrix,
     "oracle_result": OracleFateResult,
     "portable_character": PortableCharacterPayload,
@@ -84,6 +91,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "quest_graph": QuestGraph,
     "roll_prompt": RollPromptProposal,
     "ruleset": RulesetSchema,
+    "seat_record": SeatRecord,
     "staging_job": IngestionStagingJob,
     "time_skip": TimeSkipProposal,
     "usage_ledger": UsageLedgerEntry,

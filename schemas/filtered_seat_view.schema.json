@@ -1,0 +1,593 @@
+{
+  "$defs": {
+    "ActiveCondition": {
+      "additionalProperties": false,
+      "description": "Runtime status condition attached to an entity.",
+      "properties": {
+        "condition_id": {
+          "minLength": 1,
+          "title": "Condition Id",
+          "type": "string"
+        },
+        "remaining_turns": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Remaining Turns"
+        }
+      },
+      "required": [
+        "condition_id"
+      ],
+      "title": "ActiveCondition",
+      "type": "object"
+    },
+    "ActiveTimedActivity": {
+      "additionalProperties": false,
+      "description": "Non-blocking background or timed activity advancing monotonically with world time.",
+      "properties": {
+        "activity_id": {
+          "minLength": 1,
+          "title": "Activity Id",
+          "type": "string"
+        },
+        "category": {
+          "default": "custom",
+          "enum": [
+            "disguise_don",
+            "disguise_doff",
+            "rest",
+            "ritual",
+            "craft",
+            "search",
+            "watch",
+            "custom"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "completion_payload": {
+          "additionalProperties": true,
+          "title": "Completion Payload",
+          "type": "object"
+        },
+        "elapsed_seconds": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Elapsed Seconds",
+          "type": "integer"
+        },
+        "entity_id": {
+          "minLength": 1,
+          "title": "Entity Id",
+          "type": "string"
+        },
+        "interruptible": {
+          "default": true,
+          "title": "Interruptible",
+          "type": "boolean"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "remaining_seconds": {
+          "minimum": 0,
+          "title": "Remaining Seconds",
+          "type": "integer"
+        },
+        "room_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Room Id"
+        },
+        "status": {
+          "default": "in_progress",
+          "enum": [
+            "in_progress",
+            "paused",
+            "completed",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "total_seconds": {
+          "minimum": 1,
+          "title": "Total Seconds",
+          "type": "integer"
+        }
+      },
+      "required": [
+        "activity_id",
+        "entity_id",
+        "label",
+        "total_seconds",
+        "remaining_seconds"
+      ],
+      "title": "ActiveTimedActivity",
+      "type": "object"
+    },
+    "ConcurrentActivitySelection": {
+      "additionalProperties": false,
+      "description": "Player or companion activity scheduled to run concurrently during a time skip.",
+      "properties": {
+        "action_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Action Id"
+        },
+        "activity_label": {
+          "minLength": 1,
+          "title": "Activity Label",
+          "type": "string"
+        },
+        "category": {
+          "default": "custom",
+          "enum": [
+            "disguise_don",
+            "disguise_doff",
+            "rest",
+            "ritual",
+            "craft",
+            "search",
+            "watch",
+            "custom"
+          ],
+          "title": "Category",
+          "type": "string"
+        },
+        "entity_id": {
+          "minLength": 1,
+          "title": "Entity Id",
+          "type": "string"
+        },
+        "notes": {
+          "default": "",
+          "title": "Notes",
+          "type": "string"
+        }
+      },
+      "required": [
+        "entity_id",
+        "activity_label"
+      ],
+      "title": "ConcurrentActivitySelection",
+      "type": "object"
+    },
+    "FilteredEntityView": {
+      "additionalProperties": false,
+      "description": "Server-filtered entity projection tailored to a specific observer seat.",
+      "properties": {
+        "awareness_level": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Awareness Level"
+        },
+        "base_properties": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "anyOf": [
+                  {
+                    "type": "integer"
+                  },
+                  {
+                    "type": "number"
+                  },
+                  {
+                    "type": "boolean"
+                  },
+                  {
+                    "type": "string"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Base Properties"
+        },
+        "conditions": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ActiveCondition"
+          },
+          "title": "Conditions",
+          "type": "object"
+        },
+        "entity_id": {
+          "title": "Entity Id",
+          "type": "string"
+        },
+        "is_disguised": {
+          "default": false,
+          "title": "Is Disguised",
+          "type": "boolean"
+        },
+        "is_player_controlled": {
+          "default": false,
+          "title": "Is Player Controlled",
+          "type": "boolean"
+        },
+        "perceived_alias_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Perceived Alias Id"
+        },
+        "perceived_name": {
+          "title": "Perceived Name",
+          "type": "string"
+        },
+        "pools": {
+          "anyOf": [
+            {
+              "additionalProperties": {
+                "type": "integer"
+              },
+              "type": "object"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Pools"
+        },
+        "portrait_override_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Portrait Override Ref"
+        },
+        "presented_tags": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Presented Tags",
+          "type": "array"
+        },
+        "seen_through": {
+          "default": false,
+          "title": "Seen Through",
+          "type": "boolean"
+        },
+        "stealth_score": {
+          "anyOf": [
+            {
+              "type": "integer"
+            },
+            {
+              "type": "number"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Stealth Score"
+        },
+        "token_override_ref": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Token Override Ref"
+        },
+        "visible": {
+          "default": true,
+          "title": "Visible",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "entity_id",
+        "perceived_name"
+      ],
+      "title": "FilteredEntityView",
+      "type": "object"
+    },
+    "TimeSkipProposal": {
+      "additionalProperties": false,
+      "description": "Hybrid multiplayer time-skip proposal supporting voting & concurrent activities.",
+      "properties": {
+        "concurrent_activities": {
+          "additionalProperties": {
+            "$ref": "#/$defs/ConcurrentActivitySelection"
+          },
+          "title": "Concurrent Activities",
+          "type": "object"
+        },
+        "consensus_mode": {
+          "default": "unanimous",
+          "enum": [
+            "unanimous",
+            "majority",
+            "gm_only"
+          ],
+          "title": "Consensus Mode",
+          "type": "string"
+        },
+        "duration_seconds": {
+          "minimum": 1,
+          "title": "Duration Seconds",
+          "type": "integer"
+        },
+        "elapsed_seconds": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Elapsed Seconds",
+          "type": "integer"
+        },
+        "interrupted_reason": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Interrupted Reason"
+        },
+        "label": {
+          "minLength": 1,
+          "title": "Label",
+          "type": "string"
+        },
+        "proposal_id": {
+          "minLength": 1,
+          "title": "Proposal Id",
+          "type": "string"
+        },
+        "proposer_entity_id": {
+          "minLength": 1,
+          "title": "Proposer Entity Id",
+          "type": "string"
+        },
+        "proposer_seat_id": {
+          "minLength": 1,
+          "title": "Proposer Seat Id",
+          "type": "string"
+        },
+        "required_voter_seat_ids": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Required Voter Seat Ids",
+          "type": "array"
+        },
+        "status": {
+          "default": "open",
+          "enum": [
+            "open",
+            "held",
+            "committed",
+            "interrupted",
+            "cancelled"
+          ],
+          "title": "Status",
+          "type": "string"
+        },
+        "votes": {
+          "additionalProperties": {
+            "enum": [
+              "approve",
+              "hold_act_first",
+              "keep_exploring"
+            ],
+            "type": "string"
+          },
+          "title": "Votes",
+          "type": "object"
+        }
+      },
+      "required": [
+        "proposal_id",
+        "proposer_entity_id",
+        "proposer_seat_id",
+        "label",
+        "duration_seconds"
+      ],
+      "title": "TimeSkipProposal",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Observer-scoped scene view stripping FoW, hidden entities, and GM secrets.",
+  "properties": {
+    "active_timed_activities": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ActiveTimedActivity"
+      },
+      "title": "Active Timed Activities",
+      "type": "array"
+    },
+    "disable_player_facing_rolls": {
+      "default": false,
+      "title": "Disable Player Facing Rolls",
+      "type": "boolean"
+    },
+    "elapsed_world_seconds": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Elapsed World Seconds",
+      "type": "integer"
+    },
+    "entities": {
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/FilteredEntityView"
+      },
+      "title": "Entities",
+      "type": "array"
+    },
+    "event_seq": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Event Seq",
+      "type": "integer"
+    },
+    "floor_id": {
+      "default": "floor_0",
+      "title": "Floor Id",
+      "type": "string"
+    },
+    "gm_secrets": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Gm Secrets",
+      "type": "array"
+    },
+    "is_server_admin": {
+      "title": "Is Server Admin",
+      "type": "boolean"
+    },
+    "pending_reaction_prompts": {
+      "default": [],
+      "items": {
+        "additionalProperties": true,
+        "type": "object"
+      },
+      "title": "Pending Reaction Prompts",
+      "type": "array"
+    },
+    "pending_time_skip": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/TimeSkipProposal"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "pvp_covert_policy": {
+      "default": "npc_only",
+      "enum": [
+        "npc_only",
+        "gm_approved",
+        "unrestricted"
+      ],
+      "title": "Pvp Covert Policy",
+      "type": "string"
+    },
+    "room_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Room Id"
+    },
+    "scene_id": {
+      "title": "Scene Id",
+      "type": "string"
+    },
+    "seat_id": {
+      "title": "Seat Id",
+      "type": "string"
+    },
+    "seat_role": {
+      "enum": [
+        "host",
+        "gm",
+        "co_gm",
+        "host_player",
+        "player",
+        "spectator"
+      ],
+      "title": "Seat Role",
+      "type": "string"
+    },
+    "spoiler_shielded": {
+      "title": "Spoiler Shielded",
+      "type": "boolean"
+    },
+    "visible_log_messages": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Visible Log Messages",
+      "type": "array"
+    },
+    "z_stratum": {
+      "default": 0,
+      "title": "Z Stratum",
+      "type": "integer"
+    }
+  },
+  "required": [
+    "seat_id",
+    "seat_role",
+    "is_server_admin",
+    "spoiler_shielded",
+    "scene_id"
+  ],
+  "title": "FilteredSeatStateView",
+  "type": "object"
+}

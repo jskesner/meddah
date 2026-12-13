@@ -35,7 +35,7 @@ phases:
   - id: P5
     name: Host-Authoritative Multiplayer, Split-Party Engine, Content Safety & Multimodal Media Pipeline
     mvp: true
-    status: Planned
+    status: In Progress
     target_release: v0.5.0
     spec: ./docs/design/tech_spec_04_multiplayer_ui_and_vtt.md
   - id: P6
@@ -134,8 +134,8 @@ phases:
 - [x] `llm_router.py`, `local_llm_queue.py`, `ai_fallback_router.py` (`Tier A <-> Tier B` runtime circuit breaker), `context_budget.py`, `gm_difficulty_and_mercy_director.py` (strictly RAW default), `quest_director.py` & 3-Clue Matrix.
 
 ### [P5] Phase 5: Host-Authoritative Multiplayer, Split-Party Engine, Content Safety & Multimodal Media Pipeline
-- **Status**: `Planned` | **MVP**: `Yes` | **Target Tag**: `v0.5.0`
-- [ ] `backend/app/multiplayer/`: WebSocket JSON-RPC gateway, orthogonal `is_server_admin` + seat RBAC (including `can_direct_edit_sheet` and campaign-level `disable_player_facing_rolls`), per-observer awareness/disguise FoW filtering, `pvp_covert_policy` enforcement, synchronized `TimeSkipProposal` voting & concurrent activity sync (`ADR-0135`), Waiting Room, 1-click Tunnel, Split-Party concurrent room queues.
+- **Status**: `In Progress` | **MVP**: `Yes` | **Target Tag**: `v0.5.0`
+- [x] `backend/app/multiplayer/`: WebSocket JSON-RPC gateway, orthogonal `is_server_admin` + seat RBAC (including `can_direct_edit_sheet` and campaign-level `disable_player_facing_rolls`), per-observer awareness/disguise FoW filtering, `pvp_covert_policy` enforcement, synchronized `TimeSkipProposal` voting & concurrent activity sync (`ADR-0135`), Waiting Room, 1-click Tunnel, Split-Party concurrent room queues.
 - [ ] `backend/app/safety/` (Content Rating, Lines & Veils, X-Card) & `backend/app/media/` + `gpu_resource_coordinator.py` (Procedural SVG/paper-doll default, Piper/Kokoro TTS/blip synth).
 
 ### [P6] Phase 6: Desktop Shell, Unified Web Client, Hypertext MUD, 2.5D VTT, Timepiece/LUT & Visual Studios
