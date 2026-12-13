@@ -14,6 +14,12 @@ BACKEND_ROOT = REPO_ROOT / "backend"
 if str(BACKEND_ROOT) not in sys.path:
     sys.path.insert(0, str(BACKEND_ROOT))
 
+from app.agents import (  # noqa: E402
+    DeedFact,
+    NpcDialogueProfile,
+    OracleFateResult,
+    RollPromptProposal,
+)
 from app.ingestion import (  # noqa: E402
     IngestionStagingJob,
     ProbeDomainResult,
@@ -54,6 +60,8 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "covert_ops": CovertOpsConfigBlock,
     "custom_command": CustomMudCommandBlock,
     "custom_emote": CustomEmoteBlock,
+    "deed_fact": DeedFact,
+    "dialogue_profile": NpcDialogueProfile,
     "disguise_preset": DisguisePreset,
     "event": VmEvent,
     "faction_clock": FactionClockSpec,
@@ -63,8 +71,10 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "language": LanguageBlock,
     "manifest": PackageManifest,
     "multi_floor_dungeon": MultiFloorDungeonGraph,
+    "oracle_result": OracleFateResult,
     "portable_character": PortableCharacterPayload,
     "probe_result": ProbeDomainResult,
+    "roll_prompt": RollPromptProposal,
     "ruleset": RulesetSchema,
     "staging_job": IngestionStagingJob,
     "time_skip": TimeSkipProposal,
