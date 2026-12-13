@@ -83,6 +83,7 @@ export interface MeddahSessionContextValue {
   callDirectorAction: (action: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   callStudioAction: (action: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
   callSafetyAction: (action: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  callRpc: <T = Record<string, unknown>>(method: string, params?: Record<string, unknown>) => Promise<T>;
   clearError: () => void;
 }
 
@@ -638,6 +639,29 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     [callDomainAction],
   );
 
+  const callRpc = useCallback(
+    async <T = Record<string, unknown>,>(method: string, params: Record<string, unknown> = {}) => {
+      const client = requireClient();
+      setErrorMessage(null);
+      const out = await client.rpc<T>(method, params);
+      if (
+        method === "ruleset.save" ||
+        method === "ruleset.wizard" ||
+        method === "ruleset.workbench_commit" ||
+        method === "ruleset.import"
+      ) {
+        try {
+          const rsets = await client.rpc<RulesetSummary[]>("ruleset.list");
+          setRulesets(rsets);
+        } catch {
+          // ignore if non-admin or offline
+        }
+      }
+      return out;
+    },
+    [],
+  );
+
   return (
     <MeddahSessionContext.Provider
       value={{
@@ -700,6 +724,7 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         callDirectorAction,
         callStudioAction,
         callSafetyAction,
+        callRpc,
         clearError: () => setErrorMessage(null),
       }}
     >

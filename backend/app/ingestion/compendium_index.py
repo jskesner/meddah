@@ -210,6 +210,8 @@ class CompendiumIndex:
         *,
         category: CompendiumCategory | None = None,
         tag: str | None = None,
+        limit: int | None = None,
+        offset: int = 0,
     ) -> tuple[CompendiumEntry, ...]:
         """Return deterministically sorted entries optionally filtered by category and tag."""
         sql = "SELECT * FROM compendium_entries"
@@ -218,6 +220,9 @@ class CompendiumIndex:
             sql += " WHERE category = ?"
             params.append(category)
         sql += " ORDER BY entry_id ASC"
+        if tag is None and limit is not None:
+            sql += " LIMIT ? OFFSET ?"
+            params.extend((max(0, limit), max(0, offset)))
         rows = self._conn.execute(sql, tuple(params)).fetchall()
         results: list[CompendiumEntry] = []
         for row in rows:
@@ -225,6 +230,9 @@ class CompendiumIndex:
             if tag is not None and tag not in entry.tags:
                 continue
             results.append(entry)
+        if tag is not None and limit is not None:
+            start = max(0, offset)
+            return tuple(results[start : start + max(0, limit)])
         return tuple(results)
 
     def count(self) -> int:
