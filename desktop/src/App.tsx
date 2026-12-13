@@ -3,6 +3,7 @@ import { AccessibilityProvider, useAccessibility } from "./accessibility/Accessi
 import { AccessibilityDialog } from "./accessibility/AccessibilityDialog.tsx";
 import { HandoutsDrawer } from "./features/handouts/HandoutsDrawer.tsx";
 import { MudTerminal } from "./features/mud/MudTerminal.tsx";
+import { TacticalVttStage } from "./features/vtt/TacticalVttStage.tsx";
 import type {
   CommsChannelId,
   HotbarSlot,
@@ -324,10 +325,12 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           )}
 
           {activeTab === "vtt_stage" && (
-            <p>
-              2.5D Tactical Grid/Hex Spatial Engine connected: LoS ray-casting, 3-state FoW,
-              corner-to-corner Cover Calculator, and PixiJS viewport host ready.
-            </p>
+            <TacticalVttStage
+              timeOfDay={timeOfDay}
+              highContrast={profile.highContrast}
+              dualEncoding={profile.dualEncoding}
+              lutTintColor={activeTheme.timeOfDayLut[timeOfDay]}
+            />
           )}
 
           {activeTab === "character_sheet" && (
@@ -402,7 +405,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       </div>
 
       <footer className="app-footer">
-        Meddah Universal Story Engine · Phase 6B Unified Shell · Zero-AI First-Class Mode
+        Meddah Universal Story Engine · Phase 6C Unified Shell &amp; 2.5D VTT · Zero-AI First-Class Mode
       </footer>
 
       <AccessibilityDialog open={a11yOpen} onClose={() => setA11yOpen(false)} />

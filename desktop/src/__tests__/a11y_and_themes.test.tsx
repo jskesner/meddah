@@ -74,7 +74,7 @@ describe("Meddah 6-Theme Engine & WCAG 2.2 AA Accessibility Gate", () => {
     const vttTab = screen.getByRole("button", { name: "2.5D Tactical VTT" });
     fireEvent.click(vttTab);
     expect(vttTab.getAttribute("aria-pressed")).toBe("true");
-    expect(screen.getByText(/Spatial Engine connected/i)).toBeTruthy();
+    expect(screen.getByRole("grid", { name: "2.5D Tactical Map Grid" })).toBeTruthy();
 
     const exportBtn = screen.getByRole("button", { name: "Export .rpgtheme JSON" });
     fireEvent.click(exportBtn);
