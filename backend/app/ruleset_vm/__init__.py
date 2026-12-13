@@ -87,6 +87,11 @@ from app.ruleset_vm.blocks import (
     StealthPillarConfig,
     TheftPillarConfig,
 )
+from app.ruleset_vm.concept_archetype_matcher import (
+    ConceptDraftResult,
+    ConceptStepSelection,
+    match_concept_to_creation_draft,
+)
 from app.ruleset_vm.covert_ops import (
     COVERT_OPS_MODULE_MANIFEST,
     CovertTransitionResult,
@@ -267,6 +272,8 @@ __all__ = [
     "CapacityMode",
     "CapacityRule",
     "ComputedEntityView",
+    "ConceptDraftResult",
+    "ConceptStepSelection",
     "ConcurrentActivitySelection",
     "ConditionBlock",
     "CovertOpsConfigBlock",
@@ -418,6 +425,7 @@ __all__ = [
     "mark_disguise_seen_through",
     "mark_scene_item_provenance",
     "mark_skill_tick",
+    "match_concept_to_creation_draft",
     "move_item",
     "muster_out_lifepath",
     "notify_stealth_noise",

@@ -42,6 +42,21 @@ export interface BuilderApplyPayload {
   archetype: string;
   statsPatch: Record<string, number>;
   mode: BuilderMode;
+  selections?: Record<string, unknown>;
+}
+
+interface CreationPackageOption {
+  option_id: string;
+  label: string;
+}
+
+interface CreationStepEntry {
+  step_id: string;
+  kind: string;
+  label: string;
+  options?: CreationPackageOption[];
+  target_properties?: string[];
+  budget_points?: number;
 }
 
 export function CharacterBuilderModal({
@@ -49,6 +64,8 @@ export function CharacterBuilderModal({
   initialName,
   initialAncestry,
   initialArchetype,
+  creationGraph,
+  onMatchConcept,
   onApplyBuild,
   onClose,
 }: {
@@ -56,6 +73,8 @@ export function CharacterBuilderModal({
   initialName: string;
   initialAncestry: string;
   initialArchetype: string;
+  creationGraph?: Record<string, unknown> | null;
+  onMatchConcept?: (concept: string) => Promise<Record<string, unknown>>;
   onApplyBuild: (payload: BuilderApplyPayload) => void;
   onClose: () => void;
 }) {
@@ -63,6 +82,9 @@ export function CharacterBuilderModal({
   const [name, setName] = useState(initialName);
   const [ancestry, setAncestry] = useState(initialAncestry);
   const [archetype, setArchetype] = useState(initialArchetype);
+  const [conceptPrompt, setConceptPrompt] = useState("");
+  const [conceptSummary, setConceptSummary] = useState("");
+  const [stepSelections, setStepSelections] = useState<Record<string, unknown>>({});
   const [points, setPoints] = useState<Record<string, number>>({
     str: 15,
     dex: 14,
@@ -75,6 +97,87 @@ export function CharacterBuilderModal({
   const nameId = useId();
   const ancestryId = useId();
   const archetypeId = useId();
+  const conceptInputId = useId();
+
+  const liveSteps: readonly CreationStepEntry[] = Array.isArray(creationGraph?.steps)
+    ? (creationGraph.steps as CreationStepEntry[])
+    : [];
+
+  async function handleRunConceptMatch() {
+    const clean = conceptPrompt.trim();
+    if (!clean) return;
+    if (onMatchConcept) {
+      const draft = await onMatchConcept(clean);
+      const nextSel: Record<string, unknown> = { ...stepSelections };
+      const nextPoints = { ...points };
+      const notes: string[] = [];
+
+      const matchedPackages = draft.matched_packages as Record<string, string> | undefined;
+      if (matchedPackages && typeof matchedPackages === "object") {
+        for (const [stepId, optionId] of Object.entries(matchedPackages)) {
+          nextSel[stepId] = { option_id: optionId };
+          setArchetype(optionId);
+        }
+      }
+
+      const allocProps = draft.allocated_properties as Record<string, unknown> | undefined;
+      if (allocProps && typeof allocProps === "object") {
+        const numericAlloc: Record<string, number> = {};
+        for (const [k, v] of Object.entries(allocProps)) {
+          if (typeof v === "number") {
+            nextPoints[k] = v;
+            numericAlloc[k] = v;
+          }
+        }
+        for (const st of liveSteps) {
+          if (st.kind === "point_buy_pool" || st.kind === "array_assign") {
+            const targetProps = st.target_properties ?? [];
+            const patch: Record<string, number> = {};
+            for (const pid of targetProps) {
+              if (numericAlloc[pid] !== undefined) patch[pid] = numericAlloc[pid];
+            }
+            if (Object.keys(patch).length > 0) {
+              nextSel[st.step_id] = patch;
+            }
+          }
+        }
+      }
+
+      const stepSelList = Array.isArray(draft.step_selections)
+        ? (draft.step_selections as Array<{ step_id: string; kind: string; chosen_id: string }>)
+        : [];
+      for (const s of stepSelList) {
+        if (s.kind === "package_pick" && !nextSel[s.step_id]) {
+          nextSel[s.step_id] = { option_id: s.chosen_id };
+          setArchetype(s.chosen_id);
+        }
+      }
+
+      if (Array.isArray(draft.rationale)) {
+        for (const line of draft.rationale) {
+          if (typeof line === "string" && line.trim()) notes.push(line);
+        }
+      }
+
+      setStepSelections(nextSel);
+      setPoints(nextPoints);
+      setConceptSummary(
+        notes.length > 0
+          ? notes.join(" · ")
+          : String(draft.summary ?? `Matched concept '${clean}'.`),
+      );
+      return;
+    }
+    const low = clean.toLowerCase();
+    const pickedArchetype =
+      low.includes("stealth") || low.includes("shadow") || low.includes("scout")
+        ? "Nightblade"
+        : low.includes("arcane") || low.includes("scholar") || low.includes("ward")
+          ? "Cipher Arcanist"
+          : "Crypt Warden";
+    setArchetype(pickedArchetype);
+    setConceptSummary(`Deterministic concept draft: matched '${pickedArchetype}'.`);
+  }
 
   useEffect(() => {
     const el = dialogRef.current;
@@ -118,6 +221,32 @@ export function CharacterBuilderModal({
             Close
           </button>
         </div>
+
+        <div className="vtt-controls-row" role="group" aria-label="Session-Zero Concept Matcher">
+          <div className="control-inline">
+            <label htmlFor={conceptInputId}>Concept Pitch</label>
+            <input
+              id={conceptInputId}
+              type="text"
+              value={conceptPrompt}
+              onChange={(e) => setConceptPrompt(e.target.value)}
+              placeholder="e.g. stealthy shadow scout with sharp wits"
+            />
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => void handleRunConceptMatch()}
+          >
+            Match Concept Draft
+          </button>
+        </div>
+
+        {conceptSummary && (
+          <p role="status" className="vtt-status-line">
+            {conceptSummary}
+          </p>
+        )}
 
         <div className="mud-toolbar-row" role="group" aria-label="Builder Mode">
           <button
@@ -182,6 +311,35 @@ export function CharacterBuilderModal({
                 <option value="Cipher Arcanist">Cipher Arcanist</option>
               </select>
             </div>
+            {liveSteps
+              .filter((st) => st.kind === "package_pick" && (st.options?.length ?? 0) > 0)
+              .map((st) => {
+                const selectedOpt =
+                  (stepSelections[st.step_id] as { option_id?: string } | undefined)?.option_id ??
+                  st.options?.[0]?.option_id ??
+                  "";
+                return (
+                  <div key={st.step_id} className="field-group">
+                    <label htmlFor={`step-${st.step_id}`}>{st.label}</label>
+                    <select
+                      id={`step-${st.step_id}`}
+                      value={selectedOpt}
+                      onChange={(e) =>
+                        setStepSelections((prev) => ({
+                          ...prev,
+                          [st.step_id]: { option_id: e.target.value },
+                        }))
+                      }
+                    >
+                      {st.options?.map((opt) => (
+                        <option key={opt.option_id} value={opt.option_id}>
+                          {opt.label}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                );
+              })}
             <button
               type="button"
               className="btn btn-primary"
@@ -192,6 +350,7 @@ export function CharacterBuilderModal({
                   archetype,
                   statsPatch: points,
                   mode,
+                  selections: stepSelections,
                 });
                 onClose();
               }}
@@ -248,6 +407,7 @@ export function CharacterBuilderModal({
                   archetype,
                   statsPatch: points,
                   mode,
+                  selections: stepSelections,
                 });
                 onClose();
               }}

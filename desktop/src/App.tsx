@@ -20,6 +20,7 @@ import {
   type OnboardingConfig,
 } from "./features/onboarding/CampaignSetupWizard.tsx";
 import { KeybindingsDialog } from "./features/workspace/KeybindingsDialog.tsx";
+import { ModuleManagerDrawer } from "./features/workspace/ModuleManagerDrawer.tsx";
 import { TimepieceWidget } from "./features/workspace/TimepieceWidget.tsx";
 import {
   DEFAULT_KEYBINDINGS,
@@ -117,6 +118,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("play_table");
   const [a11yOpen, setA11yOpen] = useState(false);
   const [handoutsOpen, setHandoutsOpen] = useState(false);
+  const [modulesOpen, setModulesOpen] = useState(false);
   const [keybindingsOpen, setKeybindingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [exportedThemeJson, setExportedThemeJson] = useState<string | null>(null);
@@ -232,7 +234,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
 
   function handleSubmitCommand(command: string, channel: CommsChannelId, language: string) {
     if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
-      void session.sendMudCommand(command);
+      const chParam = channel !== "say" && channel !== "ooc" ? channel : undefined;
+      const langParam = language !== "Common" ? language.toLowerCase() : undefined;
+      void session.sendMudCommand(command, { channel: chParam, language: langParam });
       return;
     }
     const isComms = channel !== "say" || command.startsWith("say ");
@@ -427,6 +431,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           <button type="button" className="btn btn-secondary" onClick={() => setHandoutsOpen(true)}>
             Handouts &amp; Codex
           </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setModulesOpen(true)}>
+            Modules
+          </button>
           <button
             type="button"
             className="btn btn-secondary"
@@ -475,6 +482,16 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               timeSkip={timeSkip}
               commsChannels={liveCommsChannels}
               languages={liveLanguages}
+              pendingManualRoll={session.snapshot?.mud?.pending_manual_roll}
+              pendingReaction={session.snapshot?.mud?.pending_reaction}
+              aliases={session.snapshot?.mud?.aliases}
+              onSubmitManualRoll={(total) =>
+                void session.callSheetAction("submit_manual_roll", { total })
+              }
+              onCancelManualRoll={() => void session.callSheetAction("cancel_manual_roll", {})}
+              onRespondReaction={(choice) =>
+                void session.callSheetAction("respond_reaction", { choice })
+              }
               onSubmitCommand={handleSubmitCommand}
               onToggleBookmark={handleToggleBookmark}
               onVoteTimeSkip={handleVoteTimeSkip}
@@ -482,22 +499,37 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
             />
           )}
 
-          {activeTab === "vtt_stage" && (
-            <TacticalVttStage
-              timeOfDay={timeOfDay}
-              highContrast={profile.highContrast}
-              dualEncoding={profile.dualEncoding}
-              lutTintColor={activeTheme.timeOfDayLut[timeOfDay]}
-              liveVtt={session.snapshot?.vtt}
-              onVttAction={
-                session.connectionState === "connected" ? session.callVttAction : undefined
-              }
-            />
-          )}
+          {activeTab === "vtt_stage" && (() => {
+            const vttMod = session.snapshot?.modules?.modules?.find(
+              (m) => m.module_id === "tactical_vtt",
+            );
+            if (vttMod && vttMod.state !== "active") {
+              return (
+                <div className="vtt-inspector-card" role="status">
+                  <strong>2.5D Tactical VTT Module ({vttMod.state})</strong>
+                  <p>Enable the Tactical VTT module in Modules (§1.0) to activate spatial tools.</p>
+                </div>
+              );
+            }
+            return (
+              <TacticalVttStage
+                timeOfDay={timeOfDay}
+                highContrast={profile.highContrast}
+                dualEncoding={profile.dualEncoding}
+                lutTintColor={activeTheme.timeOfDayLut[timeOfDay]}
+                liveVtt={session.snapshot?.vtt}
+                pendingReaction={session.snapshot?.mud?.pending_reaction}
+                onVttAction={
+                  session.connectionState === "connected" ? session.callVttAction : undefined
+                }
+              />
+            );
+          })()}
 
           {activeTab === "character_sheet" && (
             <CharacterWorkspace
               liveCharacter={session.snapshot?.character}
+              seatRole={session.seatRole}
               onSheetAction={
                 session.connectionState === "connected" ? session.callSheetAction : undefined
               }
@@ -639,6 +671,17 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           session.connectionState === "connected" ? session.callHandoutAction : undefined
         }
         onClose={() => setHandoutsOpen(false)}
+      />
+      <ModuleManagerDrawer
+        open={modulesOpen}
+        modules={session.snapshot?.modules?.modules}
+        pendingOverrides={session.snapshot?.modules?.pending_overrides}
+        canToggleCampaign={session.snapshot?.modules?.can_toggle_campaign_modules ?? true}
+        isAdmin={session.isAdmin}
+        onModuleAction={
+          session.connectionState === "connected" ? session.callModuleAction : undefined
+        }
+        onClose={() => setModulesOpen(false)}
       />
       <KeybindingsDialog
         open={keybindingsOpen}

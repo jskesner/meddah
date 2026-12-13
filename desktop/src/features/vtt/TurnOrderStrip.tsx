@@ -27,6 +27,9 @@ export function TurnOrderStrip({
   onToggleReaction,
   onToggleDelay,
   onToggleReady,
+  onStartInitiative,
+  onHandoffSpotlight,
+  pendingReaction,
 }: {
   entries: readonly TurnInitiativeEntry[];
   activeEntityId: string;
@@ -40,6 +43,13 @@ export function TurnOrderStrip({
   onToggleReaction: (entityId: string) => void;
   onToggleDelay: (entityId: string) => void;
   onToggleReady: (entityId: string) => void;
+  onStartInitiative?: () => void;
+  onHandoffSpotlight?: (entityId: string) => void;
+  pendingReaction?: {
+    window_id: string;
+    pending_action_id: string;
+    prompts: Array<{ target_id: string; eligible_reaction_ids: string[] }>;
+  } | null;
 }) {
   const flowSelectId = useId();
   const visibleEntries = entries.filter(
@@ -68,6 +78,11 @@ export function TurnOrderStrip({
             <span className="status-pill" aria-label={`Round ${roundNumber}`}>
               Round {roundNumber}
             </span>
+            {onStartInitiative && (
+              <button type="button" className="btn btn-secondary" onClick={onStartInitiative}>
+                Start Round Initiative
+              </button>
+            )}
             <button type="button" className="btn btn-secondary" onClick={onPrevTurn}>
               Prev Turn
             </button>
@@ -77,6 +92,13 @@ export function TurnOrderStrip({
           </>
         )}
       </div>
+
+      {pendingReaction && (
+        <div className="vtt-inspector-card" role="status" aria-label="Active Reaction Window">
+          <strong>Pending Reaction Window:</strong> {pendingReaction.pending_action_id} (
+          {pendingReaction.prompts.map((p) => `${p.target_id}: ${p.eligible_reaction_ids.join("/")}`).join("; ")})
+        </div>
+      )}
 
       {flowMode === "freeform" ? (
         <p className="vtt-muted-note">
@@ -145,6 +167,15 @@ export function TurnOrderStrip({
                   >
                     Ready ({displayLabel})
                   </button>
+                  {onHandoffSpotlight && flowMode === "popcorn_spotlight" && !isActive && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => onHandoffSpotlight(entry.entityId)}
+                    >
+                      Spotlight ({displayLabel})
+                    </button>
+                  )}
                 </div>
               </li>
             );
