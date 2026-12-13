@@ -57,11 +57,9 @@ export function AccessibilityDialog({
       <div className="a11y-dialog-body">
         <header className="a11y-dialog-header">
           <h1 id={titleId}>Accessibility &amp; Visual Comfort</h1>
-          <form method="dialog">
-            <button type="submit" className="btn btn-secondary" onClick={onClose}>
-              Close
-            </button>
-          </form>
+          <button type="button" className="btn btn-secondary" onClick={onClose}>
+            Close
+          </button>
         </header>
 
         <div className="a11y-field-grid">
