@@ -139,11 +139,11 @@ phases:
 - [x] `backend/app/safety/` (Content Rating, Lines & Veils, X-Card) & `backend/app/media/` + `gpu_resource_coordinator.py` (Procedural SVG/paper-doll default, Piper/Kokoro TTS/blip synth).
 
 ### [P6] Phase 6: Desktop Shell, Unified Web Client, Hypertext MUD, 2.5D VTT, Timepiece/LUT & Visual Studios
-- **Status**: `In Progress` | **MVP**: `Yes` | **Target Tag**: `v0.6.0`
+- **Status**: `Done` | **MVP**: `Yes` | **Target Tag**: `v0.6.0`
 - [x] `desktop/` Electron + React + TypeScript + PixiJS shell & Unified Browser Web Client (`meddah serve --serve-web-client`), 6 Themes (with `timepiece_skin` & `time_of_day_lut`), WCAG 2.2 AA (`axe-core` gate).
 - [x] Hypertext MUD terminal (Comms Pill Bar, channel tabs + FTS5 search, bookmarks, Chronicle Export, Pinned Hotbar, Remappable Keybindings, Workspace Presets, **`TimepieceWidget`**, Time-Skip Proposal & Concurrent Activity Bar, Handouts/Journals/Codex Drawer, 5-step First-Run Onboarding Wizard).
 - [x] Core Multi-Scale & 2.5D Tactical VTT (`TimeOfDayColorLUT`, live Scale Pill/Caliper, LoS, 3-state FoW, awareness indicator & disguise badge overlays, AoE stencils, Map Pings/GM Camera Pull, Annotations & Sticky Pins, Turn/Initiative Tracker Strip).
-- [ ] Dynamic Character Sheet (with inline direct-sheet `SHEET_OVERRIDE` edit mode, table roll-bypass toggle, Form Switcher Pill + portrait/token auto-swap, and Disguise Wardrobe Preset Switcher / perceived-identity view), Layered Inventory/Apparel UI, 3-Mode Builder, Advancement Drawer, 4-Tab Capabilities Deck, **Visual Ruleset Studio GUI + Compendium & Custom Command Studios**, and **Unified World/Dungeon/NPC/Dialogue/Oracle/Linter Studio**.
+- [x] Dynamic Character Sheet (with inline direct-sheet `SHEET_OVERRIDE` edit mode, table roll-bypass toggle, Form Switcher Pill + portrait/token auto-swap, and Disguise Wardrobe Preset Switcher / perceived-identity view), Layered Inventory/Apparel UI, 3-Mode Builder, Advancement Drawer, 4-Tab Capabilities Deck, **Visual Ruleset Studio GUI + Compendium & Custom Command Studios**, and **Unified World/Dungeon/NPC/Dialogue/Oracle/Linter Studio**.
 
 ---
 

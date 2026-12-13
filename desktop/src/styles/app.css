@@ -686,6 +686,109 @@
     border-color: var(--accent);
   }
 
+  .accessible-tabs {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .accessible-tablist {
+    display: flex;
+    flex-wrap: nowrap;
+    overflow-x: auto;
+    gap: 0.35rem;
+    border-block-end: 1px solid var(--border);
+  }
+
+  .accessible-tab-btn {
+    flex: none;
+    position: relative;
+    min-block-size: 2.25rem;
+    padding: 0.4rem 0.85rem;
+    background-color: transparent;
+    color: var(--text-primary);
+    border: 1px solid transparent;
+    cursor: pointer;
+    font-weight: 600;
+  }
+
+  .accessible-tab-btn[aria-selected="true"] {
+    color: var(--accent);
+  }
+
+  .accessible-tab-btn[aria-selected="true"]::after {
+    content: "";
+    position: absolute;
+    inset: auto 0 0;
+    border-block-end: 3px solid var(--accent);
+  }
+
+  .tab-panel-inner {
+    padding: 0.75rem;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .char-workspace,
+  .studio-workspace,
+  .studio-grid {
+    display: grid;
+    gap: 0.75rem;
+  }
+
+  .char-hero-card {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+    padding: 0.75rem;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .char-stat-grid,
+  .apparel-grid {
+    display: grid;
+    gap: 0.55rem;
+    grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr));
+  }
+
+  .char-stat-card {
+    display: grid;
+    gap: 0.25rem;
+    padding: 0.55rem;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .char-stat-card input,
+  .linter-item {
+    padding: 0.45rem 0.65rem;
+    background-color: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-panel);
+  }
+
+  .linter-list {
+    list-style: none;
+    padding: 0;
+    margin: 0;
+    display: grid;
+    gap: 0.45rem;
+  }
+
+  .linter-item[data-severity="pass"] {
+    border-color: var(--success);
+  }
+
+  .linter-item[data-severity="warning"],
+  .linter-item[data-severity="error"] {
+    border-color: var(--danger);
+  }
+
   @media (hover: hover) {
     .vtt-cell:hover {
       border-color: var(--accent);
@@ -699,6 +802,10 @@
       background-color: Highlight;
       color: HighlightText;
       border-color: ButtonText;
+    }
+
+    .accessible-tab-btn[aria-selected="true"]::after {
+      border-block-end-color: Highlight;
     }
   }
 

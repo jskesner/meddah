@@ -1,8 +1,11 @@
 import { useEffect, useId, useState } from "react";
 import { AccessibilityProvider, useAccessibility } from "./accessibility/AccessibilityContext.tsx";
 import { AccessibilityDialog } from "./accessibility/AccessibilityDialog.tsx";
+import { CharacterWorkspace } from "./features/character/CharacterWorkspace.tsx";
+import type { CapabilityEntry } from "./features/character/characterTypes.ts";
 import { HandoutsDrawer } from "./features/handouts/HandoutsDrawer.tsx";
 import { MudTerminal } from "./features/mud/MudTerminal.tsx";
+import { StudiosWorkspace } from "./features/studios/StudiosWorkspace.tsx";
 import { TacticalVttStage } from "./features/vtt/TacticalVttStage.tsx";
 import type {
   CommsChannelId,
@@ -111,6 +114,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const [exportedThemeJson, setExportedThemeJson] = useState<string | null>(null);
 
   const [entries, setEntries] = useState<MudLogEntry[]>([...INITIAL_MUD_ENTRIES]);
+  const [hotbarSlots, setHotbarSlots] = useState<HotbarSlot[]>([...INITIAL_HOTBAR]);
   const [elapsedSeconds, setElapsedSeconds] = useState(14 * 86400 + 19 * 3600 + 40 * 60);
   const [timeSkip, setTimeSkip] = useState<TimeSkipProposalState | null>(INITIAL_TIMESKIP);
   const [keybindings, setKeybindings] = useState<KeybindingEntry[]>([...DEFAULT_KEYBINDINGS]);
@@ -196,6 +200,22 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         timestampLabel: "19:42",
       },
     ]);
+  }
+
+  function handlePinCapabilityToHotbar(cap: CapabilityEntry) {
+    setHotbarSlots((prev) => {
+      if (prev.some((slot) => slot.label === cap.name)) return prev;
+      return [
+        ...prev,
+        {
+          slotNumber: prev.length + 1,
+          label: cap.name,
+          command: `use ${cap.id.replace(/^cap_/, "")}`,
+          costLabel: cap.actionCost,
+        },
+      ];
+    });
+    announce(`Pinned ${cap.name} to quick-action hotbar`);
   }
 
   return (
@@ -315,7 +335,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           {activeTab === "play_table" && (
             <MudTerminal
               entries={entries}
-              hotbarSlots={INITIAL_HOTBAR}
+              hotbarSlots={hotbarSlots}
               timeSkip={timeSkip}
               onSubmitCommand={handleSubmitCommand}
               onToggleBookmark={handleToggleBookmark}
@@ -334,17 +354,10 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           )}
 
           {activeTab === "character_sheet" && (
-            <p>
-              Dynamic Character Sheet slot ready for inline overrides, form shifting, and
-              disguise wardrobe presets.
-            </p>
+            <CharacterWorkspace onPinCapabilityToHotbar={handlePinCapabilityToHotbar} />
           )}
 
-          {activeTab === "studios" && (
-            <p>
-              Visual Ruleset Studio, Compendium Manager, and World/Dungeon Studio slot ready.
-            </p>
-          )}
+          {activeTab === "studios" && <StudiosWorkspace />}
 
           <div className="theme-export-row">
             <button
@@ -405,7 +418,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       </div>
 
       <footer className="app-footer">
-        Meddah Universal Story Engine · Phase 6C Unified Shell &amp; 2.5D VTT · Zero-AI First-Class Mode
+        Meddah Universal Story Engine · Phase 6 Unified Desktop &amp; Web Shell (v0.6.0) · Zero-AI First-Class Mode
       </footer>
 
       <AccessibilityDialog open={a11yOpen} onClose={() => setA11yOpen(false)} />
