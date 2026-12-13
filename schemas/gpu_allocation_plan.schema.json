@@ -1,0 +1,76 @@
+{
+  "additionalProperties": false,
+  "description": "Deterministic hardware tier & VRAM scheduling policy keeping Tier B LLM hot.",
+  "properties": {
+    "allow_concurrent_image_and_llm": {
+      "title": "Allow Concurrent Image And Llm",
+      "type": "boolean"
+    },
+    "comfyui_mode": {
+      "enum": [
+        "disabled",
+        "on_demand_only",
+        "dedicated_gpu"
+      ],
+      "title": "Comfyui Mode",
+      "type": "string"
+    },
+    "default_image_backend": {
+      "enum": [
+        "procedural_svg",
+        "comfyui_on_demand",
+        "cloud_api"
+      ],
+      "title": "Default Image Backend",
+      "type": "string"
+    },
+    "default_tts_backend": {
+      "enum": [
+        "piper_cpu",
+        "kokoro_low_vram",
+        "os_web_speech",
+        "retro_mud_blip",
+        "silent_subtitle",
+        "cloud_api"
+      ],
+      "title": "Default Tts Backend",
+      "type": "string"
+    },
+    "estimated_tts_vram_mb": {
+      "minimum": 0,
+      "title": "Estimated Tts Vram Mb",
+      "type": "integer"
+    },
+    "hardware_tier": {
+      "enum": [
+        "tier_a",
+        "tier_b_lite",
+        "tier_b",
+        "tier_c"
+      ],
+      "title": "Hardware Tier",
+      "type": "string"
+    },
+    "llm_hot_in_vram": {
+      "title": "Llm Hot In Vram",
+      "type": "boolean"
+    },
+    "rationale": {
+      "minLength": 1,
+      "title": "Rationale",
+      "type": "string"
+    }
+  },
+  "required": [
+    "hardware_tier",
+    "llm_hot_in_vram",
+    "default_image_backend",
+    "default_tts_backend",
+    "comfyui_mode",
+    "allow_concurrent_image_and_llm",
+    "estimated_tts_vram_mb",
+    "rationale"
+  ],
+  "title": "GpuAllocationPlan",
+  "type": "object"
+}

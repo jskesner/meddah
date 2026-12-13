@@ -1,0 +1,76 @@
+{
+  "additionalProperties": false,
+  "description": "Local client visual impairment, typography, contrast, and screen-reader profile.",
+  "properties": {
+    "aria_live_enabled": {
+      "default": true,
+      "title": "Aria Live Enabled",
+      "type": "boolean"
+    },
+    "cvd_mode": {
+      "default": "none",
+      "enum": [
+        "none",
+        "protanopia",
+        "deuteranopia",
+        "tritanopia",
+        "monochromacy"
+      ],
+      "title": "Cvd Mode",
+      "type": "string"
+    },
+    "dual_encoding_enabled": {
+      "default": true,
+      "title": "Dual Encoding Enabled",
+      "type": "boolean"
+    },
+    "font_family": {
+      "default": "default",
+      "enum": [
+        "default",
+        "atkinson_hyperlegible",
+        "opendyslexic"
+      ],
+      "title": "Font Family",
+      "type": "string"
+    },
+    "high_contrast": {
+      "default": false,
+      "title": "High Contrast",
+      "type": "boolean"
+    },
+    "line_height": {
+      "default": 1.5,
+      "maximum": 2.2,
+      "minimum": 1.2,
+      "title": "Line Height",
+      "type": "number"
+    },
+    "mud_font_size_px": {
+      "default": 16,
+      "maximum": 32,
+      "minimum": 12,
+      "title": "Mud Font Size Px",
+      "type": "integer"
+    },
+    "reduced_motion": {
+      "default": false,
+      "title": "Reduced Motion",
+      "type": "boolean"
+    },
+    "ui_scale_percent": {
+      "default": 100,
+      "maximum": 200,
+      "minimum": 100,
+      "title": "Ui Scale Percent",
+      "type": "integer"
+    },
+    "vtt_grid_reader_enabled": {
+      "default": true,
+      "title": "Vtt Grid Reader Enabled",
+      "type": "boolean"
+    }
+  },
+  "title": "AccessibilityProfile",
+  "type": "object"
+}

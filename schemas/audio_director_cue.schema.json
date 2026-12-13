@@ -1,0 +1,121 @@
+{
+  "$defs": {
+    "AudioBusState": {
+      "additionalProperties": false,
+      "description": "Independent mixer state for one of the 4 client AudioDirector buses.",
+      "properties": {
+        "active_track_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Active Track Id"
+        },
+        "bus": {
+          "enum": [
+            "music",
+            "ambience",
+            "sfx",
+            "voice_tts"
+          ],
+          "title": "Bus",
+          "type": "string"
+        },
+        "ducking_db": {
+          "default": 0.0,
+          "maximum": 0.0,
+          "minimum": -24.0,
+          "title": "Ducking Db",
+          "type": "number"
+        },
+        "muted": {
+          "default": false,
+          "title": "Muted",
+          "type": "boolean"
+        },
+        "volume_db": {
+          "default": 0.0,
+          "maximum": 6.0,
+          "minimum": -60.0,
+          "title": "Volume Db",
+          "type": "number"
+        }
+      },
+      "required": [
+        "bus"
+      ],
+      "title": "AudioBusState",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Deterministic 4-bus mood crossfade, ducking, and silence cue emitted by AudioDirector.",
+  "properties": {
+    "bus_states": {
+      "additionalProperties": {
+        "$ref": "#/$defs/AudioBusState"
+      },
+      "propertyNames": {
+        "enum": [
+          "music",
+          "ambience",
+          "sfx",
+          "voice_tts"
+        ]
+      },
+      "title": "Bus States",
+      "type": "object"
+    },
+    "crossfade_ms": {
+      "default": 2000,
+      "maximum": 10000,
+      "minimum": 0,
+      "title": "Crossfade Ms",
+      "type": "integer"
+    },
+    "cue_id": {
+      "minLength": 1,
+      "title": "Cue Id",
+      "type": "string"
+    },
+    "dramatic_silence": {
+      "default": false,
+      "title": "Dramatic Silence",
+      "type": "boolean"
+    },
+    "mood": {
+      "enum": [
+        "exploration",
+        "tavern",
+        "stealth_tension",
+        "combat_skirmish",
+        "combat_boss",
+        "victory_stinger",
+        "camp_rest",
+        "mystery",
+        "silence"
+      ],
+      "title": "Mood",
+      "type": "string"
+    },
+    "music_duck_db": {
+      "default": 0.0,
+      "maximum": 0.0,
+      "minimum": -24.0,
+      "title": "Music Duck Db",
+      "type": "number"
+    }
+  },
+  "required": [
+    "cue_id",
+    "mood",
+    "bus_states"
+  ],
+  "title": "AudioDirectorCue",
+  "type": "object"
+}

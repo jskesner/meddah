@@ -28,6 +28,10 @@ from app.ingestion import (  # noqa: E402
     IngestionStagingJob,
     ProbeDomainResult,
 )
+from app.media import (  # noqa: E402
+    AudioDirectorCue,
+    GpuAllocationPlan,
+)
 from app.mud_parser import (  # noqa: E402
     CommunicationMediumBlock,
     CustomEmoteBlock,
@@ -50,6 +54,10 @@ from app.ruleset_vm import (  # noqa: E402
     TimeSkipProposal,
     VmEvent,
 )
+from app.safety import (  # noqa: E402
+    AccessibilityProfile,
+    AnonymousSessionSafetyContract,
+)
 from app.storage import (  # noqa: E402
     HandoutBlock,
     PortableCharacterPayload,
@@ -63,7 +71,9 @@ from app.world_gen import (  # noqa: E402
 )
 
 SCHEMA_MODELS: dict[str, type[BaseModel]] = {
+    "accessibility_profile": AccessibilityProfile,
     "advancement": AdvancementGraphSpec,
+    "audio_director_cue": AudioDirectorCue,
     "chronology": ChronologySnapshot,
     "comms_medium": CommunicationMediumBlock,
     "covert_ops": CovertOpsConfigBlock,
@@ -77,6 +87,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "filtered_seat_view": FilteredSeatStateView,
     "form": FormBlock,
     "gm_difficulty_config": GmDifficultyConfig,
+    "gpu_allocation_plan": GpuAllocationPlan,
     "handout": HandoutBlock,
     "inventory": InventoryGraphState,
     "language": LanguageBlock,
@@ -91,6 +102,7 @@ SCHEMA_MODELS: dict[str, type[BaseModel]] = {
     "quest_graph": QuestGraph,
     "roll_prompt": RollPromptProposal,
     "ruleset": RulesetSchema,
+    "safety_contract": AnonymousSessionSafetyContract,
     "seat_record": SeatRecord,
     "staging_job": IngestionStagingJob,
     "time_skip": TimeSkipProposal,
