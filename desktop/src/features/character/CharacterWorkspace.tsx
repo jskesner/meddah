@@ -1,6 +1,7 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
+import type { SessionSnapshot } from "../../services/types.ts";
 import { AdvancementDrawer } from "./AdvancementDrawer.tsx";
 import { CapabilitiesDeck } from "./CapabilitiesDeck.tsx";
 import { CharacterBuilderModal, type BuilderApplyPayload } from "./CharacterBuilderModal.tsx";
@@ -19,8 +20,12 @@ const SHEET_SUB_TABS = [
 ] as const;
 
 export function CharacterWorkspace({
+  liveCharacter,
+  onSheetAction,
   onPinCapabilityToHotbar,
 }: {
+  liveCharacter?: SessionSnapshot["character"] | null;
+  onSheetAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onPinCapabilityToHotbar?: (cap: CapabilityEntry) => void;
 }) {
   const [sheet, setSheet] = useState(() => createInitialCharacterState());
@@ -32,6 +37,37 @@ export function CharacterWorkspace({
 
   const disguiseSelectId = useId();
   const { announce } = useAccessibility();
+
+  useEffect(() => {
+    if (!liveCharacter) return;
+    setSheet((prev) => ({
+      ...prev,
+      name: liveCharacter.true_name || liveCharacter.name,
+      disablePlayerFacingRolls: liveCharacter.disable_player_facing_rolls,
+      reactionAvailable: liveCharacter.reaction_available,
+      activeFormId: liveCharacter.active_form_id || prev.activeFormId,
+      activeDisguiseId: liveCharacter.active_disguise?.preset_id || "none",
+      stats: prev.stats.map((s) => {
+        const liveVal = liveCharacter.properties[s.id];
+        return typeof liveVal === "number" ? { ...s, baseValue: liveVal } : s;
+      }),
+      pools: prev.pools.map((p) => {
+        const cur = liveCharacter.pools[p.id];
+        const max = liveCharacter.pool_maxes[p.id];
+        return typeof cur === "number"
+          ? { ...p, current: cur, max: typeof max === "number" ? max : p.max }
+          : p;
+      }),
+      auditLog:
+        liveCharacter.audit_log.length > 0
+          ? liveCharacter.audit_log.map((a, idx) => ({
+              id: `live_audit_${idx}`,
+              action: a.action,
+              detail: a.detail,
+            }))
+          : prev.auditLog,
+    }));
+  }, [liveCharacter]);
 
   const activeForm =
     sheet.forms.find((f) => f.formId === sheet.activeFormId) ?? sheet.forms[0];
@@ -81,6 +117,19 @@ export function CharacterWorkspace({
     const msg = "Committed SHEET_OVERRIDE changes to Character Vault.";
     setStatusNote(msg);
     announce(msg);
+    if (onSheetAction) {
+      const numericOverrides: Record<string, number> = {};
+      for (const [k, raw] of Object.entries(overrideDrafts)) {
+        const parsed = Number(raw);
+        if (raw.trim() !== "" && Number.isFinite(parsed)) numericOverrides[k] = parsed;
+      }
+      if (Object.keys(numericOverrides).length > 0) {
+        void onSheetAction("sheet_override", {
+          property_overrides: numericOverrides,
+          reason: "desktop_sheet_edit",
+        });
+      }
+    }
   }
 
   function handleCommitAdvancement(advancementId: string) {
@@ -122,6 +171,9 @@ export function CharacterWorkspace({
     const msg = `Committed advancement: ${target.name}.`;
     setStatusNote(msg);
     announce(msg);
+    if (onSheetAction) {
+      void onSheetAction("commit_advancement", { option_id: advancementId });
+    }
   }
 
   function handleApplyBuilder(payload: BuilderApplyPayload) {
@@ -213,12 +265,15 @@ export function CharacterWorkspace({
             type="button"
             className="btn btn-secondary"
             aria-pressed={sheet.disablePlayerFacingRolls}
-            onClick={() =>
+            onClick={() => {
               setSheet((prev) => ({
                 ...prev,
                 disablePlayerFacingRolls: !prev.disablePlayerFacingRolls,
-              }))
-            }
+              }));
+              if (onSheetAction) {
+                void onSheetAction("toggle_roll_bypass", {});
+              }
+            }}
           >
             Bypass Player Rolls
           </button>
@@ -251,6 +306,12 @@ export function CharacterWorkspace({
               onClick={() => {
                 setSheet((prev) => ({ ...prev, activeFormId: form.formId }));
                 announce(`Transformed into ${form.label}`);
+                if (onSheetAction) {
+                  void onSheetAction(
+                    form.formId === "base" ? "revert_form" : "shift_form",
+                    { form_id: form.formId },
+                  );
+                }
               }}
             >
               {form.label}
@@ -266,6 +327,17 @@ export function CharacterWorkspace({
             onChange={(e) => {
               const presetId = e.target.value;
               setSheet((prev) => ({ ...prev, activeDisguiseId: presetId }));
+              if (onSheetAction) {
+                if (presetId === "none") {
+                  void onSheetAction("blow_disguise", {});
+                } else {
+                  const chosen = sheet.disguises.find((d) => d.presetId === presetId);
+                  void onSheetAction("don_disguise", {
+                    preset_id: presetId,
+                    apparent_name: chosen?.perceivedName ?? presetId,
+                  });
+                }
+              }
             }}
           >
             {sheet.disguises.map((preset) => (
@@ -414,17 +486,26 @@ export function CharacterWorkspace({
                     ),
                   }))
                 }
-                onToggleReactionAvailable={() =>
-                  setSheet((prev) => ({ ...prev, reactionAvailable: !prev.reactionAvailable }))
-                }
-                onChangeReactionPolicy={(id: string, policy: ReactionPolicy) =>
+                onToggleReactionAvailable={() => {
+                  setSheet((prev) => ({ ...prev, reactionAvailable: !prev.reactionAvailable }));
+                  if (onSheetAction) {
+                    void onSheetAction("toggle_reaction", {});
+                  }
+                }}
+                onChangeReactionPolicy={(id: string, policy: ReactionPolicy) => {
                   setSheet((prev) => ({
                     ...prev,
                     capabilities: prev.capabilities.map((c) =>
                       c.id === id ? { ...c, reactionPolicy: policy } : c,
                     ),
-                  }))
-                }
+                  }));
+                  if (onSheetAction) {
+                    void onSheetAction("set_reaction_policy", {
+                      capability_id: id,
+                      policy,
+                    });
+                  }
+                }}
                 onPinToHotbar={(cap) => {
                   onPinCapabilityToHotbar?.(cap);
                   setStatusNote(`Pinned "${cap.name}" to MUD quick-action hotbar.`);

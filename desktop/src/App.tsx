@@ -1,9 +1,10 @@
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import { AccessibilityProvider, useAccessibility } from "./accessibility/AccessibilityContext.tsx";
 import { AccessibilityDialog } from "./accessibility/AccessibilityDialog.tsx";
 import { CharacterWorkspace } from "./features/character/CharacterWorkspace.tsx";
 import type { CapabilityEntry } from "./features/character/characterTypes.ts";
 import { HandoutsDrawer } from "./features/handouts/HandoutsDrawer.tsx";
+import { LibraryAndServerHub } from "./features/hub/LibraryAndServerHub.tsx";
 import { MudTerminal } from "./features/mud/MudTerminal.tsx";
 import { StudiosWorkspace } from "./features/studios/StudiosWorkspace.tsx";
 import { TacticalVttStage } from "./features/vtt/TacticalVttStage.tsx";
@@ -26,17 +27,24 @@ import {
   type KeybindingEntry,
   type WorkspacePresetId,
 } from "./features/workspace/keybindings.ts";
+import { MeddahSessionProvider, useMeddahSession } from "./services/MeddahSessionContext.tsx";
 import { BUILTIN_THEMES, THEME_LIST } from "./themes/presets.ts";
 import { applyThemeToDocument, exportRpgThemeJson } from "./themes/themeEngine.ts";
 import type { ThemeId, TimeOfDaySlot } from "./themes/types.ts";
 
-export type WorkspaceTab = "play_table" | "vtt_stage" | "character_sheet" | "studios";
+export type WorkspaceTab =
+  | "play_table"
+  | "vtt_stage"
+  | "character_sheet"
+  | "studios"
+  | "library_server";
 
 const WORKSPACE_TABS: readonly { id: WorkspaceTab; label: string }[] = [
   { id: "play_table", label: "Play Table & MUD" },
   { id: "vtt_stage", label: "2.5D Tactical VTT" },
   { id: "character_sheet", label: "Character Sheet" },
   { id: "studios", label: "Ruleset & World Studios" },
+  { id: "library_server", label: "Library & Server" },
 ];
 
 const TIME_OF_DAY_OPTIONS: readonly { id: TimeOfDaySlot; label: string }[] = [
@@ -124,12 +132,82 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const todSelectId = useId();
   const presetSelectId = useId();
   const { profile, announce } = useAccessibility();
+  const session = useMeddahSession();
+  const appliedThemeCampaignRef = useRef<string | null>(null);
 
   const activeTheme = BUILTIN_THEMES[themeId];
 
   useEffect(() => {
     applyThemeToDocument(activeTheme, timeOfDay, profile);
   }, [activeTheme, timeOfDay, profile]);
+
+  useEffect(() => {
+    const snap = session.snapshot;
+    if (!snap) return;
+
+    setCampaignLabel(`${snap.campaign.name} (${snap.campaign.ruleset})`);
+    setElapsedSeconds(snap.timepiece.elapsed_world_seconds);
+    if (snap.mud.logs.length > 0) {
+      setEntries(
+        snap.mud.logs.map((entry, idx) => {
+          const ch = entry.channel;
+          const mappedChannel: MudLogEntry["channel"] =
+            ch === "combat" || ch === "comms" || ch === "ooc" ? ch : "ic";
+          return {
+            id: entry.entry_id || `live_${idx}`,
+            seq: entry.seq ?? idx + 1,
+            channel: mappedChannel,
+            speaker: entry.speaker || "Narrator",
+            text: entry.text,
+            language: entry.language || "Common",
+            roomId: entry.room_id || snap.campaign.active_room_id,
+            bookmarked: false,
+            timestampLabel: entry.timestamp_label || "Live",
+          };
+        }),
+      );
+    }
+
+    if (snap.timepiece.pending_time_skip) {
+      const ts = snap.timepiece.pending_time_skip;
+      const mappedStatus: TimeSkipProposalState["status"] =
+        ts.status === "held" || ts.status === "exploring" || ts.status === "committed"
+          ? ts.status
+          : "pending";
+      const mappedVotes: Record<string, TimeSkipVote> = {};
+      for (const [k, v] of Object.entries(ts.votes ?? {})) {
+        if (v === "approve" || v === "hold_act_first" || v === "keep_exploring") {
+          mappedVotes[k] = v;
+        } else if (v === "cancel_explore") {
+          mappedVotes[k] = "keep_exploring";
+        }
+      }
+      setTimeSkip({
+        proposalId: ts.proposal_id,
+        label: ts.label,
+        durationSeconds: ts.duration_seconds,
+        proposer: ts.proposer_seat_id || "Host",
+        status: mappedStatus,
+        votes: mappedVotes,
+        concurrentActivities: (ts.concurrent_activities ?? []).map((act) => ({
+          actor: act.actor || act.seat_id || "Party",
+          activity: act.activity,
+        })),
+      });
+    }
+
+    if (appliedThemeCampaignRef.current !== snap.campaign.campaign_id) {
+      appliedThemeCampaignRef.current = snap.campaign.campaign_id;
+      const recTheme = snap.campaign.recommended_theme;
+      if (recTheme && recTheme in BUILTIN_THEMES) {
+        setThemeId(recTheme as ThemeId);
+      }
+      const recTod = snap.campaign.default_time_of_day;
+      if (recTod && TIME_OF_DAY_OPTIONS.some((o) => o.id === recTod)) {
+        setTimeOfDay(recTod as TimeOfDaySlot);
+      }
+    }
+  }, [session.snapshot]);
 
   const shellKind =
     typeof window !== "undefined" &&
@@ -138,6 +216,10 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       : "Unified Web Client";
 
   function handleSubmitCommand(command: string, channel: CommsChannelId, language: string) {
+    if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
+      void session.sendMudCommand(command);
+      return;
+    }
     const isComms = channel !== "say" || command.startsWith("say ");
     const entryChannel = channel === "ooc" ? "ooc" : isComms ? "comms" : "ic";
     setEntries((prev) => [
@@ -163,6 +245,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   }
 
   function handleVoteTimeSkip(vote: TimeSkipVote) {
+    if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
+      void session.callDirectorAction("timeskip_vote", { vote });
+    }
     if (!timeSkip) return;
     if (vote === "approve") {
       setElapsedSeconds((sec) => sec + timeSkip.durationSeconds);
@@ -177,6 +262,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   }
 
   function handleScheduleConcurrent(activity: string) {
+    if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
+      void session.callDirectorAction("timeskip_schedule", { activity });
+    }
     if (!timeSkip) return;
     setTimeSkip({
       ...timeSkip,
@@ -185,6 +273,23 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   }
 
   function handleOnboardingComplete(cfg: OnboardingConfig) {
+    if (session.connectionState === "connected" && session.isAdmin) {
+      const slug = `${cfg.worldStarter}_${Date.now().toString(36).slice(-4)}`;
+      void session
+        .createCampaign({
+          campaign_id: slug,
+          name: `${cfg.characterName || "Rowan"} — ${cfg.worldStarter}`,
+          ruleset: cfg.rulesetId,
+        })
+        .then(() => session.startSession(slug))
+        .then(() =>
+          session.callSafetyAction("update_contract", {
+            rating_preset: cfg.contentRating,
+            lines: cfg.lines,
+          }),
+        );
+      return;
+    }
     setCampaignLabel(`${cfg.worldStarter} (${cfg.rulesetId} · ${cfg.hardwareTier})`);
     setEntries((prev) => [
       ...prev,
@@ -235,6 +340,19 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
             <span aria-hidden="true">&#9673;</span>
             <span>{campaignLabel}</span>
           </span>
+          <button
+            type="button"
+            className="status-pill"
+            onClick={() => setActiveTab("library_server")}
+            aria-label="Open Library and Server Hub"
+          >
+            <span aria-hidden="true">&#9679;</span>
+            <span>
+              {session.connectionState === "connected"
+                ? `Connected · ${session.launchMode}`
+                : "Offline Preview"}
+            </span>
+          </button>
         </div>
 
         <div className="header-controls">
@@ -350,14 +468,38 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               highContrast={profile.highContrast}
               dualEncoding={profile.dualEncoding}
               lutTintColor={activeTheme.timeOfDayLut[timeOfDay]}
+              liveVtt={session.snapshot?.vtt}
+              onVttAction={
+                session.connectionState === "connected" ? session.callVttAction : undefined
+              }
             />
           )}
 
           {activeTab === "character_sheet" && (
-            <CharacterWorkspace onPinCapabilityToHotbar={handlePinCapabilityToHotbar} />
+            <CharacterWorkspace
+              liveCharacter={session.snapshot?.character}
+              onSheetAction={
+                session.connectionState === "connected" ? session.callSheetAction : undefined
+              }
+              onPinCapabilityToHotbar={handlePinCapabilityToHotbar}
+            />
           )}
 
-          {activeTab === "studios" && <StudiosWorkspace />}
+          {activeTab === "studios" && (
+            <StudiosWorkspace
+              liveStudios={session.snapshot?.studios}
+              onStudioAction={
+                session.connectionState === "connected" && session.isAdmin
+                  ? session.callStudioAction
+                  : undefined
+              }
+              onDirectorAction={
+                session.connectionState === "connected" ? session.callDirectorAction : undefined
+              }
+            />
+          )}
+
+          {activeTab === "library_server" && <LibraryAndServerHub />}
 
           <div className="theme-export-row">
             <button
@@ -391,7 +533,16 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
             elapsedWorldSeconds={elapsedSeconds}
             timeOfDay={timeOfDay}
             highContrast={profile.highContrast}
-            onProposeQuickSkip={() =>
+            onProposeQuickSkip={() => {
+              if (
+                session.connectionState === "connected" &&
+                session.sessionStatus?.active_campaign_id
+              ) {
+                void session.callDirectorAction("timeskip_propose", {
+                  label: "Short Rest / Scout Beat",
+                  duration_seconds: 600,
+                });
+              }
               setTimeSkip({
                 proposalId: `ts_${elapsedSeconds}`,
                 label: "Short Rest / Scout Beat",
@@ -400,9 +551,37 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
                 status: "pending",
                 votes: {},
                 concurrentActivities: [],
-              })
-            }
+              });
+            }}
           />
+          {session.snapshot && (
+            <div className="hub-sidebar-live" aria-label="Live Session Telemetry">
+              <p>
+                <strong>Room:</strong> {session.snapshot.campaign.active_room_name}
+              </p>
+              <p>
+                <strong>Quests Completed:</strong>{" "}
+                {session.snapshot.quests.completed_stages.length} /{" "}
+                {session.snapshot.quests.stages.length}
+              </p>
+              {session.snapshot.media.scene_card_svg && (
+                <img
+                  className="scene-card-preview"
+                  alt={`Scene card for ${session.snapshot.campaign.active_room_name}`}
+                  src={`data:image/svg+xml;utf8,${encodeURIComponent(session.snapshot.media.scene_card_svg)}`}
+                />
+              )}
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() =>
+                  void session.callSafetyAction("trigger_xcard", { anonymous: true })
+                }
+              >
+                Trigger X-Card Pause
+              </button>
+            </div>
+          )}
           <p>
             Dual Encoding:{" "}
             <span className="status-pill">
@@ -422,7 +601,15 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       </footer>
 
       <AccessibilityDialog open={a11yOpen} onClose={() => setA11yOpen(false)} />
-      <HandoutsDrawer open={handoutsOpen} seatRole="gm" onClose={() => setHandoutsOpen(false)} />
+      <HandoutsDrawer
+        open={handoutsOpen}
+        seatRole={session.seatRole === "gm" || session.seatRole === "host" || session.seatRole === "co_gm" ? "gm" : "player"}
+        liveHandouts={session.snapshot?.handouts}
+        onHandoutAction={
+          session.connectionState === "connected" ? session.callHandoutAction : undefined
+        }
+        onClose={() => setHandoutsOpen(false)}
+      />
       <KeybindingsDialog
         open={keybindingsOpen}
         bindings={keybindings}
@@ -431,6 +618,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       />
       <CampaignSetupWizard
         open={wizardOpen}
+        availableRulesets={session.rulesets}
         onComplete={handleOnboardingComplete}
         onClose={() => setWizardOpen(false)}
       />
@@ -447,7 +635,9 @@ export function App({
 }) {
   return (
     <AccessibilityProvider initialProfile={{ highContrast: initialHighContrast }}>
-      <MeddahWorkspaceShell initialThemeId={initialThemeId} />
+      <MeddahSessionProvider>
+        <MeddahWorkspaceShell initialThemeId={initialThemeId} />
+      </MeddahSessionProvider>
     </AccessibilityProvider>
   );
 }

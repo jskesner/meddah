@@ -1,5 +1,6 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
+import type { SessionSnapshot } from "../../services/types.ts";
 
 const RULESET_SUBTABS = [
   { id: "ruleset", label: "Visual Ruleset & Formula Sandbox" },
@@ -32,11 +33,23 @@ interface CustomEmoteSpec {
   valence: string;
 }
 
-export function RulesetAndCompendiumStudio() {
+export function RulesetAndCompendiumStudio({
+  liveStudios,
+  onStudioAction,
+}: {
+  liveStudios?: SessionSnapshot["studios"] | null;
+  onStudioAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
+} = {}) {
   const [subTab, setSubTab] = useState<string>("ruleset");
 
   // Visual Ruleset Studio state
   const [rulesetName, setRulesetName] = useState("Classic d20 Fantasy (Ashfall)");
+
+  useEffect(() => {
+    if (liveStudios?.ruleset_name) {
+      setRulesetName(liveStudios.ruleset_name);
+    }
+  }, [liveStudios?.ruleset_name]);
   const [diceCore, setDiceCore] = useState("1d20");
   const [stats, setStats] = useState<string[]>(["STR", "DEX", "CON", "INT", "WIS", "CHA"]);
   const [newStatName, setNewStatName] = useState("");
@@ -434,17 +447,23 @@ export function RulesetAndCompendiumStudio() {
                   className="btn btn-primary"
                   onClick={() => {
                     if (!cmdVerb.trim()) return;
-                    setCommands((prev) => [
-                      ...prev,
-                      {
-                        verb: cmdVerb.trim(),
-                        preconditionAst: cmdPrecond,
-                        checkNote: cmdCheck,
-                        effectPayload: cmdEffect,
-                        scope: cmdScope,
-                      },
-                    ]);
-                  }}
+                      setCommands((prev) => [
+                        ...prev,
+                        {
+                          verb: cmdVerb.trim(),
+                          preconditionAst: cmdPrecond,
+                          checkNote: cmdCheck,
+                          effectPayload: cmdEffect,
+                          scope: cmdScope,
+                        },
+                      ]);
+                      if (onStudioAction) {
+                        void onStudioAction("register_custom_command", {
+                          verb: cmdVerb.trim(),
+                          requires: cmdPrecond,
+                        });
+                      }
+                    }}
                 >
                   Register Custom Command
                 </button>
@@ -496,6 +515,14 @@ export function RulesetAndCompendiumStudio() {
                         valence: emoteValence,
                       },
                     ]);
+                    if (onStudioAction) {
+                      void onStudioAction("register_custom_emote", {
+                        verb: emoteVerb.trim(),
+                        no_target_actor: emoteActor,
+                        targeted_target: emoteTarget,
+                        no_target_room: emoteRoom,
+                      });
+                    }
                     setEmoteActor(`You perform ${emoteVerb.trim()}.`);
                     setEmoteTarget(`{actor} performs ${emoteVerb.trim()} at you.`);
                     setEmoteRoom(`{actor} performs ${emoteVerb.trim()}.`);

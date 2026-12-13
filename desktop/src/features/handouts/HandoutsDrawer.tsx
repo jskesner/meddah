@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
+import type { SessionSnapshot } from "../../services/types.ts";
 
 export type HandoutDrawerTab = "handouts" | "journals" | "codex";
 export type JournalTier = "private" | "party" | "gm";
@@ -56,10 +57,14 @@ const INITIAL_CODEX: readonly CodexEntryItem[] = [
 export function HandoutsDrawer({
   open,
   seatRole = "player",
+  liveHandouts,
+  onHandoutAction,
   onClose,
 }: {
   open: boolean;
   seatRole?: "player" | "gm";
+  liveHandouts?: SessionSnapshot["handouts"] | null;
+  onHandoutAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onClose: () => void;
 }) {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
@@ -88,6 +93,31 @@ export function HandoutsDrawer({
   const [noteTitle, setNoteTitle] = useState("");
   const [noteBody, setNoteBody] = useState("");
   const [codex, setCodex] = useState<CodexEntryItem[]>([...INITIAL_CODEX]);
+
+  useEffect(() => {
+    if (!liveHandouts) return;
+    if (liveHandouts.journals.length > 0) {
+      setJournals(
+        liveHandouts.journals.map((j) => ({
+          id: j.entry_id,
+          tier: j.visibility === "gm_only" ? "gm" : j.visibility,
+          title: j.title,
+          body: j.body,
+        })),
+      );
+    }
+    if (liveHandouts.codex.length > 0) {
+      setCodex(
+        liveHandouts.codex.map((c) => ({
+          id: c.entry_id,
+          title: c.title,
+          category: c.category,
+          discovered: c.discovered ?? true,
+          summary: c.summary,
+        })),
+      );
+    }
+  }, [liveHandouts]);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -164,7 +194,16 @@ export function HandoutsDrawer({
               </label>
             </div>
             <ul className="drawer-list" aria-label="Shared Handouts">
-              {SAMPLE_HANDOUTS.map((item) => (
+              {(liveHandouts && liveHandouts.handouts.length > 0
+                ? liveHandouts.handouts.map((h) => ({
+                    id: h.handout_id,
+                    title: h.title,
+                    language: h.language || "Common",
+                    cipherText: h.body,
+                    decodedText: h.body,
+                  }))
+                : SAMPLE_HANDOUTS
+              ).map((item) => (
                 <li key={item.id} className="panel">
                   <strong>{item.title}</strong> ({item.language})
                   <p>
@@ -223,6 +262,13 @@ export function HandoutsDrawer({
                     body: noteBody.trim(),
                   },
                 ]);
+                if (onHandoutAction) {
+                  void onHandoutAction("add_journal", {
+                    title: noteTitle.trim(),
+                    body: noteBody.trim(),
+                    visibility: journalTier === "gm" ? "gm_only" : journalTier,
+                  });
+                }
                 setNoteTitle("");
                 setNoteBody("");
                 announce(`Added ${journalTier} journal entry`);
@@ -282,6 +328,9 @@ export function HandoutsDrawer({
                       setCodex((prev) =>
                         prev.map((c) => (c.id === item.id ? { ...c, discovered: true } : c)),
                       );
+                      if (onHandoutAction) {
+                        void onHandoutAction("reveal_codex", { entry_id: item.id });
+                      }
                       announce(`Revealed codex entry ${item.title}`);
                     }}
                   >
