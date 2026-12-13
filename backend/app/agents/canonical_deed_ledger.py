@@ -154,7 +154,7 @@ class CanonicalDeedLedger:
         self._is_memory = raw_path == ":memory:"
         if not self._is_memory:
             Path(raw_path).parent.mkdir(parents=True, exist_ok=True)
-        self._conn = sqlite3.connect(raw_path)
+        self._conn = sqlite3.connect(raw_path, check_same_thread=False)
         self._conn.row_factory = sqlite3.Row
         self._init_schema()
 
