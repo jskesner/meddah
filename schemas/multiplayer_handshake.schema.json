@@ -1,0 +1,212 @@
+{
+  "$defs": {
+    "SeatPermissions": {
+      "additionalProperties": false,
+      "description": "Effective capability matrix derived from orthogonal admin flag and table role.",
+      "properties": {
+        "can_approve_waiting_room": {
+          "title": "Can Approve Waiting Room",
+          "type": "boolean"
+        },
+        "can_direct_edit_sheet": {
+          "title": "Can Direct Edit Sheet",
+          "type": "boolean"
+        },
+        "can_kick_or_ban": {
+          "title": "Can Kick Or Ban",
+          "type": "boolean"
+        },
+        "can_manage_server": {
+          "title": "Can Manage Server",
+          "type": "boolean"
+        },
+        "can_send_chat": {
+          "title": "Can Send Chat",
+          "type": "boolean"
+        },
+        "can_send_intents": {
+          "title": "Can Send Intents",
+          "type": "boolean"
+        },
+        "can_toggle_campaign_modules": {
+          "title": "Can Toggle Campaign Modules",
+          "type": "boolean"
+        },
+        "can_trigger_time_skip": {
+          "title": "Can Trigger Time Skip",
+          "type": "boolean"
+        },
+        "can_use_admin_drawer": {
+          "title": "Can Use Admin Drawer",
+          "type": "boolean"
+        },
+        "can_view_gm_spoilers": {
+          "title": "Can View Gm Spoilers",
+          "type": "boolean"
+        }
+      },
+      "required": [
+        "can_manage_server",
+        "can_use_admin_drawer",
+        "can_approve_waiting_room",
+        "can_kick_or_ban",
+        "can_toggle_campaign_modules",
+        "can_direct_edit_sheet",
+        "can_trigger_time_skip",
+        "can_view_gm_spoilers",
+        "can_send_intents",
+        "can_send_chat"
+      ],
+      "title": "SeatPermissions",
+      "type": "object"
+    }
+  },
+  "additionalProperties": false,
+  "description": "Authoritative handshake verification result including sync flags and permissions.",
+  "properties": {
+    "accepted": {
+      "title": "Accepted",
+      "type": "boolean"
+    },
+    "current_event_seq": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Current Event Seq",
+      "type": "integer"
+    },
+    "error_code": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Error Code"
+    },
+    "error_message": {
+      "default": "",
+      "title": "Error Message",
+      "type": "string"
+    },
+    "is_server_admin": {
+      "default": false,
+      "title": "Is Server Admin",
+      "type": "boolean"
+    },
+    "needs_ruleset_sync": {
+      "default": false,
+      "title": "Needs Ruleset Sync",
+      "type": "boolean"
+    },
+    "needs_world_sync": {
+      "default": false,
+      "title": "Needs World Sync",
+      "type": "boolean"
+    },
+    "negotiated_minor_drift": {
+      "default": false,
+      "title": "Negotiated Minor Drift",
+      "type": "boolean"
+    },
+    "permissions": {
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SeatPermissions"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null
+    },
+    "requires_upgrade": {
+      "default": false,
+      "title": "Requires Upgrade",
+      "type": "boolean"
+    },
+    "ruleset_hash": {
+      "default": "",
+      "title": "Ruleset Hash",
+      "type": "string"
+    },
+    "seat_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Seat Id"
+    },
+    "seat_role": {
+      "anyOf": [
+        {
+          "enum": [
+            "host",
+            "gm",
+            "co_gm",
+            "host_player",
+            "player",
+            "spectator"
+          ],
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Seat Role"
+    },
+    "server_protocol_version": {
+      "default": "1.0",
+      "title": "Server Protocol Version",
+      "type": "string"
+    },
+    "spectator_delay_seconds": {
+      "default": 0,
+      "maximum": 120,
+      "minimum": 0,
+      "title": "Spectator Delay Seconds",
+      "type": "integer"
+    },
+    "status": {
+      "default": "rejected",
+      "enum": [
+        "connected",
+        "waiting_room",
+        "rejected"
+      ],
+      "title": "Status",
+      "type": "string"
+    },
+    "waiting_request_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Waiting Request Id"
+    },
+    "world_hash": {
+      "default": "",
+      "title": "World Hash",
+      "type": "string"
+    }
+  },
+  "required": [
+    "accepted"
+  ],
+  "title": "HandshakeResponse",
+  "type": "object"
+}

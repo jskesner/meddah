@@ -1,0 +1,156 @@
+{
+  "additionalProperties": false,
+  "description": "Registered seat binding identity, permissions, controlled entities, and presence.",
+  "properties": {
+    "banned": {
+      "default": false,
+      "title": "Banned",
+      "type": "boolean"
+    },
+    "can_direct_edit_sheet": {
+      "default": false,
+      "title": "Can Direct Edit Sheet",
+      "type": "boolean"
+    },
+    "can_toggle_campaign_modules": {
+      "default": false,
+      "title": "Can Toggle Campaign Modules",
+      "type": "boolean"
+    },
+    "connected": {
+      "default": false,
+      "title": "Connected",
+      "type": "boolean"
+    },
+    "controlled_entity_ids": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Controlled Entity Ids",
+      "type": "array"
+    },
+    "device_token": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Device Token"
+    },
+    "disconnect_fallback": {
+      "default": "follow_party_leader",
+      "enum": [
+        "follow_party_leader",
+        "ai_companion_autopilot",
+        "host_gm_manual_control"
+      ],
+      "title": "Disconnect Fallback",
+      "type": "string"
+    },
+    "display_name": {
+      "minLength": 1,
+      "title": "Display Name",
+      "type": "string"
+    },
+    "is_server_admin": {
+      "default": false,
+      "title": "Is Server Admin",
+      "type": "boolean"
+    },
+    "kicked": {
+      "default": false,
+      "title": "Kicked",
+      "type": "boolean"
+    },
+    "last_seen_event_seq": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Last Seen Event Seq",
+      "type": "integer"
+    },
+    "party_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Party Id"
+    },
+    "remembered_device": {
+      "default": false,
+      "title": "Remembered Device",
+      "type": "boolean"
+    },
+    "room_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Room Id"
+    },
+    "seat_id": {
+      "minLength": 1,
+      "title": "Seat Id",
+      "type": "string"
+    },
+    "seat_role": {
+      "default": "player",
+      "enum": [
+        "host",
+        "gm",
+        "co_gm",
+        "host_player",
+        "player",
+        "spectator"
+      ],
+      "title": "Seat Role",
+      "type": "string"
+    },
+    "spectator_audience": {
+      "default": "public",
+      "enum": [
+        "public",
+        "party"
+      ],
+      "title": "Spectator Audience",
+      "type": "string"
+    },
+    "spectator_party_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Spectator Party Id"
+    },
+    "spoiler_peek_enabled": {
+      "default": false,
+      "title": "Spoiler Peek Enabled",
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "seat_id",
+    "display_name"
+  ],
+  "title": "SeatRecord",
+  "type": "object"
+}
