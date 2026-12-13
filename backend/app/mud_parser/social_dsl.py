@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import hashlib
 import re
 from collections import deque
 from collections.abc import Callable, Mapping, Sequence
@@ -74,30 +73,9 @@ INVENTORY_VERBS: frozenset[str] = frozenset(
 COVERT_VERBS: frozenset[str] = frozenset({"hide", "sneak", "steal", "plant", "disguise"})
 TIME_VERBS: frozenset[str] = frozenset({"timeskip", "wait"})
 ROLL_VERBS: frozenset[str] = frozenset({"roll", "flip", "coin"})
-VM_ACTION_VERBS: frozenset[str] = frozenset(
-    {"use", "cast", "attack", "strike", "defend", "dodge", "dash", "assist"}
-)
+VM_ACTION_VERBS: frozenset[str] = frozenset({"use"})
 META_VERBS: frozenset[str] = frozenset({"who", "status", "sheet", "journal", "codex", "help", "?"})
-BUILTIN_MEDIUM_VERBS: frozenset[str] = frozenset(
-    {
-        "radio",
-        "telepathy",
-        "bond",
-        "pray",
-        "commune",
-        "send",
-        "aether",
-        "bbs",
-        "watch",
-        "broadcast",
-        "courier",
-        "raven",
-        "touch-helmet",
-        "touch_helmet",
-        "sign",
-        "comms",
-    }
-)
+BUILTIN_MEDIUM_VERBS: frozenset[str] = frozenset()
 
 _ALL_CAPS_RE = re.compile(r"\b[A-Z]{2,}\b")
 _MULTISPACE_RE = re.compile(r"\s{2,}")
@@ -618,6 +596,7 @@ def _extract_target_and_rest(tail: str) -> tuple[str | None, str]:
 def parse_mud_command(
     raw_input: str,
     *,
+    action_verbs: Sequence[str] = (),
     custom_verbs: Sequence[str] = (),
     custom_emotes: Mapping[str, EmoteSpec] | None = None,
     medium_verbs: Sequence[str] = (),
@@ -1051,6 +1030,23 @@ def parse_mud_command(
             flags=tuple(flags),
         )
 
+    action_verb_set = {v.lower() for v in action_verbs}
+    if verb_raw in action_verb_set:
+        arg_list = tail.split() if tail else []
+        target_tok = None
+        for a in arg_list:
+            if a.startswith("@") and len(a) > 1:
+                target_tok = a[1:]
+                break
+        return ParsedMudCommand(
+            raw_input=raw_input,
+            category="vm_action",
+            verb=verb_raw,
+            args=tuple(arg_list),
+            target_token=target_tok,
+            flags=tuple(flags),
+        )
+
     custom_verb_set = {v.lower() for v in custom_verbs}
     if verb_raw in custom_verb_set:
         arg_list = tail.split() if tail else []
@@ -1174,11 +1170,6 @@ def parse_mud_command(
     )
 
 
-def _deterministic_eavesdrop_roll(actor_id: str, listener_id: str, message: str) -> int:
-    digest = hashlib.sha256(f"{actor_id}:{listener_id}:{message}".encode()).digest()
-    return (int.from_bytes(digest[:2], "big") % 20) + 1
-
-
 def resolve_whisper_eavesdrop(
     actor_id: str,
     actor_name: str,
@@ -1188,10 +1179,11 @@ def resolve_whisper_eavesdrop(
     listeners: Sequence[WhisperEavesdropListener],
     *,
     gm_ids: Sequence[str] = (),
-    stealth_dc: int = 12,
+    stealth_dc: int | None = None,
+    full_margin: int = 5,
     background_roll_fn: Callable[[WhisperEavesdropListener], int] | None = None,
 ) -> tuple[WhisperDelivery, ...]:
-    """Deliver private whisper & silently evaluate non-interrupting passive/stance eavesdrop."""
+    """Deliver private whisper & optionally evaluate caller-configured passive/roll eavesdrop."""
     deliveries: list[WhisperDelivery] = []
     gm_set = set(gm_ids)
 
@@ -1223,17 +1215,24 @@ def resolve_whisper_eavesdrop(
                     leaked_speech=message,
                 )
             )
+        elif stealth_dc is None:
+            deliveries.append(
+                WhisperDelivery(
+                    recipient_id=listener.entity_id,
+                    role="observer",
+                    rendered_text=(f"{actor_name} leans in and whispers quietly to {target_name}."),
+                    leaked_speech=None,
+                )
+            )
         else:
             score = listener.passive_observation
-            if listener.active_eavesdrop_target_id == actor_id or listener.keen_hearing:
-                roll_val = (
-                    background_roll_fn(listener)
-                    if background_roll_fn is not None
-                    else _deterministic_eavesdrop_roll(actor_id, listener.entity_id, message)
-                )
+            if (
+                listener.active_eavesdrop_target_id == actor_id or listener.keen_hearing
+            ) and background_roll_fn is not None:
+                roll_val = background_roll_fn(listener)
                 score = max(score, roll_val + listener.roll_bonus)
 
-            if score >= stealth_dc + 5:
+            if score >= stealth_dc + full_margin:
                 deliveries.append(
                     WhisperDelivery(
                         recipient_id=listener.entity_id,

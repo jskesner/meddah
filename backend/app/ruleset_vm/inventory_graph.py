@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -728,6 +728,8 @@ def compute_active_auras(
 
 def compute_equipped_slots(
     graph: InventoryGraphState,
+    *,
+    slot_aliases: Mapping[str, Sequence[str]] | None = None,
 ) -> dict[str, dict[str, ScalarValue]]:
     """Build read-only equipped slot stat map exposed to formulas as @self.equipped.<slot>."""
 
@@ -751,16 +753,27 @@ def compute_equipped_slots(
         if item is None:
             continue
         payload = _slot_payload(item)
-        if item.wearable and item.wearable.covered_locations:
-            slots[item.wearable.covered_locations[0]] = payload
-        if (item.wearable and item.wearable.mitigation_value > 0) or ("armor" in item.tags):
-            slots["worn_armor"] = payload
+        if item.wearable is not None:
+            if item.wearable.layer_id:
+                slots[item.wearable.layer_id] = payload
+            for loc in item.wearable.covered_locations:
+                if loc:
+                    slots[loc] = payload
+
+    if slot_aliases:
+        for alias, sources in sorted(slot_aliases.items()):
+            for src in sources:
+                if src in slots:
+                    slots[alias] = slots[src]
+                    break
     return slots
 
 
 def sync_inventory_auras_to_entity(
     entity: EntityState,
     graph: InventoryGraphState,
+    *,
+    slot_aliases: Mapping[str, Sequence[str]] | None = None,
 ) -> EntityState:
     """Return updated EntityState carrying active item passive auras, stats & granted actions."""
     aura_mods, granted = compute_active_auras(graph)
@@ -768,7 +781,7 @@ def sync_inventory_auras_to_entity(
         update={
             "aura_modifiers": aura_mods,
             "granted_actions": granted,
-            "equipped_slots": compute_equipped_slots(graph),
+            "equipped_slots": compute_equipped_slots(graph, slot_aliases=slot_aliases),
         }
     )
 

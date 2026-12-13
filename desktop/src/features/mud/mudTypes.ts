@@ -1,6 +1,6 @@
 export type MudChannelFilter = "all" | "ic" | "combat" | "comms" | "ooc" | "bookmarks";
 export type MudEntryChannel = "ic" | "combat" | "comms" | "ooc";
-export type CommsChannelId = "say" | "whisper" | "party_tac" | "telepathy" | "ooc";
+export type CommsChannelId = string;
 
 export interface MudLogEntry {
   id: string;

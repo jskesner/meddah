@@ -22,6 +22,8 @@ from app.ruleset_vm.blocks import (
 )
 from app.ruleset_vm.flow_controller import FlowState, create_initial_flow
 from app.ruleset_vm.inventory_graph import (
+    DEFAULT_BODY_LOCATIONS,
+    DEFAULT_WEARABLE_LAYERS,
     InventoryGraphState,
     ProvenanceState,
     apply_outfit_preset,
@@ -974,7 +976,17 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
 
         next_invs = dict(state.entity_inventories)
         src_inv = next_invs[from_id]
-        dst_inv = next_invs.get(to_id, InventoryGraphState())
+        inv_cfg = ruleset.inventory_config
+        default_dst = (
+            InventoryGraphState(
+                attachment_nodes=inv_cfg.attachment_nodes or InventoryGraphState().attachment_nodes,
+                layer_order=inv_cfg.layer_order or DEFAULT_WEARABLE_LAYERS,
+                body_locations=inv_cfg.body_locations or DEFAULT_BODY_LOCATIONS,
+            )
+            if inv_cfg is not None
+            else InventoryGraphState()
+        )
+        dst_inv = next_invs.get(to_id, default_dst)
         to_ent = state.entities.get(to_id)
         target_ctx = (
             {"@self": compute_entity_view(ruleset, to_ent).to_eval_context()}
@@ -1124,8 +1136,15 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
         next_invs[entity_id] = next_inv
         updated_entities = dict(state.entities)
         if entity_id in updated_entities:
+            slot_aliases = (
+                ruleset.inventory_config.slot_aliases
+                if ruleset.inventory_config is not None
+                else None
+            )
             updated_entities[entity_id] = sync_inventory_auras_to_entity(
-                updated_entities[entity_id], next_inv
+                updated_entities[entity_id],
+                next_inv,
+                slot_aliases=slot_aliases,
             )
         return state.model_copy(
             update={

@@ -156,6 +156,7 @@ class SpeakerAcousticState(BaseModel):
     dimension_phase: str = "material"
     conditions: tuple[str, ...] = ()
     capability_tags: tuple[str, ...] = ()
+    blocked_capabilities: tuple[Literal["vocal", "somatic", "mental"], ...] = ()
     room_environment_tags: tuple[str, ...] = ()
     external_pa_enabled: bool = False
     voice_modulator: VoiceModulatorProfile = Field(default_factory=VoiceModulatorProfile)
@@ -174,6 +175,7 @@ class ListenerAcousticState(BaseModel):
     z_stratum: int = 0
     conditions: tuple[str, ...] = ()
     capability_tags: tuple[str, ...] = ()
+    blocked_capabilities: tuple[Literal["vocal", "somatic", "mental"], ...] = ()
     room_environment_tags: tuple[str, ...] = ()
     tuned_channel: str | None = None
     has_receiver_prop: bool = False
@@ -274,6 +276,14 @@ def evaluate_speech_gating(
     else:
         req_vocal, req_somatic, req_mental = True, False, False
 
+    blocked_caps = set(speaker.blocked_capabilities)
+    if "vocal" in blocked_caps and req_vocal:
+        return False, "capability_blocked:vocal", None
+    if "somatic" in blocked_caps and req_somatic:
+        return False, "capability_blocked:somatic", None
+    if "mental" in blocked_caps and req_mental:
+        return False, "capability_blocked:mental", None
+
     if "unconscious" in conds or "mind_stunned" in conds:
         return False, "unconscious_or_mind_stunned", None
 
@@ -291,8 +301,8 @@ def evaluate_speech_gating(
         )
         return False, "vocal_condition_blocked", notice
 
-    if "magical_silence" in env and req_vocal:
-        return False, "magical_silence_blocks_acoustic_speech", None
+    if env & {"acoustic_silence", "silence_zone"} and req_vocal:
+        return False, "silence_zone_blocks_acoustic_speech", None
 
     if "vacuum" in env:
         if special_mode == "touch_helmet":
@@ -359,7 +369,7 @@ def resolve_diegetic_transmission(
     language: LanguageBlock | None = None,
     all_languages: Mapping[str, LanguageBlock] | None = None,
     cant_subtext: str | None = None,
-    d100_roll_fn: Callable[[], int] | None = None,
+    percent_roll_fn: Callable[[], int] | None = None,
     courier_dest_node: str | None = None,
     courier_hops: int = 1,
     attached_items: Sequence[str] = (),
@@ -400,8 +410,8 @@ def resolve_diegetic_transmission(
             if target_entity_id is None or lst.entity_id == target_entity_id
         )
         if cross_plane:
-            if d100_roll_fn is not None:
-                roll_val = d100_roll_fn()
+            if percent_roll_fn is not None:
+                roll_val = percent_roll_fn()
             else:
                 digest = hashlib.sha256(f"planar:{speaker.entity_id}:{plaintext}".encode()).digest()
                 roll_val = (int.from_bytes(digest[:2], "big") % 100) + 1
@@ -468,7 +478,8 @@ def resolve_diegetic_transmission(
 
     if (
         "vacuum" in speaker_env
-        or "magical_silence" in speaker_env
+        or "acoustic_silence" in speaker_env
+        or "silence_zone" in speaker_env
         or special_mode in {"touch_helmet", "sign"}
     ):
         external_audible = False

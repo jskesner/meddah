@@ -35,8 +35,8 @@ from app.cli.server_daemon import (
 from app.cli.starter_adventure import (
     bootstrap_adventure_state,
     bootstrap_entities_for_ruleset,
-    build_ashfall_rooms,
-    build_fallback_ashfall_adventure,
+    build_neutral_sandbox_adventure,
+    build_neutral_sandbox_rooms,
     load_adventure_for_ruleset,
 )
 
@@ -67,8 +67,8 @@ __all__ = [
     "WsMudClient",
     "bootstrap_adventure_state",
     "bootstrap_entities_for_ruleset",
-    "build_ashfall_rooms",
-    "build_fallback_ashfall_adventure",
+    "build_neutral_sandbox_adventure",
+    "build_neutral_sandbox_rooms",
     "build_parser",
     "dispatch_rpc_method",
     "install_systemd_service",

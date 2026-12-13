@@ -355,7 +355,7 @@ class HeadlessLibraryStore:
         self,
         campaign_id: str,
         name: str,
-        ruleset_id_or_path: str,
+        ruleset_id_or_path: str | None = None,
         *,
         scene_seed: str | None = None,
         description: str = "",
@@ -366,7 +366,14 @@ class HeadlessLibraryStore:
         if cdir.exists():
             raise ValueError(f"Campaign '{cid}' already exists.")
 
-        ruleset, ruleset_path = self.load_ruleset(ruleset_id_or_path)
+        resolved_rs = ruleset_id_or_path
+        if resolved_rs is None or not str(resolved_rs).strip():
+            available = self.list_rulesets()
+            if not available:
+                raise ValueError("No rulesets installed; import or specify a ruleset.")
+            resolved_rs = str(available[0]["path"])
+
+        ruleset, ruleset_path = self.load_ruleset(resolved_rs)
         existing_count = len(self.list_campaigns())
         meta = CampaignMetadata(
             campaign_id=cid,
@@ -645,7 +652,7 @@ class HeadlessLibraryStore:
             running=True,
             event_seq=eng.state.event_seq,
             elapsed_world_seconds=eng.state.elapsed_world_seconds,
-            current_room_id=eng.entity_rooms.get(eng.active_entity_id, "ashfall_courtyard"),
+            current_room_id=eng.entity_rooms.get(eng.active_entity_id, eng.adventure.start_room_id),
             manual_roll_mode=eng.manual_roll_mode,
             ai_provider=self.ai_provider,
             server_mode=self.server_mode,

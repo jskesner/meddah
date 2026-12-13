@@ -21,6 +21,7 @@ FORBIDDEN_UNIGRAMS: frozenset[str] = frozenset(
         "intelligence",
         "wisdom",
         "charisma",
+        "ashfall",
     }
 )
 
@@ -33,6 +34,16 @@ FORBIDDEN_BIGRAMS: frozenset[str] = frozenset(
         "character_class",
         "character_race",
         "character_level",
+        "crypt_warden",
+        "bone_sentinel",
+        "ward_shield",
+        "death_save",
+        "miss_hard",
+        "worn_armor",
+        "elder_cant",
+        "party_tac",
+        "magical_silence",
+        "d100_roll",
     }
 )
 
@@ -46,7 +57,9 @@ TARGET_SUBDIRS: tuple[str, ...] = (
     "ingestion",
     "agents",
     "vtt",
+    "cli",
 )
+DETERMINISM_EXEMPT_SUBDIRS: frozenset[str] = frozenset({"cli"})
 
 
 @dataclass(frozen=True)
@@ -121,10 +134,18 @@ def _line_has_marker(lines: list[str], lineno: int, marker: str) -> bool:
 class _AgnosticismVisitor(ast.NodeVisitor):
     """AST visitor detecting hardcoded game terms and non-deterministic primitives."""
 
-    def __init__(self, path: Path, lines: list[str], parents: dict[int, ast.AST]) -> None:
+    def __init__(
+        self,
+        path: Path,
+        lines: list[str],
+        parents: dict[int, ast.AST],
+        *,
+        check_determinism: bool = True,
+    ) -> None:
         self.path = path
         self.lines = lines
         self.parents = parents
+        self.check_determinism = check_determinism
         self.issues: list[LintIssue] = []
 
     def _record_term(self, text: str, lineno: int, context: str) -> None:
@@ -169,9 +190,13 @@ class _AgnosticismVisitor(ast.NodeVisitor):
 
     def visit_Attribute(self, node: ast.Attribute) -> None:
         self._record_term(node.attr, node.lineno, "attribute name")
-        if isinstance(node.value, ast.Name) and (
-            (node.value.id == "time" and node.attr == "time")
-            or (node.value.id == "datetime" and node.attr in {"now", "utcnow"})
+        if (
+            self.check_determinism
+            and isinstance(node.value, ast.Name)
+            and (
+                (node.value.id == "time" and node.attr == "time")
+                or (node.value.id == "datetime" and node.attr in {"now", "utcnow"})
+            )
         ):
             self._record_det(
                 node.lineno,
@@ -192,16 +217,21 @@ class _AgnosticismVisitor(ast.NodeVisitor):
             self._record_term(node.value, node.lineno, "string literal")
 
     def visit_Import(self, node: ast.Import) -> None:
-        for alias in node.names:
-            if alias.name == "random" or alias.name.startswith("random."):
-                self._record_det(
-                    node.lineno,
-                    "DET-001",
-                    "Forbidden 'random' module import; use named scene RNG streams instead",
-                )
+        if self.check_determinism:
+            for alias in node.names:
+                if alias.name == "random" or alias.name.startswith("random."):
+                    self._record_det(
+                        node.lineno,
+                        "DET-001",
+                        "Forbidden 'random' module import; use named scene RNG streams instead",
+                    )
 
     def visit_ImportFrom(self, node: ast.ImportFrom) -> None:
-        if node.module == "random" or (node.module and node.module.startswith("random.")):
+        if (
+            self.check_determinism
+            and node.module
+            and (node.module == "random" or node.module.startswith("random."))
+        ):
             self._record_det(
                 node.lineno,
                 "DET-001",
@@ -218,12 +248,17 @@ class _AgnosticismVisitor(ast.NodeVisitor):
         self.generic_visit(node)
 
 
-def scan_file(path: Path) -> list[LintIssue]:
+def scan_file(path: Path, *, check_determinism: bool = True) -> list[LintIssue]:
     """Parse and lint a single Python source file."""
     source = path.read_text(encoding="utf-8")
     tree = ast.parse(source, filename=str(path))
     parents = _annotate_parents(tree)
-    visitor = _AgnosticismVisitor(path, source.splitlines(), parents)
+    visitor = _AgnosticismVisitor(
+        path,
+        source.splitlines(),
+        parents,
+        check_determinism=check_determinism,
+    )
     visitor.visit(tree)
     return visitor.issues
 
@@ -247,7 +282,8 @@ def run_lint(target: Path) -> list[LintIssue]:
     """Run agnosticism and determinism checks against all files under target."""
     issues: list[LintIssue] = []
     for py_file in iter_target_files(target):
-        issues.extend(scan_file(py_file))
+        exempt_det = any(part in DETERMINISM_EXEMPT_SUBDIRS for part in py_file.parts)
+        issues.extend(scan_file(py_file, check_determinism=not exempt_det))
     return issues
 
 

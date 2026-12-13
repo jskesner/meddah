@@ -97,6 +97,7 @@ class RoomItemSpec(BaseModel):
     description: str = Field(min_length=1)
     room_id: str | None = None
     hidden: bool = False
+    concealable: bool = False
     dropped_by_npc_id: str | None = None
     use_text: str = ""
     use_pool_deltas: dict[str, int] = Field(default_factory=dict)

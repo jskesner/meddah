@@ -183,10 +183,12 @@ def dispatch_rpc_method(
     if method == "campaign.list":
         return [c.model_dump(mode="json") for c in store.list_campaigns()]
     if method == "campaign.create":
+        raw_rs = args.get("ruleset")
+        ruleset_arg = str(raw_rs) if isinstance(raw_rs, str) and raw_rs.strip() else None
         meta = store.create_campaign(
             str(args["campaign_id"]),
             str(args.get("name", args["campaign_id"])),
-            str(args["ruleset"]),
+            ruleset_arg,
             scene_seed=str(args["scene_seed"]) if args.get("scene_seed") else None,
             description=str(args.get("description", "")),
         )

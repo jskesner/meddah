@@ -21,20 +21,20 @@ const CHANNEL_TABS: readonly { id: MudChannelFilter; label: string }[] = [
   { id: "bookmarks", label: "Bookmarks" },
 ];
 
-const COMMS_CHANNELS: readonly { id: CommsChannelId; label: string }[] = [
+const DEFAULT_COMMS_CHANNELS: readonly { id: CommsChannelId; label: string }[] = [
   { id: "say", label: "Say (Room)" },
   { id: "whisper", label: "Whisper" },
-  { id: "party_tac", label: "#party-tac Radio" },
-  { id: "telepathy", label: "Telepathy" },
   { id: "ooc", label: "OOC (//)" },
 ];
 
-const LANGUAGES: readonly string[] = ["Common", "Elvish", "Dwarvish", "Thieves' Cant"];
+const DEFAULT_LANGUAGES: readonly string[] = ["Common"];
 
 export function MudTerminal({
   entries,
   hotbarSlots,
   timeSkip,
+  commsChannels,
+  languages,
   onSubmitCommand,
   onToggleBookmark,
   onVoteTimeSkip,
@@ -43,11 +43,16 @@ export function MudTerminal({
   entries: readonly MudLogEntry[];
   hotbarSlots: readonly HotbarSlot[];
   timeSkip: TimeSkipProposalState | null;
+  commsChannels?: readonly { id: CommsChannelId; label: string }[];
+  languages?: readonly string[];
   onSubmitCommand: (command: string, channel: CommsChannelId, language: string) => void;
   onToggleBookmark: (entryId: string) => void;
   onVoteTimeSkip: (vote: TimeSkipVote) => void;
   onScheduleConcurrent: (activity: string) => void;
 }) {
+  const activeChannels =
+    commsChannels && commsChannels.length > 0 ? commsChannels : DEFAULT_COMMS_CHANNELS;
+  const activeLanguages = languages && languages.length > 0 ? languages : DEFAULT_LANGUAGES;
   const { announce } = useAccessibility();
 
   const [channelFilter, setChannelFilter] = useState<MudChannelFilter>("all");
@@ -322,7 +327,7 @@ export function MudTerminal({
             value={commsChannel}
             onChange={(e) => setCommsChannel(e.target.value as CommsChannelId)}
           >
-            {COMMS_CHANNELS.map((ch) => (
+            {activeChannels.map((ch) => (
               <option key={ch.id} value={ch.id}>
                 {ch.label}
               </option>
@@ -333,7 +338,7 @@ export function MudTerminal({
         <div className="control-inline">
           <label htmlFor={langId}>Language</label>
           <select id={langId} value={language} onChange={(e) => setLanguage(e.target.value)}>
-            {LANGUAGES.map((lang) => (
+            {activeLanguages.map((lang) => (
               <option key={lang} value={lang}>
                 {lang}
               </option>

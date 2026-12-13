@@ -95,6 +95,7 @@ class OutcomeTier(BaseModel):
     tier_id: str = Field(min_length=1)
     label: str = Field(min_length=1)
     condition: str = Field(min_length=1)
+    outcome_kind: Literal["success", "partial", "failure", "neutral"] | None = None
     effects: tuple[EffectSpec, ...] = ()
 
 
@@ -152,6 +153,8 @@ class ConditionBlock(BaseModel):
     description: str = ""
     property_modifiers: dict[str, str] = Field(default_factory=dict)
     blocks_tags: tuple[str, ...] = ()
+    capability_blocks: tuple[Literal["vocal", "somatic", "mental"], ...] = ()
+    alert_message: str | None = None
     persistent_flag: bool = False
     default_duration_turns: int | None = Field(default=None, ge=1)
     visual_priority: int = 0
@@ -211,6 +214,7 @@ class RecoveryTierSpec(BaseModel):
     resets_pools_matching: tuple[str, ...] = ()
     clears_non_persistent_conditions: bool = False
     optional_action_id: str | None = None
+    is_default: bool = False
 
 
 class FlowConfig(BaseModel):
@@ -342,6 +346,17 @@ class CovertOpsConfigBlock(BaseModel):
         return tuple(pillars)
 
 
+class InventoryConfigBlock(BaseModel):
+    """Declarative ruleset inventory topology and formula slot-alias bindings."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    attachment_nodes: tuple[str, ...] = ()
+    layer_order: tuple[str, ...] = ()
+    body_locations: tuple[str, ...] = ()
+    slot_aliases: dict[str, tuple[str, ...]] = Field(default_factory=dict)
+
+
 class RulesetSchema(BaseModel):
     """Top-level declarative schema compiled from .rpgrules or authoring studios."""
 
@@ -359,6 +374,7 @@ class RulesetSchema(BaseModel):
     forms: dict[str, FormBlock] = Field(default_factory=dict)
     flow_config: FlowConfig = Field(default_factory=FlowConfig)
     covert_ops: CovertOpsConfigBlock | None = None
+    inventory_config: InventoryConfigBlock | None = None
 
     def content_hash(self) -> str:
         """Compute canonical SHA-256 digest of this ruleset schema."""

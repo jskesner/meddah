@@ -5,7 +5,7 @@
     "package_id": "grimdark_d100_investigative",
     "name": "Grimdark d100 Investigative (BRP ORC)",
     "version": "0.6.0",
-    "description": "Basic Roleplaying Universal Game Engine (ORC License) investigative horror ruleset using percentile roll-under with Critical/Special/Regular/Failure/Fumble tiers, HP/Major Wound thresholds, Sanity checks, and usage-driven skill improvement ticks.",
+    "description": "Basic Roleplaying Universal Game Engine (ORC License) investigative horror ruleset using percentile roll-under with Critical/Special/Regular/Failure/Fumble tiers, HP/Major Wound thresholds, Sanity checks, and usage-driven skill ticks.",
     "authors": [
       "Chaosium Inc. (BRP ORC SRD)",
       "Meddah Ingestion Pipeline"
@@ -349,6 +349,7 @@
           "tier_id": "critical",
           "label": "Critical Success (<= 5%)",
           "condition": "@roll.total <= max(1, floor(@roll.target / 20))",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -363,6 +364,7 @@
           "tier_id": "special",
           "label": "Special Success (<= 20%)",
           "condition": "@roll.total <= max(1, floor(@roll.target / 5))",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -377,6 +379,7 @@
           "tier_id": "regular",
           "label": "Regular Success",
           "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -391,6 +394,7 @@
           "tier_id": "fumble",
           "label": "Fumble (96-100)",
           "condition": "@roll.total >= 96",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "modify_pool",
@@ -405,6 +409,7 @@
           "tier_id": "failure",
           "label": "Failure",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -438,6 +443,7 @@
           "tier_id": "composed",
           "label": "Saved vs Horror",
           "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -452,6 +458,7 @@
           "tier_id": "fumble",
           "label": "Panic / Fumble (96-100)",
           "condition": "@roll.total >= 96",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "modify_pool",
@@ -473,6 +480,7 @@
           "tier_id": "shock",
           "label": "Sanity Lost",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": [
             {
               "kind": "modify_pool",
@@ -514,6 +522,7 @@
           "tier_id": "critical",
           "label": "Critical Hit",
           "condition": "@roll.total <= max(1, floor(@roll.target / 20))",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -528,6 +537,7 @@
           "tier_id": "hit",
           "label": "Hit",
           "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -542,6 +552,7 @@
           "tier_id": "miss",
           "label": "Miss",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -575,6 +586,7 @@
           "tier_id": "special",
           "label": "Impale / Special Shot",
           "condition": "@roll.total <= max(1, floor(@roll.target / 5))",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -589,6 +601,7 @@
           "tier_id": "hit",
           "label": "Shot Lands",
           "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -603,6 +616,7 @@
           "tier_id": "miss",
           "label": "Miss",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -636,6 +650,7 @@
           "tier_id": "success",
           "label": "Treated Wound (+1d3 HP)",
           "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "modify_pool",
@@ -650,6 +665,7 @@
           "tier_id": "fail",
           "label": "Treatment Failed",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -683,6 +699,7 @@
           "tier_id": "success",
           "label": "Lore Deciphered",
           "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
           "effects": [
             {
               "kind": "advance_clock",
@@ -697,6 +714,7 @@
           "tier_id": "fail",
           "label": "Obscured Reference",
           "condition": "true",
+          "outcome_kind": "failure",
           "effects": []
         }
       ]
@@ -711,6 +729,7 @@
         "spot_hidden": "-10"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "default_duration_turns": 2,
       "visual_priority": 0
@@ -723,6 +742,7 @@
       "blocks_tags": [
         "strenuous"
       ],
+      "capability_blocks": [],
       "persistent_flag": true,
       "visual_priority": 0
     },
@@ -735,6 +755,12 @@
         "action",
         "reaction"
       ],
+      "capability_blocks": [
+        "vocal",
+        "somatic",
+        "mental"
+      ],
+      "alert_message": "CRITICAL: You are unconscious! Seek medical aid or first aid.",
       "persistent_flag": false,
       "visual_priority": 0
     },
@@ -746,6 +772,7 @@
         "library_use": "-15"
       },
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": false,
       "default_duration_turns": 3,
       "visual_priority": 0
@@ -756,6 +783,7 @@
       "description": "Long-term mental fracture requiring extended treatment.",
       "property_modifiers": {},
       "blocks_tags": [],
+      "capability_blocks": [],
       "persistent_flag": true,
       "visual_priority": 0
     }
@@ -946,7 +974,8 @@
         "resets_pools_matching": [
           "short_rest"
         ],
-        "clears_non_persistent_conditions": false
+        "clears_non_persistent_conditions": false,
+        "is_default": true
       },
       "long_rest": {
         "tier_id": "long_rest",
@@ -956,8 +985,20 @@
           "short_rest",
           "long_rest"
         ],
-        "clears_non_persistent_conditions": true
+        "clears_non_persistent_conditions": true,
+        "is_default": false
       }
+    }
+  },
+  "inventory_config": {
+    "attachment_nodes": [],
+    "layer_order": [],
+    "body_locations": [],
+    "slot_aliases": {
+      "worn_armor": [
+        "protective_armor",
+        "torso"
+      ]
     }
   }
 }

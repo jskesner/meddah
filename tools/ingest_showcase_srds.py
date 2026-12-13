@@ -129,7 +129,13 @@ def _decode_json_records(payload: bytes) -> list[dict[str, object]]:
 
 def _build_classic_d20_package(
     fetched: Mapping[str, Mapping[str, Any]],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[CompendiumEntry], dict[str, Any]]:
+) -> tuple[
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+    list[CompendiumEntry],
+    dict[str, Any],
+]:
     """Compile SRD 5.1 (CC-BY-4.0) JSON catalogs into classic_d20_fantasy package."""
     ability_recs = _decode_json_records(fetched["srd51:5e-SRD-Ability-Scores.json"]["body"])
     class_recs = _decode_json_records(fetched["srd51:5e-SRD-Classes.json"]["body"])
@@ -289,13 +295,21 @@ def _build_classic_d20_package(
     ):
         if cid in cond_desc_by_id:
             mods, blocked = srd_condition_mods.get(cid, ({}, ()))
-            conditions_map[cid] = {
+            cap_blocks: list[str] = []
+            if cid == "unconscious":
+                cap_blocks = ["vocal", "somatic", "mental"]
+            elif cid == "paralyzed":
+                cap_blocks = ["vocal", "somatic"]
+            entry: dict[str, Any] = {
                 "condition_id": cid,
                 "label": cid.replace("_", " ").title(),
                 "description": cond_desc_by_id[cid],
                 "property_modifiers": mods,
                 "blocks_tags": list(blocked),
             }
+            if cap_blocks:
+                entry["capability_blocks"] = cap_blocks
+            conditions_map[cid] = entry
 
     conditions_map.update(
         {
@@ -313,6 +327,8 @@ def _build_classic_d20_package(
                     "Dropped to 0 hit points; requires death saving throws or stabilization."
                 ),
                 "blocks_tags": ["action", "reaction"],
+                "capability_blocks": ["vocal", "somatic", "mental"],
+                "alert_message": "CRITICAL: You are dying! Use 'use death_save' or seek aid.",
                 "persistent_flag": True,
             },
             "stabilized": {
@@ -349,7 +365,10 @@ def _build_classic_d20_package(
                 "proficiency, equipped weapon damage formulas, Armor Class, spell save DC, "
                 "death saving throws, and short/long rest recovery."
             ),
-            "authors": ["Wizards of the Coast LLC (SRD 5.1)", "Meddah Ingestion Pipeline"],
+            "authors": [
+                "Wizards of the Coast LLC (SRD 5.1)",
+                "Meddah Ingestion Pipeline",
+            ],
             "license": "CC-BY-4.0",
         },
         "declared_primitives": [
@@ -622,6 +641,7 @@ def _build_classic_d20_package(
                         "tier_id": "crit",
                         "label": "Critical Hit (Natural 20)",
                         "condition": "@roll.raw_max >= 20",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -640,6 +660,7 @@ def _build_classic_d20_package(
                         "tier_id": "hit",
                         "label": "Hit",
                         "condition": "@roll.total >= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -657,6 +678,7 @@ def _build_classic_d20_package(
                         "tier_id": "miss",
                         "label": "Miss",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -672,6 +694,7 @@ def _build_classic_d20_package(
                         "tier_id": "crit",
                         "label": "Critical Hit (Natural 20)",
                         "condition": "@roll.raw_max >= 20",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -690,6 +713,7 @@ def _build_classic_d20_package(
                         "tier_id": "hit",
                         "label": "Hit",
                         "condition": "@roll.total >= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -707,6 +731,7 @@ def _build_classic_d20_package(
                         "tier_id": "miss",
                         "label": "Miss",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -722,12 +747,14 @@ def _build_classic_d20_package(
                         "tier_id": "resisted",
                         "label": "Save Succeeded",
                         "condition": "@roll.total >= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [],
                     },
                     {
                         "tier_id": "save_fail",
                         "label": "Save Failed",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -750,12 +777,14 @@ def _build_classic_d20_package(
                         "tier_id": "success",
                         "label": "Check Succeeded",
                         "condition": "@roll.total >= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [],
                     },
                     {
                         "tier_id": "fail",
                         "label": "Check Failed",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -771,6 +800,7 @@ def _build_classic_d20_package(
                         "tier_id": "stabilized",
                         "label": "Stabilized",
                         "condition": "@roll.total >= 10",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "remove_condition",
@@ -789,6 +819,7 @@ def _build_classic_d20_package(
                         "tier_id": "still_dying",
                         "label": "No Improvement",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -804,6 +835,7 @@ def _build_classic_d20_package(
                         "tier_id": "nat_20",
                         "label": "Natural 20 (Regain 1 HP)",
                         "condition": "@roll.raw_max >= 20",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -834,6 +866,7 @@ def _build_classic_d20_package(
                         "tier_id": "nat_1",
                         "label": "Natural 1 (2 Failures)",
                         "condition": "@roll.raw_min <= 1",
+                        "outcome_kind": "failure",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -847,6 +880,7 @@ def _build_classic_d20_package(
                         "tier_id": "success",
                         "label": "Death Save Success (10+)",
                         "condition": "@roll.total >= 10",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -860,6 +894,7 @@ def _build_classic_d20_package(
                         "tier_id": "failure",
                         "label": "Death Save Failure (<10)",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1006,15 +1041,31 @@ def _build_classic_d20_package(
                 "requires": "@self.pools.spell_slots_1 > 0",
                 "pool_costs": {"spell_slots_1": "1"},
                 "default_effects": [
-                    {"kind": "remove_condition", "target_scope": "self", "target_key": "blinded"},
-                    {"kind": "remove_condition", "target_scope": "self", "target_key": "paralyzed"},
-                    {"kind": "remove_condition", "target_scope": "self", "target_key": "poisoned"},
+                    {
+                        "kind": "remove_condition",
+                        "target_scope": "self",
+                        "target_key": "blinded",
+                    },
+                    {
+                        "kind": "remove_condition",
+                        "target_scope": "self",
+                        "target_key": "paralyzed",
+                    },
+                    {
+                        "kind": "remove_condition",
+                        "target_scope": "self",
+                        "target_key": "poisoned",
+                    },
                     {
                         "kind": "remove_condition",
                         "target_scope": "self",
                         "target_key": "frightened",
                     },
-                    {"kind": "remove_condition", "target_scope": "self", "target_key": "stunned"},
+                    {
+                        "kind": "remove_condition",
+                        "target_scope": "self",
+                        "target_key": "stunned",
+                    },
                     {
                         "kind": "remove_condition",
                         "target_scope": "self",
@@ -1077,6 +1128,7 @@ def _build_classic_d20_package(
                     "duration_seconds": 3600,
                     "resets_pools_matching": ["short_rest"],
                     "clears_non_persistent_conditions": False,
+                    "is_default": True,
                 },
                 "long_rest": {
                     "tier_id": "long_rest",
@@ -1086,6 +1138,9 @@ def _build_classic_d20_package(
                     "clears_non_persistent_conditions": True,
                 },
             },
+        },
+        "inventory_config": {
+            "slot_aliases": {"worn_armor": ["protective_armor", "torso"]},
         },
     }
 
@@ -1177,7 +1232,12 @@ def _build_classic_d20_package(
         class_options.append(opt)
 
     creation_data: dict[str, Any] = {
-        "starting_pools": {"hp": 12, "hit_dice": 1, "spell_slots_1": 2, "second_wind_uses": 1},
+        "starting_pools": {
+            "hp": 12,
+            "hit_dice": 1,
+            "spell_slots_1": 2,
+            "second_wind_uses": 1,
+        },
         "steps": [
             {
                 "kind": "point_buy_pool",
@@ -1336,7 +1396,13 @@ def _normalize_bold_headings_markdown(raw_text: str) -> str:
 
 def _build_grimdark_d100_package(
     fetched: Mapping[str, Mapping[str, Any]],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[CompendiumEntry], dict[str, Any]]:
+) -> tuple[
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+    list[CompendiumEntry],
+    dict[str, Any],
+]:
     """Compile Basic Roleplaying UGE ORC SRD into grimdark_d100_investigative package."""
     brp_bytes = fetched["brp_orc:md"]["body"]
     brp_text = _normalize_bold_headings_markdown(brp_bytes.decode("utf-8", errors="replace"))
@@ -1683,6 +1749,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "critical",
                         "label": "Critical Success (<= 5%)",
                         "condition": "@roll.total <= max(1, floor(@roll.target / 20))",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "advance_clock",
@@ -1696,6 +1763,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "special",
                         "label": "Special Success (<= 20%)",
                         "condition": "@roll.total <= max(1, floor(@roll.target / 5))",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "advance_clock",
@@ -1709,6 +1777,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "regular",
                         "label": "Regular Success",
                         "condition": "@roll.total <= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "advance_clock",
@@ -1722,6 +1791,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "fumble",
                         "label": "Fumble (96-100)",
                         "condition": "@roll.total >= 96",
+                        "outcome_kind": "failure",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1735,6 +1805,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "failure",
                         "label": "Failure",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -1750,6 +1821,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "composed",
                         "label": "Saved vs Horror",
                         "condition": "@roll.total <= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1763,6 +1835,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "fumble",
                         "label": "Panic / Fumble (96-100)",
                         "condition": "@roll.total >= 96",
+                        "outcome_kind": "failure",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1782,6 +1855,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "shock",
                         "label": "Sanity Lost",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1804,6 +1878,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "critical",
                         "label": "Critical Hit",
                         "condition": "@roll.total <= max(1, floor(@roll.target / 20))",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1821,6 +1896,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "hit",
                         "label": "Hit",
                         "condition": "@roll.total <= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1838,6 +1914,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "miss",
                         "label": "Miss",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -1853,6 +1930,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "special",
                         "label": "Impale / Special Shot",
                         "condition": "@roll.total <= max(1, floor(@roll.target / 5))",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1870,6 +1948,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "hit",
                         "label": "Shot Lands",
                         "condition": "@roll.total <= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1887,6 +1966,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "miss",
                         "label": "Miss",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -1902,6 +1982,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "success",
                         "label": "Treated Wound (+1d3 HP)",
                         "condition": "@roll.total <= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "modify_pool",
@@ -1915,6 +1996,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "fail",
                         "label": "Treatment Failed",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -1930,6 +2012,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "success",
                         "label": "Lore Deciphered",
                         "condition": "@roll.total <= @roll.target",
+                        "outcome_kind": "success",
                         "effects": [
                             {
                                 "kind": "advance_clock",
@@ -1943,6 +2026,7 @@ def _build_grimdark_d100_package(
                         "tier_id": "fail",
                         "label": "Obscured Reference",
                         "condition": "true",
+                        "outcome_kind": "failure",
                         "effects": [],
                     },
                 ],
@@ -1968,6 +2052,8 @@ def _build_grimdark_d100_package(
                 "label": "Unconscious",
                 "description": "Incapacitated at 0-2 HP or critical shock.",
                 "blocks_tags": ["action", "reaction"],
+                "capability_blocks": ["vocal", "somatic", "mental"],
+                "alert_message": "CRITICAL: You are unconscious! Seek medical aid or first aid.",
             },
             "temporary_insanity": {
                 "condition_id": "temporary_insanity",
@@ -2102,6 +2188,7 @@ def _build_grimdark_d100_package(
                     "duration_seconds": 3600,
                     "resets_pools_matching": ["short_rest"],
                     "clears_non_persistent_conditions": False,
+                    "is_default": True,
                 },
                 "long_rest": {
                     "tier_id": "long_rest",
@@ -2111,6 +2198,9 @@ def _build_grimdark_d100_package(
                     "clears_non_persistent_conditions": True,
                 },
             },
+        },
+        "inventory_config": {
+            "slot_aliases": {"worn_armor": ["protective_armor", "torso"]},
         },
     }
 
@@ -2135,19 +2225,31 @@ def _build_grimdark_d100_package(
                     {
                         "option_id": "private_investigator",
                         "label": "Private Investigator",
-                        "property_bonuses": {"spot_hidden": 15, "firearms": 15, "listen": 10},
+                        "property_bonuses": {
+                            "spot_hidden": 15,
+                            "firearms": 15,
+                            "listen": 10,
+                        },
                         "granted_tags": ["profession:private_investigator"],
                     },
                     {
                         "option_id": "antiquarian",
                         "label": "Antiquarian",
-                        "property_bonuses": {"library_use": 20, "occult": 15, "spot_hidden": 10},
+                        "property_bonuses": {
+                            "library_use": 20,
+                            "occult": 15,
+                            "spot_hidden": 10,
+                        },
                         "granted_tags": ["profession:antiquarian"],
                     },
                     {
                         "option_id": "doctor",
                         "label": "Physician / Surgeon",
-                        "property_bonuses": {"first_aid": 30, "library_use": 15, "persuade": 10},
+                        "property_bonuses": {
+                            "first_aid": 30,
+                            "library_use": 15,
+                            "persuade": 10,
+                        },
                         "granted_tags": ["profession:doctor"],
                     },
                     {
@@ -2171,7 +2273,11 @@ def _build_grimdark_d100_package(
                     {
                         "option_id": "journalist",
                         "label": "Investigative Journalist",
-                        "property_bonuses": {"persuade": 20, "listen": 15, "library_use": 15},
+                        "property_bonuses": {
+                            "persuade": 20,
+                            "listen": 15,
+                            "library_use": 15,
+                        },
                         "granted_tags": ["profession:journalist"],
                     },
                 ],
@@ -2209,7 +2315,13 @@ def _build_grimdark_d100_package(
 
 def _build_narrative_2d6_package(
     fetched: Mapping[str, Mapping[str, Any]],
-) -> tuple[dict[str, Any], dict[str, Any], dict[str, Any], list[CompendiumEntry], dict[str, Any]]:
+) -> tuple[
+    dict[str, Any],
+    dict[str, Any],
+    dict[str, Any],
+    list[CompendiumEntry],
+    dict[str, Any],
+]:
     """Compile Blades in the Dark SRD (CC-BY-3.0) into narrative_2d6_clocks package."""
     bitd_bytes = fetched["bitd_srd:md"]["body"]
     bitd_text = bitd_bytes.decode("utf-8", errors="replace")
@@ -2256,6 +2368,7 @@ def _build_narrative_2d6_package(
                     "tier_id": "crit",
                     "label": "Critical (Double 6s)",
                     "condition": "@roll.hits >= 2",
+                    "outcome_kind": "success",
                     "effects": [
                         {
                             "kind": "advance_clock",
@@ -2269,6 +2382,7 @@ def _build_narrative_2d6_package(
                     "tier_id": "full_success",
                     "label": "Full Success (6)",
                     "condition": "@roll.kept_max >= 6",
+                    "outcome_kind": "success",
                     "effects": [
                         {
                             "kind": "advance_clock",
@@ -2282,6 +2396,7 @@ def _build_narrative_2d6_package(
                     "tier_id": "mixed_success",
                     "label": "Partial Success (4-5)",
                     "condition": "@roll.kept_max >= 4",
+                    "outcome_kind": "partial",
                     "effects": [
                         {
                             "kind": "advance_clock",
@@ -2301,6 +2416,7 @@ def _build_narrative_2d6_package(
                     "tier_id": "miss_hard_move",
                     "label": "Bad Outcome (1-3)",
                     "condition": "true",
+                    "outcome_kind": "failure",
                     "effects": [
                         {
                             "kind": "advance_clock",
@@ -2519,6 +2635,9 @@ def _build_narrative_2d6_package(
                 "label": "Level 3 Harm (Incapacitated)",
                 "description": "Need help to act; push yourself or receive aid.",
                 "blocks_tags": ["strenuous"],
+                "alert_message": (
+                    "CRITICAL: Level 3 Harm (Incapacitated)! Push yourself or receive aid to act."
+                ),
                 "persistent_flag": True,
             },
             "traumatized": {
@@ -2694,6 +2813,7 @@ def _build_narrative_2d6_package(
                     "duration_seconds": 3600,
                     "resets_pools_matching": ["downtime"],
                     "clears_non_persistent_conditions": False,
+                    "is_default": True,
                 },
                 "score_reset": {
                     "tier_id": "score_reset",
@@ -2707,7 +2827,13 @@ def _build_narrative_2d6_package(
     }
 
     creation_data: dict[str, Any] = {
-        "starting_pools": {"stress": 0, "trauma": 0, "armor_uses": 1, "coin": 2, "playbook_xp": 0},
+        "starting_pools": {
+            "stress": 0,
+            "trauma": 0,
+            "armor_uses": 1,
+            "coin": 2,
+            "playbook_xp": 0,
+        },
         "steps": [
             {
                 "kind": "package_pick",

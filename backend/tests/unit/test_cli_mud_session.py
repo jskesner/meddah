@@ -39,16 +39,17 @@ def test_mud_navigation_multi_floor_sheet_override_and_manual_roll() -> None:
     """MUD handles Z0<->Z-1 navigation, direct SHEET_OVERRIDE, and manual-roll toggle."""
     engine = _make_covert_and_forms_engine()
 
-    # Initial Courtyard Z0 -> Down to Sunken Vestibule Z-1 -> North to Ossuary Nave
+    # Initial Sandbox Origin Z0 -> Down to Sandbox Lower Chamber Z-1 -> Up -> Down
     look_res = engine.execute_command("look")
-    assert any("Ashfall Courtyard [Z0]" in ln for ln in look_res.output_lines)
+    assert any("Sandbox Origin [Z0]" in ln for ln in look_res.output_lines)
 
     down_res = engine.execute_command("d")
-    assert down_res.current_room_id == "sunken_vestibule"
+    assert down_res.current_room_id == "sandbox_lower"
     assert any("Z0 -> Z-1" in ln for ln in down_res.output_lines)
 
-    north_res = engine.execute_command("north")
-    assert north_res.current_room_id == "ossuary_nave"
+    up_res = engine.execute_command("up")
+    assert up_res.current_room_id == "sandbox_origin"
+    engine.execute_command("d")
 
     # Direct SHEET_OVERRIDE property, pool, condition & tag edits
     prop_res = engine.execute_command("sheet set prop might 6 Heroic surge")
@@ -74,7 +75,7 @@ def test_mud_navigation_multi_floor_sheet_override_and_manual_roll() -> None:
     assert engine.manual_roll_mode is True
     assert on_res.error is None
 
-    paused = engine.execute_command("use strike npc_bone_sentinel")
+    paused = engine.execute_command("use strike npc_sparring_dummy")
     assert paused.pending_manual_roll is not None
     assert paused.pending_manual_roll["action_id"] == "strike"
 
@@ -102,16 +103,16 @@ def test_mud_forms_covert_disguise_slots_and_time_skip_voting() -> None:
     assert frevert.error is None
     assert engine.state.entities["pc_lead"].active_form is None
 
-    # Move down to Crypt Warden (Z-1) for Stealth & Theft
+    # Move down to Sparring Construct (Z-1) for Stealth & Theft
     engine.execute_command("d")
-    hide_res = engine.execute_command("hide npc_crypt_warden")
+    hide_res = engine.execute_command("hide npc_sparring_dummy")
     assert hide_res.error is None
-    assert engine.state.awareness_map["npc_crypt_warden"]["pc_lead"] == "unaware"
+    assert engine.state.awareness_map["npc_sparring_dummy"]["pc_lead"] == "unaware"
 
-    steal_res = engine.execute_command("steal crypt_vault_key from npc_crypt_warden")
+    steal_res = engine.execute_command("steal sandbox_token from npc_sparring_dummy")
     assert steal_res.error is None
     inv_res = engine.execute_command("inv")
-    assert any("crypt_vault_key" in ln for ln in inv_res.output_lines)
+    assert any("sandbox_token" in ln for ln in inv_res.output_lines)
     assert any("stolen" in ln for ln in inv_res.output_lines)
 
     # Disguise preset save + timed don via synchronized TimeSkipProposal + vote
