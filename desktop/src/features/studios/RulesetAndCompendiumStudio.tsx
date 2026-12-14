@@ -1,12 +1,20 @@
 import { useEffect, useId, useState } from "react";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
 import type { RulesetSummary, SessionSnapshot } from "../../services/types.ts";
+import { RulesetCoDesignerDrawer } from "./RulesetCoDesignerDrawer.tsx";
+import { RulesetIdeToolsPanel } from "./RulesetIdeToolsPanel.tsx";
+import {
+  type DiscoveryCandidateItem,
+  type UrlJobCaptchaState,
+  UrlSubpageAndCaptchaModal,
+} from "./UrlSubpageAndCaptchaModal.tsx";
 
 const RULESET_SUBTABS = [
   { id: "ruleset", label: "Visual Ruleset & Formula Sandbox" },
   { id: "ingestion", label: "Document & URL Ingestion" },
   { id: "wizard", label: "System Wizard" },
   { id: "compendium", label: "Compendium Catalog Studio" },
+  { id: "ide_tools", label: "IDE Tools, Graph & Sheet Layout" },
   { id: "commands", label: "Custom Command & Emote Studio" },
 ] as const;
 
@@ -112,11 +120,21 @@ export function RulesetAndCompendiumStudio({
   const [ingestText, setIngestText] = useState(
     "# Core Resolution\nRoll 2d6 + attribute against difficulty 7.\n\n| Attribute | Base |\n|---|---|\n| Resolve | 2 |\n| Agility | 1 |\n",
   );
+  const [ingestBase64, setIngestBase64] = useState<string | null>(null);
   const [ingestUrl, setIngestUrl] = useState("");
   const [ingestPackageId, setIngestPackageId] = useState("custom_ingested_rules");
   const [ingestTargetRuleset, setIngestTargetRuleset] = useState("");
   const [stagingJob, setStagingJob] = useState<LiveStagingJob | null>(null);
   const [workbenchPreviewMsg, setWorkbenchPreviewMsg] = useState<string | null>(null);
+  const [discoveredCandidates, setDiscoveredCandidates] = useState<DiscoveryCandidateItem[]>([]);
+  const [pausedUrlJob, setPausedUrlJob] = useState<UrlJobCaptchaState | null>(null);
+  const [editingPropId, setEditingPropId] = useState<string | null>(null);
+  const [editingPropJson, setEditingPropJson] = useState("{}");
+  const [coDesignerOpen, setCoDesignerOpen] = useState(false);
+  const [spreadsheetMode, setSpreadsheetMode] = useState(false);
+  const [batchCompendiumText, setBatchCompendiumText] = useState("");
+  const [jitCompileOutput, setJitCompileOutput] = useState<string | null>(null);
+  const [structuredSlotTag, setStructuredSlotTag] = useState("");
 
   // System Wizard state
   const [wizPkgId, setWizPkgId] = useState("wizard_custom_rules");
@@ -229,6 +247,9 @@ export function RulesetAndCompendiumStudio({
   const cmdScopeId = useId();
   const emoteVerbId = useId();
   const emoteValenceId = useId();
+  const batchCompId = useId();
+  const editBlockJsonId = useId();
+  const structFieldId = useId();
 
   function applyLoadedRuleset(data: Record<string, unknown>) {
     const rs = (data.ruleset ?? null) as Record<string, unknown> | null;
@@ -501,7 +522,7 @@ export function RulesetAndCompendiumStudio({
     setNewStatName("");
   }
 
-  async function handleStartIngestion() {
+  async function handleStartIngestion(selectedUrls?: string[]) {
     if (!onLibraryRpc) return;
     setStudioError(null);
     setWorkbenchPreviewMsg(null);
@@ -515,14 +536,26 @@ export function RulesetAndCompendiumStudio({
         ingestSourceMode === "url"
           ? ((await onLibraryRpc("ruleset.ingest_url", {
               url: ingestUrl.trim(),
+              selected_urls: selectedUrls && selectedUrls.length > 0 ? selectedUrls : undefined,
               ...common,
-            })) as { job?: LiveStagingJob })
+            })) as {
+              job?: LiveStagingJob & UrlJobCaptchaState;
+              paused_captcha?: boolean;
+            })
           : ((await onLibraryRpc("ruleset.ingest_document", {
               filename: ingestFilename.trim() || "uploaded.md",
-              content_text: ingestText,
+              content_text: ingestBase64 ? undefined : ingestText,
+              content_base64: ingestBase64 ?? undefined,
               ...common,
-            })) as { job?: LiveStagingJob });
+            })) as { job?: LiveStagingJob; paused_captcha?: boolean });
+      if (res.paused_captcha && res.job) {
+        setPausedUrlJob(res.job as UrlJobCaptchaState);
+        setStatusNote("URL fetch paused by anti-bot challenge; choose a recovery option.");
+        return;
+      }
       if (res.job) {
+        setPausedUrlJob(null);
+        setDiscoveredCandidates([]);
         setStagingJob(res.job);
         setStatusNote(
           `Staged ${res.job.proposals.length} proposal(s) across ${res.job.probe_results.length} semantic probes.`,
@@ -533,7 +566,25 @@ export function RulesetAndCompendiumStudio({
     }
   }
 
-  async function handleReviewProposal(proposalId: string, decision: "accepted" | "skipped") {
+  async function handleDiscoverUrl() {
+    if (!onLibraryRpc || !ingestUrl.trim()) return;
+    setStudioError(null);
+    try {
+      const res = (await onLibraryRpc("ruleset.discover_url", {
+        url: ingestUrl.trim(),
+      })) as { candidates?: DiscoveryCandidateItem[] };
+      setDiscoveredCandidates(res.candidates ?? []);
+      setStatusNote(`Discovered ${(res.candidates ?? []).length} same-origin SRD sub-page(s).`);
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleReviewProposal(
+    proposalId: string,
+    decision: "accepted" | "merged" | "edited" | "skipped",
+    editedPayload?: Record<string, unknown>,
+  ) {
     if (!onLibraryRpc || !stagingJob) return;
     setStudioError(null);
     try {
@@ -541,8 +592,55 @@ export function RulesetAndCompendiumStudio({
         job_id: stagingJob.job_id,
         proposal_id: proposalId,
         decision,
+        edited_payload: editedPayload,
       })) as { job?: LiveStagingJob };
       if (res.job) setStagingJob(res.job);
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleConfirmProbeAbsence(domainId: string) {
+    if (!onLibraryRpc || !stagingJob) return;
+    setStudioError(null);
+    try {
+      const res = (await onLibraryRpc("ruleset.workbench_confirm_absence", {
+        job_id: stagingJob.job_id,
+        domain_id: domainId,
+      })) as { job?: LiveStagingJob };
+      if (res.job) setStagingJob(res.job);
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleRunTierBProbes() {
+    if (!onLibraryRpc || !stagingJob) return;
+    setStudioError(null);
+    try {
+      const res = (await onLibraryRpc("ruleset.workbench_run_tier_b_probes", {
+        job_id: stagingJob.job_id,
+      })) as { job?: LiveStagingJob };
+      if (res.job) {
+        setStagingJob(res.job);
+        setStatusNote(`Updated ${res.job.probe_results.length} Tier-B/A probes.`);
+      }
+    } catch (err) {
+      setStudioError(err instanceof Error ? err.message : String(err));
+    }
+  }
+
+  async function handleHotReloadCampaign() {
+    if (!onLibraryRpc) return;
+    setStudioError(null);
+    try {
+      const res = (await onLibraryRpc("ruleset.hot_reload_campaign", {
+        ruleset_id: selectedLibraryRulesetId || undefined,
+        ruleset: loadedRulesetJson || undefined,
+      })) as { ruleset_hash?: string; checkpoint?: { checkpoint_id?: string } };
+      setStatusNote(
+        `Hot-reloaded campaign ruleset (checkpoint ${res.checkpoint?.checkpoint_id ?? "saved"}, hash ${(res.ruleset_hash ?? "").slice(0, 10)}).`,
+      );
     } catch (err) {
       setStudioError(err instanceof Error ? err.message : String(err));
     }
@@ -809,6 +907,23 @@ export function RulesetAndCompendiumStudio({
                   <button
                     type="button"
                     className="btn btn-secondary"
+                    onClick={() => setCoDesignerOpen(true)}
+                  >
+                    Open Co-Designer &amp; TTK Simulator
+                  </button>
+                  {onLibraryRpc && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={readOnly}
+                      onClick={() => void handleHotReloadCampaign()}
+                    >
+                      Hot-Reload to Active Campaign
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
                     onClick={() =>
                       setExportedJson(
                         JSON.stringify(
@@ -903,15 +1018,31 @@ export function RulesetAndCompendiumStudio({
                 {ingestSourceMode === "document" ? (
                   <div className="vtt-tool-subpanel">
                     <div className="control-inline">
-                      <label htmlFor={ingestFileId}>Upload Ruleset File (.md, .txt, .html, .csv)</label>
+                      <label htmlFor={ingestFileId}>Upload Ruleset File (.md, .txt, .html, .csv, .pdf)</label>
                       <input
                         id={ingestFileId}
                         type="file"
+                        accept=".md,.markdown,.txt,.html,.htm,.csv,.pdf"
                         disabled={readOnly || !onLibraryRpc}
                         onChange={(e) => {
                           const file = e.target.files?.[0];
                           if (!file) return;
                           setIngestFilename(file.name);
+                          if (file.name.toLowerCase().endsWith(".pdf")) {
+                            const reader = new FileReader();
+                            reader.onload = () => {
+                              if (typeof reader.result === "string") {
+                                const b64 = reader.result.includes(",")
+                                  ? reader.result.split(",", 2)[1]
+                                  : reader.result;
+                                setIngestBase64(b64);
+                                setStatusNote(`Loaded PDF '${file.name}' (${b64.length} b64 chars).`);
+                              }
+                            };
+                            reader.readAsDataURL(file);
+                            return;
+                          }
+                          setIngestBase64(null);
                           const reader = new FileReader();
                           reader.onload = () => {
                             if (typeof reader.result === "string") {
@@ -929,23 +1060,107 @@ export function RulesetAndCompendiumStudio({
                         rows={5}
                         disabled={readOnly}
                         value={ingestText}
-                        onChange={(e) => setIngestText(e.target.value)}
+                        onChange={(e) => {
+                          setIngestBase64(null);
+                          setIngestText(e.target.value);
+                        }}
                       />
                     </div>
                   </div>
                 ) : (
-                  <div className="control-inline">
-                    <label htmlFor={ingestUrlId}>Public SRD URL (https://...)</label>
-                    <input
-                      id={ingestUrlId}
-                      type="url"
-                      placeholder="https://example.org/srd.md"
-                      disabled={readOnly}
-                      value={ingestUrl}
-                      onChange={(e) => setIngestUrl(e.target.value)}
-                    />
+                  <div className="vtt-controls-row">
+                    <div className="control-inline">
+                      <label htmlFor={ingestUrlId}>Public SRD URL (https://...)</label>
+                      <input
+                        id={ingestUrlId}
+                        type="url"
+                        placeholder="https://example.org/srd.md"
+                        disabled={readOnly}
+                        value={ingestUrl}
+                        onChange={(e) => setIngestUrl(e.target.value)}
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={readOnly || !onLibraryRpc || !ingestUrl.trim()}
+                      onClick={() => void handleDiscoverUrl()}
+                    >
+                      Discover Sub-Pages
+                    </button>
                   </div>
                 )}
+
+                <UrlSubpageAndCaptchaModal
+                  candidates={discoveredCandidates}
+                  pausedJob={pausedUrlJob}
+                  readOnly={readOnly}
+                  onToggleCandidate={(u) =>
+                    setDiscoveredCandidates((prev) =>
+                      prev.map((c) => (c.url === u ? { ...c, selected: !c.selected } : c)),
+                    )
+                  }
+                  onIngestSelected={() =>
+                    void handleStartIngestion(
+                      discoveredCandidates.filter((c) => c.selected).map((c) => c.url),
+                    )
+                  }
+                  onResumeBrowserCapture={async (url, capturedHtml) => {
+                    if (!onLibraryRpc || !pausedUrlJob) return;
+                    const res = (await onLibraryRpc("ruleset.url_resume_browser_capture", {
+                      job_id: pausedUrlJob.job_id,
+                      url,
+                      captured_html: capturedHtml,
+                    })) as {
+                      job?: LiveStagingJob & UrlJobCaptchaState;
+                      paused_captcha?: boolean;
+                      completed_staging?: boolean;
+                    };
+                    if (res.paused_captcha && res.job) setPausedUrlJob(res.job);
+                    else if (res.completed_staging && res.job) {
+                      setPausedUrlJob(null);
+                      setStagingJob(res.job);
+                    }
+                  }}
+                  onSubmitManualContent={async (url, rawContent, contentKind) => {
+                    if (!onLibraryRpc || !pausedUrlJob) return;
+                    const res = (await onLibraryRpc("ruleset.url_submit_manual", {
+                      job_id: pausedUrlJob.job_id,
+                      url,
+                      raw_content: rawContent,
+                      content_kind: contentKind,
+                    })) as {
+                      job?: LiveStagingJob & UrlJobCaptchaState;
+                      paused_captcha?: boolean;
+                      completed_staging?: boolean;
+                    };
+                    if (res.paused_captcha && res.job) setPausedUrlJob(res.job);
+                    else if (res.completed_staging && res.job) {
+                      setPausedUrlJob(null);
+                      setStagingJob(res.job);
+                    }
+                  }}
+                  onSkipSubpage={async (url) => {
+                    if (!onLibraryRpc || !pausedUrlJob) return;
+                    const res = (await onLibraryRpc("ruleset.url_skip_subpage", {
+                      job_id: pausedUrlJob.job_id,
+                      url,
+                    })) as {
+                      job?: LiveStagingJob & UrlJobCaptchaState;
+                      paused_captcha?: boolean;
+                      completed_staging?: boolean;
+                    };
+                    if (res.paused_captcha && res.job) setPausedUrlJob(res.job);
+                    else if (res.completed_staging && res.job) {
+                      setPausedUrlJob(null);
+                      setStagingJob(res.job);
+                    }
+                  }}
+                  onClose={() => {
+                    setDiscoveredCandidates([]);
+                    setPausedUrlJob(null);
+                  }}
+                />
 
                 <div className="vtt-controls-row">
                   <button
@@ -958,6 +1173,14 @@ export function RulesetAndCompendiumStudio({
                   </button>
                   {stagingJob && (
                     <>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={readOnly}
+                        onClick={() => void handleRunTierBProbes()}
+                      >
+                        Run Tier-B Micro-Probes
+                      </button>
                       <button
                         type="button"
                         className="btn btn-secondary"
@@ -1006,7 +1229,17 @@ export function RulesetAndCompendiumStudio({
                     <ul className="drawer-list" aria-label="14 Semantic Probe Results">
                       {stagingJob.probe_results.map((pr) => (
                         <li key={pr.domain_id} className="mud-log-row">
-                          <strong>{pr.label}</strong> [{pr.status}] — {pr.summary}
+                          <span>
+                            <strong>{pr.label}</strong> [{pr.status}] — {pr.summary}
+                          </span>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            disabled={readOnly}
+                            onClick={() => void handleConfirmProbeAbsence(pr.domain_id)}
+                          >
+                            Confirm Absence ({pr.domain_id})
+                          </button>
                         </li>
                       ))}
                     </ul>
@@ -1033,6 +1266,27 @@ export function RulesetAndCompendiumStudio({
                               type="button"
                               className="btn btn-secondary"
                               disabled={readOnly}
+                              onClick={() => void handleReviewProposal(prop.proposal_id, "merged")}
+                            >
+                              Merge {prop.block_key}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={readOnly}
+                              onClick={() => {
+                                setEditingPropId(prop.proposal_id);
+                                setEditingPropJson(
+                                  JSON.stringify({ label: `${prop.block_key} Edited` }, null, 2),
+                                );
+                              }}
+                            >
+                              Edit Block ({prop.block_key})
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={readOnly}
                               onClick={() => void handleReviewProposal(prop.proposal_id, "skipped")}
                             >
                               Skip {prop.block_key}
@@ -1041,6 +1295,34 @@ export function RulesetAndCompendiumStudio({
                         </li>
                       ))}
                     </ul>
+                    {editingPropId && (
+                      <div className="vtt-tool-subpanel" role="region" aria-label="Edit Block JSON">
+                        <div className="control-inline">
+                          <label htmlFor={editBlockJsonId}>Edited Block JSON ({editingPropId})</label>
+                          <textarea
+                            id={editBlockJsonId}
+                            rows={3}
+                            value={editingPropJson}
+                            onChange={(e) => setEditingPropJson(e.target.value)}
+                          />
+                        </div>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => {
+                            try {
+                              const parsed = JSON.parse(editingPropJson) as Record<string, unknown>;
+                              void handleReviewProposal(editingPropId, "edited", parsed);
+                              setEditingPropId(null);
+                            } catch (err) {
+                              setStudioError(err instanceof Error ? err.message : String(err));
+                            }
+                          }}
+                        >
+                          Save Edited Block
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>
@@ -1220,65 +1502,192 @@ export function RulesetAndCompendiumStudio({
                       >
                         Search FTS5 Index
                       </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        aria-pressed={spreadsheetMode}
+                        onClick={() => setSpreadsheetMode((v) => !v)}
+                      >
+                        {spreadsheetMode ? "List View" : "Spreadsheet Grid"}
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        disabled={readOnly}
+                        onClick={async () => {
+                          const res = (await onStudioAction("compendium_batch_compile", {})) as {
+                            compiled_count?: number;
+                          };
+                          setJitCompileOutput(
+                            `Batch JIT compiled ${res.compiled_count ?? 0} compendium block(s).`,
+                          );
+                        }}
+                      >
+                        Batch JIT Compile
+                      </button>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={async () => {
+                          const res = (await onStudioAction("compendium_export", {
+                            format: "csv",
+                          })) as { content?: string };
+                          if (res.content) setBatchCompendiumText(res.content);
+                        }}
+                      >
+                        Export CSV
+                      </button>
                     </>
                   )}
                 </div>
 
-                <ul className="drawer-list">
-                  {filteredCompendium.map((item) => (
-                    <li key={item.id} className="mud-log-row">
-                      <span>
-                        <strong>{item.name}</strong> ({item.category} · {item.actionCost}
-                        {item.aoeShape ? ` · ${item.aoeShape}` : ""})
-                        {item.snippet ? ` — ${item.snippet}` : ""}
-                      </span>
-                      <div className="vtt-controls-row">
-                        <button
-                          type="button"
-                          className="btn btn-secondary"
-                          disabled={readOnly}
-                          onClick={async () => {
-                            if (onStudioAction) {
-                              await onStudioAction("compendium_upsert", {
-                                entry_id: `${item.id}_clone_${Date.now()}`,
-                                title: `${item.name} (Clone)`,
-                                category: item.category,
-                                body: item.snippet || item.name,
-                              });
-                              await fetchLiveCompendium(compSearch, compCategoryFilter);
-                            } else {
-                              setCompendium((prev) => [
-                                ...prev,
-                                {
-                                  ...item,
-                                  id: `comp_clone_${prev.length + 1}`,
-                                  name: `${item.name} (Clone)`,
-                                },
-                              ]);
-                            }
-                          }}
-                        >
-                          Clone {item.name}
-                        </button>
-                        {onStudioAction && (
+                {jitCompileOutput && (
+                  <p role="status" data-testid="jit-compile-status">
+                    {jitCompileOutput}
+                  </p>
+                )}
+
+                {spreadsheetMode ? (
+                  <table className="panel" aria-label="Compendium Spreadsheet Grid">
+                    <thead>
+                      <tr>
+                        <th>ID</th>
+                        <th>Category</th>
+                        <th>Title</th>
+                        <th>Summary</th>
+                      </tr>
+                    </thead>
+                    <tbody>
+                      {filteredCompendium.map((item) => (
+                        <tr key={item.id}>
+                          <td>{item.id}</td>
+                          <td>{item.category}</td>
+                          <td>{item.name}</td>
+                          <td>{item.snippet ?? item.actionCost}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                ) : (
+                  <ul className="drawer-list">
+                    {filteredCompendium.map((item) => (
+                      <li key={item.id} className="mud-log-row">
+                        <span>
+                          <strong>{item.name}</strong> ({item.category} · {item.actionCost}
+                          {item.aoeShape ? ` · ${item.aoeShape}` : ""})
+                          {item.snippet ? ` — ${item.snippet}` : ""}
+                        </span>
+                        <div className="vtt-controls-row">
+                          {onStudioAction && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={readOnly}
+                              onClick={async () => {
+                                const res = (await onStudioAction("compendium_jit_compile", {
+                                  entry_id: item.id,
+                                })) as { compiled?: { block_kind?: string } };
+                                setJitCompileOutput(
+                                  `JIT compiled '${item.name}' -> ${res.compiled?.block_kind ?? "block"}.`,
+                                );
+                              }}
+                            >
+                              JIT Compile {item.name}
+                            </button>
+                          )}
                           <button
                             type="button"
                             className="btn btn-secondary"
                             disabled={readOnly}
                             onClick={async () => {
-                              await onStudioAction("compendium_delete", { entry_id: item.id });
-                              await fetchLiveCompendium(compSearch, compCategoryFilter);
+                              if (onStudioAction) {
+                                await onStudioAction("compendium_upsert", {
+                                  entry_id: `${item.id}_clone_${Date.now()}`,
+                                  title: `${item.name} (Clone)`,
+                                  category: item.category,
+                                  body: item.snippet || item.name,
+                                });
+                                await fetchLiveCompendium(compSearch, compCategoryFilter);
+                              } else {
+                                setCompendium((prev) => [
+                                  ...prev,
+                                  {
+                                    ...item,
+                                    id: `comp_clone_${prev.length + 1}`,
+                                    name: `${item.name} (Clone)`,
+                                  },
+                                ]);
+                              }
                             }}
                           >
-                            Delete {item.name}
+                            Clone {item.name}
                           </button>
-                        )}
-                      </div>
-                    </li>
-                  ))}
-                </ul>
+                          {onStudioAction && (
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              disabled={readOnly}
+                              onClick={async () => {
+                                await onStudioAction("compendium_delete", { entry_id: item.id });
+                                await fetchLiveCompendium(compSearch, compCategoryFilter);
+                              }}
+                            >
+                              Delete {item.name}
+                            </button>
+                          )}
+                        </div>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+
+                {onStudioAction && (
+                  <div className="vtt-tool-subpanel">
+                    <div className="control-inline">
+                      <label htmlFor={batchCompId}>CSV / Markdown Batch Import</label>
+                      <textarea
+                        id={batchCompId}
+                        rows={2}
+                        disabled={readOnly}
+                        value={batchCompendiumText}
+                        onChange={(e) => setBatchCompendiumText(e.target.value)}
+                        placeholder="entry_id,category,title,tags,body"
+                      />
+                    </div>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      disabled={readOnly || !batchCompendiumText.trim()}
+                      onClick={async () => {
+                        const fmt = batchCompendiumText.trim().startsWith("|") ? "markdown" : "csv";
+                        await onStudioAction("compendium_import", {
+                          format: fmt,
+                          content: batchCompendiumText,
+                          structured_fields: structuredSlotTag
+                            ? { wearable_layer: structuredSlotTag }
+                            : undefined,
+                        });
+                        setBatchCompendiumText("");
+                        await fetchLiveCompendium(compSearch, compCategoryFilter);
+                      }}
+                    >
+                      Import CSV/Markdown Batch
+                    </button>
+                  </div>
+                )}
 
                 <div className="vtt-tool-subpanel">
+                  <div className="control-inline">
+                    <label htmlFor={structFieldId}>Structured Slot / Layer / Loot Tag</label>
+                    <input
+                      id={structFieldId}
+                      type="text"
+                      disabled={readOnly}
+                      value={structuredSlotTag}
+                      onChange={(e) => setStructuredSlotTag(e.target.value)}
+                      placeholder="outer_cloak"
+                    />
+                  </div>
                   <div className="control-inline">
                     <label htmlFor={compNameId}>Capability Name</label>
                     <input
@@ -1371,6 +1780,22 @@ export function RulesetAndCompendiumStudio({
                   </button>
                 </div>
               </div>
+            );
+          }
+
+          if (tabId === "ide_tools") {
+            return (
+              <RulesetIdeToolsPanel
+                rulesetId={selectedLibraryRulesetId || liveStudios?.ruleset_id}
+                availableProperties={stats}
+                readOnly={readOnly}
+                onLibraryRpc={onLibraryRpc}
+                onInsertPrimitive={(_kind, snippet) => setNewStatName(snippet)}
+                onApplyExampleTemplate={(ex) => {
+                  setWizParadigm(ex.paradigm);
+                  setFormulaStr(ex.formula_example);
+                }}
+              />
             );
           }
 
@@ -1574,6 +1999,26 @@ export function RulesetAndCompendiumStudio({
             </div>
           );
         }}
+      />
+      <RulesetCoDesignerDrawer
+        open={coDesignerOpen}
+        rulesetId={selectedLibraryRulesetId || liveStudios?.ruleset_id || ""}
+        availableActions={Object.keys(
+          (loadedRulesetJson?.actions as Record<string, unknown> | undefined) ?? { strike: true },
+        )}
+        availablePools={Object.keys(
+          (loadedRulesetJson?.resource_pools as Record<string, unknown> | undefined) ?? {
+            vitality: true,
+          },
+        )}
+        readOnly={readOnly}
+        onLibraryRpc={onLibraryRpc}
+        onStagedJobReceived={(job) => {
+          setStagingJob(job as unknown as LiveStagingJob);
+          setSubTab("ingestion");
+        }}
+        onCompiledFormula={(f) => setFormulaStr(f)}
+        onClose={() => setCoDesignerOpen(false)}
       />
     </section>
   );

@@ -256,12 +256,29 @@ def dispatch_rpc_method(
         "ruleset.save",
         "ruleset.wizard",
         "ruleset.ingest_document",
+        "ruleset.discover_url",
         "ruleset.ingest_url",
+        "ruleset.url_resume_browser_capture",
+        "ruleset.url_submit_manual",
+        "ruleset.url_skip_subpage",
         "ruleset.workbench_get",
         "ruleset.workbench_review",
         "ruleset.workbench_bulk_accept",
+        "ruleset.workbench_confirm_absence",
+        "ruleset.workbench_run_tier_b_probes",
         "ruleset.workbench_preview",
         "ruleset.workbench_commit",
+        "ruleset.jit_compile_entry",
+        "ruleset.jit_batch_compile",
+        "ruleset.list_patterns",
+        "ruleset.inject_pattern",
+        "ruleset.ai_architect",
+        "ruleset.build_formula",
+        "ruleset.run_monte_carlo",
+        "ruleset.hot_reload_campaign",
+        "ruleset.analyze_dependencies",
+        "ruleset.rename_property",
+        "ruleset.list_paradigm_examples",
         "ruleset.evaluate_formula",
         "ruleset.simulate_balance",
     }
@@ -279,18 +296,52 @@ def dispatch_rpc_method(
             return store.studio_service.run_wizard(args)
         if method == "ruleset.ingest_document":
             return store.studio_service.ingest_document(args)
+        if method == "ruleset.discover_url":
+            return store.studio_service.discover_url(args)
         if method == "ruleset.ingest_url":
             return store.studio_service.ingest_url(args)
+        if method == "ruleset.url_resume_browser_capture":
+            return store.studio_service.url_resume_browser_capture(args)
+        if method == "ruleset.url_submit_manual":
+            return store.studio_service.url_submit_manual(args)
+        if method == "ruleset.url_skip_subpage":
+            return store.studio_service.url_skip_subpage(args)
         if method == "ruleset.workbench_get":
             return store.studio_service.workbench_get(str(args["job_id"]))
         if method == "ruleset.workbench_review":
             return store.studio_service.workbench_review(args)
         if method == "ruleset.workbench_bulk_accept":
             return store.studio_service.workbench_bulk_accept(args)
+        if method == "ruleset.workbench_confirm_absence":
+            return store.studio_service.workbench_confirm_absence(args)
+        if method == "ruleset.workbench_run_tier_b_probes":
+            return store.studio_service.workbench_run_tier_b_probes(args)
         if method == "ruleset.workbench_preview":
             return store.studio_service.workbench_preview(args)
         if method == "ruleset.workbench_commit":
             return store.studio_service.workbench_commit(args)
+        if method == "ruleset.jit_compile_entry":
+            return store.studio_service.jit_compile_entry(args)
+        if method == "ruleset.jit_batch_compile":
+            return store.studio_service.jit_batch_compile(args)
+        if method == "ruleset.list_patterns":
+            return store.studio_service.list_patterns()
+        if method == "ruleset.inject_pattern":
+            return store.studio_service.inject_pattern(args)
+        if method == "ruleset.ai_architect":
+            return store.studio_service.run_ai_architect(args)
+        if method == "ruleset.build_formula":
+            return store.studio_service.build_formula(args)
+        if method == "ruleset.run_monte_carlo":
+            return store.studio_service.run_monte_carlo(args)
+        if method == "ruleset.hot_reload_campaign":
+            return store.studio_service.hot_reload_campaign(args)
+        if method == "ruleset.analyze_dependencies":
+            return store.studio_service.analyze_dependencies(args)
+        if method == "ruleset.rename_property":
+            return store.studio_service.rename_property(args)
+        if method == "ruleset.list_paradigm_examples":
+            return store.studio_service.list_paradigm_examples()
         if method == "ruleset.evaluate_formula":
             rs_id = str(args.get("ruleset_id") or "").strip()
             if rs_id:

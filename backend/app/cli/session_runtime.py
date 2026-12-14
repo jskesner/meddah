@@ -57,10 +57,12 @@ from app.cli.session_director_ops import (
     post_process_turn,
     seed_phase4_quest_and_plan_state,
 )
+from app.cli.studio_phase2_helpers import export_compendium_text, import_compendium_text
 from app.ingestion import (
     CompendiumCategory,
     CompendiumEntry,
     CompendiumIndex,
+    JitBlockCompiler,
     SourceCitation,
     analyze_resolution_probabilities,
     ingest_document_deterministically,
@@ -3713,6 +3715,56 @@ class SessionRuntime:
             eid = str(params["entry_id"]).strip()
             deleted = self.compendium_index.delete_entry(eid)
             return {"deleted": deleted, "total_count": self.compendium_index.count()}
+
+        if action == "compendium_jit_compile":
+            eid = str(params["entry_id"]).strip()
+            hits = self.compendium_index.list_entries(limit=500)
+            entry = next((e for e in hits if e.entry_id == eid), None)
+            if entry is None:
+                raise KeyError(f"Unknown compendium entry '{eid}'.")
+            compiled = JitBlockCompiler().compile_entry(entry, ruleset=self.engine.ruleset)
+            return {"compiled": compiled.model_dump(mode="json")}
+
+        if action == "compendium_batch_compile":
+            entries = self.compendium_index.list_entries(limit=500)
+            compiled = JitBlockCompiler().batch_compile(entries, ruleset=self.engine.ruleset)
+            return {
+                "compiled_count": len(compiled),
+                "compiled": [c.model_dump(mode="json") for c in compiled],
+            }
+
+        if action == "compendium_export":
+            fmt_raw = str(params.get("format", "csv")).strip().lower()
+            fmt: Literal["csv", "markdown"] = "markdown" if fmt_raw == "markdown" else "csv"
+            entries = self.compendium_index.list_entries(limit=500)
+            return {
+                "format": fmt,
+                "count": len(entries),
+                "content": export_compendium_text(entries, fmt),
+            }
+
+        if action == "compendium_import":
+            fmt_raw = str(params.get("format", "csv")).strip().lower()
+            fmt: Literal["csv", "markdown"] = "markdown" if fmt_raw == "markdown" else "csv"
+            raw_defaults = params.get("structured_fields")
+            defaults = (
+                {str(k): str(v) for k, v in raw_defaults.items()}
+                if isinstance(raw_defaults, Mapping)
+                else None
+            )
+            imported = import_compendium_text(
+                str(params.get("content", "")),
+                fmt,
+                source_name=self.engine.ruleset.manifest.name,
+                structured_defaults=defaults,
+            )
+            for item in imported:
+                self.compendium_index.upsert_entry(item)
+            return {
+                "imported_count": len(imported),
+                "total_count": self.compendium_index.count(),
+                "entries": [item.model_dump(mode="json") for item in imported],
+            }
 
         if action == "list_custom_commands":
             return {

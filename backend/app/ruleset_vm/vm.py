@@ -289,6 +289,7 @@ VmEventType = Literal[
     "WORLD_TIME_ADVANCED",
     "SHEET_OVERRIDE",
     "MODULE_OVERRIDE",
+    "RULESET_MIGRATED",
     "MESSAGE_EMITTED",
 ]
 
@@ -743,6 +744,17 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
         msg = str(payload["message"])
         return state.model_copy(
             update={"log_messages": (*state.log_messages, msg), "event_seq": next_seq}
+        )
+
+    if event.event_type == "RULESET_MIGRATED":
+        pkg = str(payload.get("package_id", ""))
+        new_hash = str(payload.get("new_hash", ""))
+        msg = f"Ruleset migrated to '{pkg}' ({new_hash[:10]})."
+        return state.model_copy(
+            update={
+                "log_messages": (*state.log_messages, msg),
+                "event_seq": next_seq,
+            }
         )
 
     if event.event_type == "SHEET_OVERRIDE":

@@ -47,6 +47,7 @@
         "WORLD_TIME_ADVANCED",
         "SHEET_OVERRIDE",
         "MODULE_OVERRIDE",
+        "RULESET_MIGRATED",
         "MESSAGE_EMITTED"
       ],
       "title": "Event Type",
