@@ -975,6 +975,7 @@ def dispatch_phase4_director_action(
         "prompt_save_override",
         "prompt_diff_override",
         "prompt_reset_override",
+        "set_campaign_paradigm",
     }
     if action not in player_actions and action not in gm_only_actions:
         return None
@@ -1718,6 +1719,27 @@ def dispatch_phase4_director_action(
     if action == "prompt_reset_override":
         pid = str(params["prompt_id"])
         return {"prompt_id": pid, "reset": rt.prompt_library.reset_user_override(pid)}
+
+    if action == "set_campaign_paradigm":
+        if seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError("Setting campaign paradigm requires Host/GM permission.")
+        raw_p = str(params.get("paradigm") or params.get("structure_mode") or "serialized_acts")
+        mapping: dict[str, CampaignStructureMode] = {
+            "serialized_epic": "serialized_acts",
+            "serialized_acts": "serialized_acts",
+            "episodic": "episodic_series",
+            "tv_episodic": "episodic_series",
+            "episodic_series": "episodic_series",
+            "west_marches": "open_sandbox_west_marches",
+            "west_marches_sandbox": "open_sandbox_west_marches",
+            "open_sandbox_west_marches": "open_sandbox_west_marches",
+        }
+        paradigm_mode: CampaignStructureMode = mapping.get(raw_p, "serialized_acts")
+        title = str(params.get("title") or rt.campaign_plan.title)
+        rt.campaign_plan = rt.campaign_plan.model_copy(
+            update={"structure_mode": paradigm_mode, "title": title}
+        )
+        return {"campaign_plan": rt.campaign_plan.model_dump(mode="json")}
 
     return None
 

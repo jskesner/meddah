@@ -23,13 +23,19 @@ export function CharacterWorkspace({
   liveCharacter,
   seatRole = "gm",
   onSheetAction,
+  onSendCommand,
   onPinCapabilityToHotbar,
 }: {
   liveCharacter?: SessionSnapshot["character"] | null;
   seatRole?: string;
   onSheetAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
+  onSendCommand?: (command: string) => void;
   onPinCapabilityToHotbar?: (cap: CapabilityEntry) => void;
 }) {
+  const isGm = seatRole === "host" || seatRole === "gm" || seatRole === "co_gm";
+  const isSpectator = seatRole === "spectator";
+  const canEditSheet =
+    !isSpectator && (isGm || !liveCharacter || Boolean(liveCharacter.can_edit_sheet));
   const [sheet, setSheet] = useState(() => createInitialCharacterState());
   const [subTab, setSubTab] = useState<string>("deck");
   const [builderOpen, setBuilderOpen] = useState(false);
@@ -143,6 +149,8 @@ export function CharacterWorkspace({
                     : c.category === "spell_power" || c.category === "power" || c.category === "spell"
                       ? "spell_power"
                       : "action_feat";
+              const activeSet = new Set(liveCharacter.active_stances ?? []);
+              const sustainedSet = new Set(liveCharacter.sustained_capabilities ?? []);
               return {
                 id: c.action_id,
                 name: c.label || c.name || c.action_id,
@@ -151,8 +159,8 @@ export function CharacterWorkspace({
                 resourceCost: c.unlocked === false ? `Locked: ${c.lock_reason ?? "locked"}` : "VM",
                 formulaNote: c.description || c.action_id,
                 command: c.action_id,
-                active: false,
-                sustained: false,
+                active: activeSet.has(c.action_id),
+                sustained: sustainedSet.has(c.action_id),
                 reactionPolicy:
                   (liveCharacter.reaction_policies[c.action_id] as ReactionPolicy | undefined) ??
                   "always_ask",
@@ -388,8 +396,14 @@ export function CharacterWorkspace({
   }
 
   function handleUseCapability(id: string) {
+    if (isSpectator) return;
     const target = sheet.capabilities.find((c) => c.id === id);
     if (!target) return;
+    if (onSheetAction) {
+      void onSheetAction("use_capability", { action_id: id });
+    } else if (onSendCommand) {
+      onSendCommand(`use ${target.id || id}`);
+    }
     setSheet((prev) => ({
       ...prev,
       capabilities: prev.capabilities.map((c) =>
@@ -448,46 +462,54 @@ export function CharacterWorkspace({
         </div>
 
         <div className="vtt-badge-row">
-          <button
-            type="button"
-            className="btn btn-secondary"
-            aria-pressed={sheet.overrideEditMode}
-            onClick={() =>
-              setSheet((prev) => ({ ...prev, overrideEditMode: !prev.overrideEditMode }))
-            }
-          >
-            SHEET_OVERRIDE Edit Mode
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            aria-pressed={sheet.disablePlayerFacingRolls}
-            onClick={() => {
-              setSheet((prev) => ({
-                ...prev,
-                disablePlayerFacingRolls: !prev.disablePlayerFacingRolls,
-              }));
-              if (onSheetAction) {
-                void onSheetAction("toggle_roll_bypass", {});
+          {canEditSheet && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-pressed={sheet.overrideEditMode}
+              onClick={() =>
+                setSheet((prev) => ({ ...prev, overrideEditMode: !prev.overrideEditMode }))
               }
-            }}
-          >
-            Bypass Player Rolls
-          </button>
-          <button
-            type="button"
-            className="btn btn-secondary"
-            onClick={() => setBuilderOpen(true)}
-          >
-            3-Mode Builder
-          </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => setAdvancementOpen(true)}
-          >
-            Advancement Drawer ({sheet.xp} XP)
-          </button>
+            >
+              SHEET_OVERRIDE Edit Mode
+            </button>
+          )}
+          {(isGm || !liveCharacter) && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-pressed={sheet.disablePlayerFacingRolls}
+              onClick={() => {
+                setSheet((prev) => ({
+                  ...prev,
+                  disablePlayerFacingRolls: !prev.disablePlayerFacingRolls,
+                }));
+                if (onSheetAction) {
+                  void onSheetAction("toggle_roll_bypass", {});
+                }
+              }}
+            >
+              Bypass Player Rolls
+            </button>
+          )}
+          {!isSpectator && (
+            <>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setBuilderOpen(true)}
+              >
+                3-Mode Builder
+              </button>
+              <button
+                type="button"
+                className="btn btn-primary"
+                onClick={() => setAdvancementOpen(true)}
+              >
+                Advancement Drawer ({sheet.xp} XP)
+              </button>
+            </>
+          )}
         </div>
       </div>
 
@@ -619,36 +641,46 @@ export function CharacterWorkspace({
             <span>
               {pool.label}: {pool.current}/{pool.max}
             </span>
-            <button
-              type="button"
-              className="btn-bookmark"
-              aria-label={`Spend ${pool.label}`}
-              onClick={() =>
-                setSheet((prev) => ({
-                  ...prev,
-                  pools: prev.pools.map((p) =>
-                    p.id === pool.id ? { ...p, current: Math.max(0, p.current - 1) } : p,
-                  ),
-                }))
-              }
-            >
-              -1
-            </button>
-            <button
-              type="button"
-              className="btn-bookmark"
-              aria-label={`Restore ${pool.label}`}
-              onClick={() =>
-                setSheet((prev) => ({
-                  ...prev,
-                  pools: prev.pools.map((p) =>
-                    p.id === pool.id ? { ...p, current: Math.min(p.max, p.current + 1) } : p,
-                  ),
-                }))
-              }
-            >
-              +1
-            </button>
+            {canEditSheet && (
+              <>
+                <button
+                  type="button"
+                  className="btn-bookmark"
+                  aria-label={`Spend ${pool.label}`}
+                  onClick={() => {
+                    if (onSheetAction) {
+                      void onSheetAction("adjust_pool", { pool_id: pool.id, delta: -1 });
+                    }
+                    setSheet((prev) => ({
+                      ...prev,
+                      pools: prev.pools.map((p) =>
+                        p.id === pool.id ? { ...p, current: Math.max(0, p.current - 1) } : p,
+                      ),
+                    }));
+                  }}
+                >
+                  -1
+                </button>
+                <button
+                  type="button"
+                  className="btn-bookmark"
+                  aria-label={`Restore ${pool.label}`}
+                  onClick={() => {
+                    if (onSheetAction) {
+                      void onSheetAction("adjust_pool", { pool_id: pool.id, delta: 1 });
+                    }
+                    setSheet((prev) => ({
+                      ...prev,
+                      pools: prev.pools.map((p) =>
+                        p.id === pool.id ? { ...p, current: Math.min(p.max, p.current + 1) } : p,
+                      ),
+                    }));
+                  }}
+                >
+                  +1
+                </button>
+              </>
+            )}
           </div>
         ))}
       </div>
@@ -667,22 +699,30 @@ export function CharacterWorkspace({
                 disablePlayerFacingRolls={sheet.disablePlayerFacingRolls}
                 reactionAvailable={sheet.reactionAvailable}
                 onUseCapability={handleUseCapability}
-                onToggleSustained={(id) =>
+                onToggleSustained={(id) => {
+                  if (isSpectator) return;
+                  if (onSheetAction) {
+                    void onSheetAction("toggle_sustained", { action_id: id });
+                  }
                   setSheet((prev) => ({
                     ...prev,
                     capabilities: prev.capabilities.map((c) =>
                       c.id === id ? { ...c, sustained: !c.sustained } : c,
                     ),
-                  }))
-                }
-                onToggleStance={(id) =>
+                  }));
+                }}
+                onToggleStance={(id) => {
+                  if (isSpectator) return;
+                  if (onSheetAction) {
+                    void onSheetAction("toggle_stance", { action_id: id });
+                  }
                   setSheet((prev) => ({
                     ...prev,
                     capabilities: prev.capabilities.map((c) =>
                       c.id === id ? { ...c, active: !c.active } : c,
                     ),
-                  }))
-                }
+                  }));
+                }}
                 onToggleReactionAvailable={() => {
                   setSheet((prev) => ({ ...prev, reactionAvailable: !prev.reactionAvailable }));
                   if (onSheetAction) {

@@ -224,6 +224,11 @@ export interface WorldStudioStateView {
   }>;
   faction_dispositions?: Record<string, Record<string, string>>;
   floor_count?: number;
+  dungeon_floors?: Array<{
+    floor_index: number;
+    label: string;
+    room_ids: string[];
+  }>;
 }
 
 export interface SessionSnapshot {
@@ -415,6 +420,13 @@ export interface SessionSnapshot {
     reaction_available: boolean;
     reaction_policies: Record<string, string>;
     disable_player_facing_rolls: boolean;
+    active_stances?: string[];
+    sustained_capabilities?: string[];
+    can_edit_sheet?: boolean;
+    table_policy?: {
+      allow_player_sheet_override: boolean;
+      disable_player_facing_rolls: boolean;
+    };
     audit_log: Array<{ action: string; detail: string }>;
     portrait_svg: string;
   };
