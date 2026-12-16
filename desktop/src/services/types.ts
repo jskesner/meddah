@@ -182,6 +182,43 @@ export interface ModuleStatusItem {
   };
 }
 
+export interface WorldStudioStateView {
+  world_id: string;
+  world_name: string;
+  timepiece_style?: string;
+  overlay_version: number;
+  default_ontology?: Record<string, unknown>;
+  nodes: Array<{
+    node_id: string;
+    name: string;
+    scale: number;
+    parent_node_id?: string | null;
+    world_z_stratum: string;
+    exposure_type: string;
+    is_stub: boolean;
+    provenance: string;
+  }>;
+  edges: Array<{
+    edge_id: string;
+    from_node_id: string;
+    to_node_id: string;
+    direction_label: string;
+    locked: boolean;
+    key_item_id?: string | null;
+  }>;
+  stub_node_ids: string[];
+  faction_clocks: Array<{
+    clock_id: string;
+    faction_id: string;
+    label: string;
+    segments: number;
+    current_value: number;
+    completed: boolean;
+  }>;
+  faction_dispositions?: Record<string, Record<string, string>>;
+  floor_count?: number;
+}
+
 export interface SessionSnapshot {
   campaign: {
     campaign_id: string;
@@ -229,6 +266,8 @@ export interface SessionSnapshot {
     custom_emotes?: Array<{ emote_id: string; verb: string }>;
     channels: Array<Record<string, unknown>>;
     aliases?: Record<string, string>;
+    bookmarks?: Array<{ bookmark_id: string; log_id: string; tag: string; seat_id: string }>;
+    last_ambient_cue?: string;
     interactive_reactions_enabled?: boolean;
     pending_reaction?: {
       window_id: string;
@@ -255,6 +294,7 @@ export interface SessionSnapshot {
   };
   timepiece: {
     elapsed_world_seconds: number;
+    timepiece_style?: string;
     chronology: Record<string, unknown>;
     pending_time_skip: {
       proposal_id: string;
@@ -592,10 +632,31 @@ export interface SessionSnapshot {
     }>;
     overlay_version: number;
     npcs?: Array<{ npc_id: string; name: string }>;
+    world_state?: WorldStudioStateView;
   };
   comms?: {
     channels: Array<{ id: string; label: string; frequency_or_address?: string }>;
     languages: Array<{ id: string; label: string }>;
+  };
+  timeline?: {
+    active_branch_id: string;
+    branches?: Array<{ branch_id: string; label: string; head_event_seq: number }>;
+    recovery_report?: { verified: boolean; repaired: boolean; detail: string } | null;
+  };
+  lifecycle?: {
+    sessions?: Array<{ session_id: string; phase: string }>;
+    interrupted_sessions?: Array<{ session_id: string; phase: string }>;
+    reports?: Array<{ session_id: string; checkpoint_id: string }>;
+    last_wrap_up_recap?: string;
+  };
+  usage?: {
+    summary?: {
+      total_calls: number;
+      total_prompt_tokens: number;
+      total_completion_tokens: number;
+      total_cost_usd: number;
+    } | null;
+    budget?: Record<string, unknown>;
   };
   filtered_seat_view: {
     seat_id: string;

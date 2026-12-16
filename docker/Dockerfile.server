@@ -1,4 +1,13 @@
-# Multi-stage lean headless server image for Meddah (~150-250MB runtime, zero AI weights bundled)
+# Multi-stage lean headless server + static web client image for Meddah (~150-250MB runtime, zero AI weights bundled)
+FROM node:22-slim AS web-builder
+
+WORKDIR /build/desktop
+COPY desktop/package.json desktop/package-lock.json ./
+RUN npm ci
+COPY desktop /build/desktop
+RUN npm run build
+
+
 FROM python:3.12-slim AS builder
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -17,6 +26,8 @@ FROM python:3.12-slim AS server-runtime
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     MEDDAH_DATA_DIR=/data \
+    MEDDAH_SAMPLE_RULESETS_DIR=/opt/meddah/sample_rulesets \
+    MEDDAH_WEB_CLIENT_DIR=/opt/meddah/web-client \
     MEDDAH_HOST=0.0.0.0 \
     MEDDAH_PORT=8420 \
     AI_PROVIDER=none \
@@ -24,13 +35,14 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
 
 RUN groupadd --system meddah \
     && useradd --system --gid meddah --create-home --home-dir /home/meddah meddah \
-    && mkdir -p /data/campaigns /data/rulesets /data/backups /data/logs /data/config /run/meddah \
-    && chown -R meddah:meddah /data /run/meddah
+    && mkdir -p /data/campaigns /data/rulesets /data/backups /data/logs /data/config /opt/meddah/web-client /run/meddah \
+    && chown -R meddah:meddah /data /opt/meddah /run/meddah
 
 COPY --from=builder /wheels /wheels
 RUN pip install --no-cache-dir --no-index --find-links=/wheels meddah \
     && rm -rf /wheels
 
+COPY --from=web-builder /build/desktop/dist /opt/meddah/web-client
 COPY sample_rulesets /opt/meddah/sample_rulesets
 RUN cp -n /opt/meddah/sample_rulesets/showcase/classic_d20_fantasy/ruleset.json /data/rulesets/classic_d20_fantasy.json \
     && cp -n /opt/meddah/sample_rulesets/showcase/grimdark_d100_investigative/ruleset.json /data/rulesets/grimdark_d100_investigative.json \
@@ -47,4 +59,4 @@ STOPSIGNAL SIGTERM
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
     CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8420/api/health', timeout=3)" || exit 1
 
-ENTRYPOINT ["meddah", "serve", "--host", "0.0.0.0", "--port", "8420", "--data-dir", "/data", "--admin-sock", "/run/meddah/admin.sock"]
+ENTRYPOINT ["meddah", "serve", "--host", "0.0.0.0", "--port", "8420", "--data-dir", "/data", "--admin-sock", "/run/meddah/admin.sock", "--serve-web-client", "--web-client-dir", "/opt/meddah/web-client"]

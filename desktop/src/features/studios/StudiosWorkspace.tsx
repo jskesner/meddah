@@ -71,6 +71,7 @@ export function StudiosWorkspace({
               readOnly={!gmAccess}
               onStudioAction={onStudioAction}
               onDirectorAction={onDirectorAction}
+              onLibraryRpc={onLibraryRpc}
             />
           )
         }

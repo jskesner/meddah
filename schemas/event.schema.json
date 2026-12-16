@@ -48,6 +48,7 @@
         "SHEET_OVERRIDE",
         "MODULE_OVERRIDE",
         "RULESET_MIGRATED",
+        "ENTITY_SPAWNED",
         "MESSAGE_EMITTED"
       ],
       "title": "Event Type",

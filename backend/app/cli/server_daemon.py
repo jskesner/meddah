@@ -215,9 +215,34 @@ def dispatch_rpc_method(
     if method == "session.switch":
         return store.switch_session(str(args["campaign_id"])).model_dump(mode="json")
     if method == "session.wrap_up":
-        return store.wrap_up_session().model_dump(mode="json")
+        snap = store.wrap_up_session().model_dump(mode="json")
+        rt = store.ensure_active_runtime()
+        rec_dump = (
+            rt.active_session_record.model_dump(mode="json")
+            if rt.active_session_record is not None
+            else None
+        )
+        return {**snap, "recap": rt.last_wrap_up_recap, "session_record": rec_dump}
     if method == "session.end":
         return store.end_session().model_dump(mode="json")
+    if method == "session.list_reports":
+        if seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError("RPC 'session.list_reports' requires Host/GM/Co-GM permission.")
+        return store.ensure_active_runtime().list_session_reports()
+    if method == "session.resume_interrupted":
+        if seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError(
+                "RPC 'session.resume_interrupted' requires Host/GM/Co-GM permission."
+            )
+        rt = store.ensure_active_runtime()
+        rec = rt.lifecycle_manager.resume_interrupted_session(
+            rt.event_store, str(args["session_id"])
+        )
+        rt.active_session_record = rec
+        rt.interrupted_sessions = [
+            s for s in rt.interrupted_sessions if s.session_id != rec.session_id
+        ]
+        return {"session_record": rec.model_dump(mode="json")}
     if method == "session.checkpoint":
         return store.checkpoint_session(str(args.get("label", "manual"))).model_dump(mode="json")
     if method == "session.rewind":
@@ -227,6 +252,87 @@ def dispatch_rpc_method(
         out_dir = Path(str(args["out_dir"])) if args.get("out_dir") else None
         path = store.backup_session(cid, out_dir=out_dir)
         return {"backup_path": str(path)}
+
+    if method in {"timeline.list", "timeline.fork", "timeline.switch", "timeline.verify_recovery"}:
+        if seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
+        rt = store.ensure_active_runtime()
+        if method == "timeline.list":
+            return rt.list_timeline_state()
+        if method == "timeline.fork":
+            fork_seq = (
+                int(str(args["fork_event_seq"])) if args.get("fork_event_seq") is not None else None
+            )
+            return rt.fork_timeline_branch(
+                str(args["branch_id"]),
+                str(args.get("label", args["branch_id"])),
+                fork_event_seq=fork_seq,
+            )
+        if method == "timeline.switch":
+            out = rt.switch_timeline_branch(str(args["branch_id"]))
+            store._persist_active_engine()
+            return out
+        return rt.verify_crash_recovery()
+
+    if method in {"usage.summary", "usage.set_budget"}:
+        if seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
+        rt = store.ensure_active_runtime()
+        if method == "usage.summary":
+            sid = str(args["session_id"]) if args.get("session_id") else None
+            return rt.get_usage_summary(session_id=sid)
+        return rt.set_usage_budget(args)
+
+    if method in {
+        "package.export_campaign",
+        "package.import_campaign",
+        "package.export_world",
+        "package.import_world",
+        "package.export_ruleset",
+        "package.import_ruleset",
+    }:
+        if seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
+        if method == "package.export_campaign":
+            cid = str(
+                args.get("campaign_id")
+                or (
+                    store.active_engine.campaign.campaign_id
+                    if store.active_engine is not None
+                    else ""
+                )
+            )
+            default_out = store.backups_dir / f"{cid}.rpgcampaign"
+            out = store.export_campaign(
+                cid,
+                Path(str(args["output_path"])) if args.get("output_path") else default_out,
+                player_safe=bool(args.get("player_safe", False)),
+            )
+            return {"archive_path": str(out)}
+        if method == "package.import_campaign":
+            meta = store.import_campaign(
+                Path(str(args["archive_path"])),
+                override_campaign_id=str(args["campaign_id"]) if args.get("campaign_id") else None,
+            )
+            return meta.model_dump(mode="json")
+        if method == "package.export_world":
+            default_out = store.backups_dir / "active_world.rpgworld"
+            return store.export_world_archive(
+                Path(str(args["output_path"])) if args.get("output_path") else default_out,
+                include_overlay=bool(args.get("include_overlay", True)),
+                player_safe=bool(args.get("player_safe", False)),
+            )
+        if method == "package.import_world":
+            return store.import_world_archive(Path(str(args["archive_path"])))
+        if method == "package.export_ruleset":
+            rs_id = str(args["ruleset_id"])
+            default_out = store.backups_dir / f"{rs_id}.rpgrules"
+            return store.export_ruleset_archive(
+                rs_id,
+                Path(str(args["output_path"])) if args.get("output_path") else default_out,
+                redacted_compendium=bool(args.get("redacted_compendium", True)),
+            )
+        return store.import_ruleset_archive(Path(str(args["archive_path"])))
 
     if method == "seat.list":
         return [s.model_dump(mode="json") for s in store.list_seats()]

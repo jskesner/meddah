@@ -877,6 +877,7 @@ class RulesetStudioService:
         mig_evt = VmEvent(
             event_id=f"evt_mig_{len(rt.engine.event_log) + 1:06d}",
             event_type="RULESET_MIGRATED",
+            actor_id="gm",
             payload={
                 "package_id": new_rs.manifest.package_id,
                 "old_hash": old_hash,
@@ -890,6 +891,16 @@ class RulesetStudioService:
         (rt.campaign_dir / "ruleset.json").write_text(
             new_rs.model_dump_json(indent=2), encoding="utf-8"
         )
+        if rt.event_store.pins_path.is_file():
+            cur_pins = rt.event_store.get_pins()
+            rt.event_store.update_pins(
+                cur_pins.model_copy(
+                    update={
+                        "ruleset_id": new_rs.manifest.package_id,
+                        "ruleset_hash": new_rs.content_hash(),
+                    }
+                )
+            )
         self.store._persist_active_engine()
         return {
             "checkpoint": checkpoint.model_dump(mode="json"),

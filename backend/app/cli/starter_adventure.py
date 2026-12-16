@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 
@@ -33,7 +34,22 @@ from app.ruleset_vm import (
     wear_item,
 )
 
-DEFAULT_SAMPLE_RULESETS_DIR = Path(__file__).resolve().parents[3] / "sample_rulesets"
+
+def resolve_sample_rulesets_dir() -> Path:
+    """Resolve sample_rulesets across env override, editable checkout, and Docker /opt layout."""
+    env_dir = os.environ.get("MEDDAH_SAMPLE_RULESETS_DIR", "").strip()
+    if env_dir:
+        return Path(env_dir)
+    repo_dir = Path(__file__).resolve().parents[3] / "sample_rulesets"
+    if repo_dir.is_dir():
+        return repo_dir
+    opt_dir = Path("/opt/meddah/sample_rulesets")
+    if opt_dir.is_dir():
+        return opt_dir
+    return repo_dir
+
+
+DEFAULT_SAMPLE_RULESETS_DIR = resolve_sample_rulesets_dir()
 
 
 def build_neutral_sandbox_rooms() -> dict[str, RoomNodeSpec]:
