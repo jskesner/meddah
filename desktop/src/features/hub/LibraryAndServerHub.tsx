@@ -47,7 +47,7 @@ export function LibraryAndServerHub() {
 
   // Lobby & Admin state
   const [lobbyTier, setLobbyTier] = useState(
-    session.lobbyStatus?.connection.tier || "local_lan",
+    session.lobbyStatus?.connection.tier || "lan_direct",
   );
   const [publicUrl, setPublicUrl] = useState(session.lobbyStatus?.connection.public_url || "");
   const [requireWaitingRoom, setRequireWaitingRoom] = useState(
@@ -805,11 +805,9 @@ export function LibraryAndServerHub() {
                       value={lobbyTier}
                       onChange={(e) => setLobbyTier(e.target.value)}
                     >
-                      <option value="local_lan">Local LAN</option>
+                      <option value="lan_direct">Local LAN</option>
                       <option value="one_click_tunnel">One-Click Tunnel</option>
-                      <option value="manual_port_forward">Manual Port Forward</option>
-                      <option value="headless_vps">Headless VPS</option>
-                      <option value="private_vpn_mesh">Private VPN Mesh</option>
+                      <option value="vpn">Private VPN Mesh</option>
                     </select>
                   </div>
                   <div className="field-group">
@@ -855,23 +853,74 @@ export function LibraryAndServerHub() {
                       </select>
                     </div>
                   </div>
-                  <button
-                    type="button"
-                    className="btn btn-primary"
-                    onClick={() =>
-                      void session
-                        .configureLobby({
-                          tier: lobbyTier,
-                          public_url: publicUrl || undefined,
-                          require_waiting_room: requireWaitingRoom,
-                          spectator_delay_seconds: Number(spectatorDelay) || 0,
-                          pvp_covert_policy: pvpCovertPolicy,
-                        })
-                        .then(() => notify("Updated Phase 5A lobby configuration."))
-                    }
-                  >
-                    Save Lobby Settings
-                  </button>
+                  <div className="vtt-badge-row">
+                    <button
+                      type="button"
+                      className="btn btn-primary"
+                      onClick={() =>
+                        void session
+                          .configureLobby({
+                            tier: lobbyTier,
+                            public_url: publicUrl || undefined,
+                            require_waiting_room: requireWaitingRoom,
+                            spectator_delay_seconds: Number(spectatorDelay) || 0,
+                            pvp_covert_policy: pvpCovertPolicy,
+                          })
+                          .then(() => notify("Updated Phase 5A lobby configuration."))
+                      }
+                    >
+                      Save Lobby Settings
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() =>
+                        void session
+                          .callRpc<{ tunnel: { public_url?: string | null; error?: string | null } }>(
+                            "lobby.start_tunnel",
+                            {
+                              tunnel_provider: "cloudflare_tunnel",
+                              public_url: publicUrl || undefined,
+                            },
+                          )
+                          .then(async (res) => {
+                            if (res.tunnel?.public_url) {
+                              setPublicUrl(res.tunnel.public_url);
+                            }
+                            await session.refreshAll();
+                            notify(
+                              res.tunnel?.public_url
+                                ? `Tunnel active at ${res.tunnel.public_url}`
+                                : res.tunnel?.error || "Tunnel start requested.",
+                            );
+                          })
+                      }
+                    >
+                      Start 1-Click Tunnel
+                    </button>
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() =>
+                        void session
+                          .callRpc("lobby.stop_tunnel", {})
+                          .then(async () => {
+                            await session.refreshAll();
+                            notify("Stopped managed tunnel.");
+                          })
+                      }
+                    >
+                      Stop Tunnel
+                    </button>
+                  </div>
+                  {session.lobbyStatus?.tunnel && (
+                    <p className="vtt-muted-note">
+                      Tunnel Status: <strong>{session.lobbyStatus.tunnel.status}</strong>
+                      {session.lobbyStatus.tunnel.public_url
+                        ? ` (${session.lobbyStatus.tunnel.public_url})`
+                        : ""}
+                    </p>
+                  )}
 
                   <hr />
                   <h4>Issue Invite Code (RPG-XXXX-YYYY)</h4>

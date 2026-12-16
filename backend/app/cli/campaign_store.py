@@ -9,7 +9,7 @@ import secrets
 import shutil
 import stat
 import zipfile
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -27,6 +27,7 @@ from app.cli.mud_session import MudSessionEngine
 from app.cli.session_runtime import SessionRuntime
 from app.cli.starter_adventure import resolve_sample_rulesets_dir
 from app.cli.studio_service import RulesetStudioService
+from app.cli.tunnel_manager import TunnelProcessManager
 from app.ingestion import import_ruleset_data, import_ruleset_file, lint_ruleset_schema
 from app.multiplayer import (
     ConnectionTier,
@@ -160,6 +161,7 @@ class HeadlessLibraryStore:
         self._lobby_seq = 0
         self._seats_file = self.config_dir / "seats.json"
         self._ensure_default_host_seat()
+        self.tunnel_manager = TunnelProcessManager()
         self.studio_service = RulesetStudioService(self)
 
     def _ensure_default_host_seat(self) -> None:
@@ -668,6 +670,7 @@ class HeadlessLibraryStore:
             self._active_engine,
             cdir,
             ai_provider=self.ai_provider,
+            lobby=self.lobby,
         )
         return self._active_runtime
 
@@ -940,15 +943,23 @@ class HeadlessLibraryStore:
             connected=True,
         )
 
-    def get_spectator_buffer(self, seat_id: str) -> SpectatorDelayBuffer | None:
+    def get_spectator_buffer(
+        self,
+        seat_id: str,
+        *,
+        seat_role: SeatRole | None = None,
+    ) -> SpectatorDelayBuffer | None:
         """Return per-seat SpectatorDelayBuffer when seat is a spectator."""
         seat = self.lobby.seats.get(seat_id)
-        if seat is None or seat.seat_role != "spectator":
+        is_spectator = (seat is not None and seat.seat_role == "spectator") or (
+            seat_role == "spectator"
+        )
+        if not is_spectator:
             return None
-        if seat_id not in self._spectator_buffers:
-            self._spectator_buffers[seat_id] = SpectatorDelayBuffer(
-                delay_seconds=self.lobby.connection.spectator_delay_seconds
-            )
+        target_delay = self.lobby.connection.spectator_delay_seconds
+        existing = self._spectator_buffers.get(seat_id)
+        if existing is None or existing.delay_seconds != target_delay:
+            self._spectator_buffers[seat_id] = SpectatorDelayBuffer(delay_seconds=target_delay)
         return self._spectator_buffers[seat_id]
 
     def lobby_status(self) -> dict[str, object]:
@@ -967,6 +978,7 @@ class HeadlessLibraryStore:
                 for seat in self.lobby.seats.values()
             ],
             "waiting_room": [w.model_dump(mode="json") for w in self.lobby.waiting_room.values()],
+            "tunnel": self.tunnel_manager.status(),
         }
 
     def configure_lobby(self, params: Mapping[str, object]) -> dict[str, object]:
@@ -1023,6 +1035,54 @@ class HeadlessLibraryStore:
         )
         self.lobby.update_table_policy("seat_host", next_pol)
         return self.lobby_status()
+
+    def start_lobby_tunnel(self, params: Mapping[str, object]) -> dict[str, object]:
+        """Start managed 1-click tunnel subprocess & update lobby ConnectionTierConfig."""
+        conn = self.lobby.connection
+        raw_prov = str(params.get("tunnel_provider", conn.tunnel_provider or "cloudflare_tunnel"))
+        provider: TunnelProvider = (
+            cast(TunnelProvider, raw_prov)
+            if raw_prov in {"cloudflare_tunnel", "custom"}
+            else "cloudflare_tunnel"
+        )
+        raw_cmd = params.get("custom_command")
+        cmd_seq: tuple[str, ...] | None = (
+            tuple(str(part) for part in raw_cmd)
+            if isinstance(raw_cmd, Sequence) and not isinstance(raw_cmd, (str, bytes))
+            else None
+        )
+        local_port = conn.port
+        if "local_port" in params and params["local_port"] is not None:
+            local_port = int(str(params["local_port"]))
+        local_host = str(params.get("local_host") or conn.bind_host or "127.0.0.1")
+        public_override = str(params["public_url"]) if params.get("public_url") else None
+        tunnel_res = self.tunnel_manager.start(
+            provider,
+            local_host=local_host,
+            local_port=max(1, min(65535, local_port)),
+            custom_command=cmd_seq,
+            public_url_override=public_override,
+        )
+        pub_url = tunnel_res.get("public_url")
+        if isinstance(pub_url, str) and pub_url:
+            self.lobby.connection = self.lobby.connection.model_copy(
+                update={
+                    "tier": "one_click_tunnel",
+                    "tunnel_provider": provider,
+                    "public_url": pub_url,
+                }
+            )
+        return {"tunnel": tunnel_res, "lobby": self.lobby_status()}
+
+    def stop_lobby_tunnel(self) -> dict[str, object]:
+        """Stop managed 1-click tunnel subprocess & clear tunnel public_url."""
+        prev_url = self.tunnel_manager.status().get("public_url")
+        tunnel_res = self.tunnel_manager.stop()
+        if prev_url and self.lobby.connection.public_url == prev_url:
+            self.lobby.connection = self.lobby.connection.model_copy(
+                update={"public_url": None, "tunnel_provider": "none", "tier": "lan_direct"}
+            )
+        return {"tunnel": tunnel_res, "lobby": self.lobby_status()}
 
     def create_lobby_invite(self, params: Mapping[str, object]) -> dict[str, object]:
         """Issue an RPG-XXXX-YYYY invite code and connection tier descriptor."""
@@ -1084,12 +1144,24 @@ class HeadlessLibraryStore:
         if resp.accepted and resp.status == "connected" and resp.seat_id is not None:
             tok = f"mdh_seat_{secrets.token_urlsafe(18)}"
             self._lobby_seat_tokens[_hash_token(tok)] = resp.seat_id
+            if (
+                resp.seat_role == "player"
+                and self._active_runtime is not None
+                and not self.lobby.seats[resp.seat_id].controlled_entity_ids
+            ):
+                self._active_runtime.bind_seat_entity(
+                    resp.seat_id,
+                    entity_name=req.display_name,
+                )
             out["seat_token"] = tok
         return out
 
     def approve_waiting_request(self, params: Mapping[str, object]) -> dict[str, object]:
         """Approve a pending waiting-room guest and mint a bearer token for that seat."""
         req_id = str(params["request_id"])
+        explicit_entities = "controlled_entity_ids" in params and bool(
+            params["controlled_entity_ids"]
+        )
         raw_ents = params.get("controlled_entity_ids", ("pc_lead",))
         ents = (
             tuple(str(x) for x in raw_ents) if isinstance(raw_ents, (list, tuple)) else ("pc_lead",)
@@ -1100,6 +1172,16 @@ class HeadlessLibraryStore:
             controlled_entity_ids=ents,
             remember_device=bool(params.get("remember_device", False)),
         )
+        if (
+            not explicit_entities
+            and seat.seat_role == "player"
+            and self._active_runtime is not None
+        ):
+            self._active_runtime.bind_seat_entity(
+                seat.seat_id,
+                entity_name=seat.display_name,
+            )
+            seat = self.lobby.seats[seat.seat_id]
         tok = f"mdh_seat_{secrets.token_urlsafe(18)}"
         self._lobby_seat_tokens[_hash_token(tok)] = seat.seat_id
         return {"seat": seat.model_dump(mode="json"), "seat_token": tok}

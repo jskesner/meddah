@@ -212,6 +212,12 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         onTurn: () => {
           void refreshSnapshotWithClient(client, "active");
         },
+        onSnapshotUpdated: () => {
+          void refreshSnapshotWithClient(client, "active");
+        },
+        onSafetyAlert: () => {
+          void refreshSnapshotWithClient(client, "active");
+        },
         onError: (msg) => setErrorMessage(msg),
         onClose: () => setWsConnected(false),
       });

@@ -20,8 +20,8 @@ from pathlib import Path
 from typing import cast
 
 from app.cli.campaign_store import HeadlessLibraryStore
-from app.cli.gpu_and_service import run_gpu_check
 from app.cli.models import MudTurnResult
+from app.cli.runtime_multiplayer_and_media_ops import build_live_gpu_inventory
 from app.media import GpuInventorySpec, plan_gpu_allocation
 from app.multiplayer import find_forbidden_guest_fields
 from app.ruleset_vm import SeatRole
@@ -73,8 +73,10 @@ def _resolve_web_static_asset(dist_dir: Path, request_path: str) -> tuple[bytes,
 
 def _default_bootstrap_payload(store: HeadlessLibraryStore) -> dict[str, object]:
     st = store.session_status()
+    inv = build_live_gpu_inventory() if store.ai_provider != "none" else GpuInventorySpec()
     gpu_plan = plan_gpu_allocation(
-        GpuInventorySpec(),
+        inv,
+        prefer_tier_c_cloud=(store.ai_provider in {"openai", "anthropic", "gemini"}),
         ai_provider_configured=(store.ai_provider != "none"),
     )
     return {
@@ -467,11 +469,10 @@ def dispatch_rpc_method(
         return {"admin_token": store.rotate_admin_token()}
 
     if method == "system.gpu_check":
+        from app.cli.gpu_and_service import run_gpu_check
+
         report = run_gpu_check()
-        inv = GpuInventorySpec(
-            gpu_count=len(report.gpu_names),
-            vram_gb=report.vram_gb_estimate or 0.0,
-        )
+        inv = build_live_gpu_inventory()
         plan = plan_gpu_allocation(
             inv,
             ai_provider_configured=(store.ai_provider != "none"),
@@ -485,6 +486,10 @@ def dispatch_rpc_method(
         return store.lobby_status()
     if method == "lobby.configure":
         return store.configure_lobby(args)
+    if method == "lobby.start_tunnel":
+        return store.start_lobby_tunnel(args)
+    if method == "lobby.stop_tunnel":
+        return store.stop_lobby_tunnel()
     if method == "lobby.create_invite":
         return store.create_lobby_invite(args)
     if method == "lobby.revoke_invite":
@@ -505,11 +510,52 @@ def dispatch_rpc_method(
     if method == "lobby.update_seat":
         return store.update_lobby_seat(str(args["seat_id"]), args)
 
+    if method == "multiplayer.status":
+        rt = store.ensure_active_runtime()
+        return rt.multiplayer_status()
+
+    if method in {
+        "multiplayer.bind_seat_entity",
+        "multiplayer.disconnect_seat",
+        "multiplayer.reconnect_seat",
+    }:
+        if seat_role not in {"host", "gm", "co_gm"}:
+            raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
+        rt = store.ensure_active_runtime()
+        target_seat = str(args["seat_id"])
+        if method == "multiplayer.bind_seat_entity":
+            out = rt.bind_seat_entity(
+                target_seat,
+                entity_id=str(args["entity_id"]) if args.get("entity_id") else None,
+                entity_name=str(args["entity_name"]) if args.get("entity_name") else None,
+                room_id=str(args["room_id"]) if args.get("room_id") else None,
+            )
+            store._persist_active_engine()
+            return out
+        if method == "multiplayer.disconnect_seat":
+            handoff = rt.multiplayer_gateway.disconnect_client(target_seat)
+            return handoff.model_dump(mode="json")
+        return rt.multiplayer_gateway.reconnect_client(
+            target_seat,
+            last_seen_event_seq=(
+                int(str(args["last_seen_event_seq"]))
+                if args.get("last_seen_event_seq") is not None
+                else None
+            ),
+        )
+
     if method == "session.snapshot":
         rt = store.ensure_active_runtime()
         m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
-        buf = store.get_spectator_buffer(seat_id)
-        return rt.build_snapshot(seat=m_seat, policy=store.lobby.policy, spectator_buffer=buf)
+        buf = store.get_spectator_buffer(seat_id, seat_role=m_seat.seat_role)
+        now_ms_raw = args.get("now_ms")
+        now_ms = int(str(now_ms_raw)) if now_ms_raw is not None else None
+        return rt.build_snapshot(
+            seat=m_seat,
+            policy=store.lobby.policy,
+            spectator_buffer=buf,
+            now_ms=now_ms,
+        )
 
     if method == "vtt.action":
         if seat_role == "spectator":
@@ -569,7 +615,22 @@ def dispatch_rpc_method(
 
     if method == "safety.action":
         rt = store.ensure_active_runtime()
-        return rt.handle_safety_action(str(args["action"]), args, seat_id=seat_id)
+        out = rt.handle_safety_action(
+            str(args["action"]),
+            args,
+            seat_id=seat_id,
+            seat_role=seat_role,
+        )
+        store._persist_active_engine()
+        return out
+
+    if method == "media.action":
+        rt = store.ensure_active_runtime()
+        return rt.handle_media_action(
+            str(args["action"]),
+            args,
+            seat_role=seat_role,
+        )
 
     if method == "module.action":
         rt = store.ensure_active_runtime()
@@ -635,7 +696,7 @@ class MeddahHeadlessServer:
         self.web_client_dir = web_client_dir
         self._tcp_server: asyncio.AbstractServer | None = None
         self._unix_server: asyncio.AbstractServer | None = None
-        self._ws_clients: set[asyncio.StreamWriter] = set()
+        self._ws_clients: dict[asyncio.StreamWriter, tuple[str, SeatRole]] = {}
         self._shutdown_event = asyncio.Event()
         self.shutdown_checkpoint_written = False
 
@@ -685,6 +746,7 @@ class MeddahHeadlessServer:
         if self.store.active_engine is not None and not self.shutdown_checkpoint_written:
             self.store.checkpoint_session(label="shutdown_checkpoint")
             self.shutdown_checkpoint_written = True
+        self.store.tunnel_manager.stop()
         self.store._close_active_runtime()
 
         if self._tcp_server is not None:
@@ -872,6 +934,8 @@ class MeddahHeadlessServer:
                 "handout.action",
                 "director.action",
                 "safety.action",
+                "media.action",
+                "multiplayer.status",
             }
             if rpc_method == "lobby.handshake":
                 authed, seat_id, seat_role = True, "guest_handshake", "player"
@@ -915,6 +979,12 @@ class MeddahHeadlessServer:
                 )
                 out = json.dumps({"ok": True, "result": result}).encode("utf-8")
                 await self._send_http(writer, 200, "OK", out)
+                await self._maybe_broadcast_after_http_rpc(
+                    rpc_method,
+                    rpc_params if isinstance(rpc_params, Mapping) else {},
+                    result,
+                    source_seat_id=seat_id,
+                )
             except (KeyError, ValueError, RuntimeError, PermissionError, FileNotFoundError) as exc:
                 err_out = json.dumps({"ok": False, "error": str(exc)}).encode("utf-8")
                 await self._send_http(writer, 400, "Bad Request", err_out)
@@ -949,6 +1019,112 @@ class MeddahHeadlessServer:
         await self._send_http(writer, 404, "Not Found", b'{"error":"Not Found"}')
         writer.close()
 
+    def _resolve_seat_room_id(self, seat_id: str) -> str | None:
+        rt = self.store.active_runtime
+        if rt is None:
+            return None
+        seat = self.store.lobby.seats.get(seat_id)
+        if seat is not None:
+            for eid in seat.controlled_entity_ids:
+                if eid in rt.engine.entity_rooms:
+                    return rt.engine.entity_rooms[eid]
+            if seat.room_id:
+                return seat.room_id
+        return rt.engine.entity_rooms.get(rt.engine.active_entity_id)
+
+    async def _broadcast_ws_event(
+        self,
+        *,
+        event_type: str,
+        source_seat_id: str,
+        room_id: str | None = None,
+        exclude_writer: asyncio.StreamWriter | None = None,
+        payload: Mapping[str, object] | None = None,
+    ) -> None:
+        msg = json.dumps(
+            {
+                "type": event_type,
+                "source_seat_id": source_seat_id,
+                "room_id": room_id,
+                **dict(payload or {}),
+            }
+        ).encode("utf-8")
+        frame = _encode_ws_frame(msg, opcode=0x1, mask=False)
+        dead_writers: list[asyncio.StreamWriter] = []
+        delay_s = self.store.lobby.connection.spectator_delay_seconds
+        for ws_writer, (dst_seat_id, dst_role) in list(self._ws_clients.items()):
+            if exclude_writer is not None and ws_writer is exclude_writer:
+                continue
+            if (
+                dst_role == "spectator"
+                and delay_s > 0
+                and event_type in {"mud_turn", "snapshot_updated"}
+            ):
+                continue
+            if room_id and dst_role not in {"host", "gm", "co_gm"} and dst_seat_id != "seat_host":
+                dst_room = self._resolve_seat_room_id(dst_seat_id)
+                if dst_room and dst_room != room_id:
+                    continue
+            try:
+                ws_writer.write(frame)
+                await ws_writer.drain()
+            except OSError:
+                dead_writers.append(ws_writer)
+        for dead in dead_writers:
+            self._ws_clients.pop(dead, None)
+
+    async def _maybe_broadcast_after_http_rpc(
+        self,
+        method: str,
+        params: Mapping[str, object],
+        result: object,
+        *,
+        source_seat_id: str,
+    ) -> None:
+        if not self._ws_clients:
+            return
+        if method == "safety.action" and params.get("action") == "trigger_xcard":
+            await self._broadcast_ws_event(
+                event_type="xcard_paused",
+                source_seat_id=source_seat_id,
+                room_id=None,
+                payload={"xcard": result},
+            )
+            return
+        mutating_prefixes = (
+            "mud.command",
+            "vtt.action",
+            "sheet.action",
+            "handout.action",
+            "director.action",
+            "studio.action",
+            "safety.action",
+            "module.action",
+            "media.action",
+            "multiplayer.bind_seat_entity",
+            "multiplayer.disconnect_seat",
+            "multiplayer.reconnect_seat",
+            "lobby.",
+            "session.start",
+            "session.switch",
+            "session.rewind",
+            "session.wrap_up",
+            "session.end",
+            "ruleset.hot_reload_campaign",
+        )
+        if not any(method == p or method.startswith(p) for p in mutating_prefixes):
+            return
+        room_id: str | None = None
+        if method == "mud.command" and isinstance(result, Mapping):
+            raw_rm = result.get("current_room_id")
+            room_id = str(raw_rm) if raw_rm else None
+        await self._broadcast_ws_event(
+            event_type="snapshot_updated",
+            source_seat_id=source_seat_id,
+            room_id=room_id,
+            payload={"method": method},
+        )
+
     async def _serve_ws_loop(
         self,
         reader: asyncio.StreamReader,
@@ -957,7 +1133,7 @@ class MeddahHeadlessServer:
         seat_id: str,
         seat_role: SeatRole,
     ) -> None:
-        self._ws_clients.add(writer)
+        self._ws_clients[writer] = (seat_id, seat_role)
         try:
             while True:
                 frame = await _read_ws_frame_async(reader)
@@ -992,6 +1168,8 @@ class MeddahHeadlessServer:
                 cid = str(msg["campaign_id"]) if msg.get("campaign_id") else None
                 channel = str(msg["channel"]) if msg.get("channel") else None
                 language = str(msg["language"]) if msg.get("language") else None
+                res_room: str | None = None
+                turn_payload: object | None = None
                 try:
                     res = dispatch_rpc_method(
                         self.store,
@@ -1005,15 +1183,34 @@ class MeddahHeadlessServer:
                         seat_id=seat_id,
                         seat_role=seat_role,
                     )
+                    turn_payload = res
+                    if isinstance(res, Mapping):
+                        raw_rm = res.get("current_room_id")
+                        res_room = str(raw_rm) if raw_rm else None
                     out = json.dumps({"type": "mud_turn", "result": res}).encode("utf-8")
                 except (KeyError, ValueError, RuntimeError, PermissionError) as exc:
                     out = json.dumps({"type": "error", "error": str(exc)}).encode("utf-8")
                 writer.write(_encode_ws_frame(out, opcode=0x1, mask=False))
                 await writer.drain()
+                if turn_payload is not None:
+                    await self._broadcast_ws_event(
+                        event_type="mud_turn",
+                        source_seat_id=seat_id,
+                        room_id=res_room,
+                        exclude_writer=writer,
+                        payload={"result": turn_payload},
+                    )
         except (OSError, json.JSONDecodeError):
             pass
         finally:
-            self._ws_clients.discard(writer)
+            self._ws_clients.pop(writer, None)
+            if (
+                seat_role == "player"
+                and self.store.active_runtime is not None
+                and seat_id in self.store.lobby.seats
+            ):
+                with contextlib.suppress(KeyError):
+                    self.store.active_runtime.multiplayer_gateway.disconnect_client(seat_id)
             with contextlib.suppress(OSError):
                 writer.close()
 
@@ -1157,6 +1354,8 @@ class WsMudClient:
                 parsed = json.loads(data.decode("utf-8"))
                 if parsed.get("type") == "error":
                     raise RuntimeError(str(parsed.get("error", "Remote command failed")))
+                if parsed.get("type") != "mud_turn":
+                    continue
                 return MudTurnResult.model_validate(cast(dict[str, object], parsed["result"]))
 
     def close(self) -> None:

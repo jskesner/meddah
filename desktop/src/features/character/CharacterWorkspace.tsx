@@ -409,30 +409,41 @@ export function CharacterWorkspace({
     <section className="char-workspace" aria-label="Dynamic Character Sheet">
       {/* Hero Portrait, Token Auto-Swap, Form Switcher & Disguise Wardrobe */}
       <div className="char-hero-card">
-        <div>
-          <h3 data-testid="char-display-name">
-            {displayedIdentityName} · Level {sheet.level} {sheet.ancestry} {sheet.archetype}
-          </h3>
-          <p>
-            Faction: <strong>{displayedFaction}</strong> · Derived Defense:{" "}
-            <strong data-testid="char-defense">{totalDefense}</strong> (Base {sheet.baseDefense} +
-            Form {activeForm.defenseBonus} + Stance {activeDefenseStanceBonus})
-          </p>
-          <div className="vtt-badge-row">
-            <span className="status-pill" data-testid="char-portrait-preview">
-              Portrait: {activeForm.portraitLabel}
-            </span>
-            <span className="status-pill" data-testid="char-token-preview">
-              Token: {activeForm.tokenBadge}
-            </span>
-            <span className="status-pill" data-testid="char-topology-badge">
-              Anatomy: {activeForm.anatomyTopology}
-            </span>
-            {activeDisguise.presetId !== "none" && (
-              <span className="status-pill">
-                Disguise: {activeDisguise.label} (Heat {activeDisguise.aliasHeat})
+        <div style={{ display: "flex", alignItems: "center", gap: "1rem" }}>
+          {liveCharacter?.portrait_svg && (
+            <img
+              className="char-portrait-svg"
+              alt={`Portrait of ${displayedIdentityName}`}
+              src={`data:image/svg+xml;utf8,${encodeURIComponent(liveCharacter.portrait_svg)}`}
+              width={72}
+              height={72}
+            />
+          )}
+          <div>
+            <h3 data-testid="char-display-name">
+              {displayedIdentityName} · Level {sheet.level} {sheet.ancestry} {sheet.archetype}
+            </h3>
+            <p>
+              Faction: <strong>{displayedFaction}</strong> · Derived Defense:{" "}
+              <strong data-testid="char-defense">{totalDefense}</strong> (Base {sheet.baseDefense} +
+              Form {activeForm.defenseBonus} + Stance {activeDefenseStanceBonus})
+            </p>
+            <div className="vtt-badge-row">
+              <span className="status-pill" data-testid="char-portrait-preview">
+                Portrait: {activeForm.portraitLabel}
               </span>
-            )}
+              <span className="status-pill" data-testid="char-token-preview">
+                Token: {activeForm.tokenBadge}
+              </span>
+              <span className="status-pill" data-testid="char-topology-badge">
+                Anatomy: {activeForm.anatomyTopology}
+              </span>
+              {activeDisguise.presetId !== "none" && (
+                <span className="status-pill">
+                  Disguise: {activeDisguise.label} (Heat {activeDisguise.aliasHeat})
+                </span>
+              )}
+            </div>
           </div>
         </div>
 
