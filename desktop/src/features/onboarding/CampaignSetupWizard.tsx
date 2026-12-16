@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
+import type { GpuCheckResult } from "../../services/types.ts";
 
 export interface OnboardingConfig {
   playMode: "solo" | "gmless_coop" | "hosted_multiplayer" | "headless_remote";
@@ -35,12 +36,20 @@ export function CampaignSetupWizard({
   open,
   availableRulesets,
   worldStarters,
+  gpuInfo,
+  onRunGpuCheck,
+  hasSidecarBridge = false,
+  isConnected = false,
   onComplete,
   onClose,
 }: {
   open: boolean;
   availableRulesets?: readonly { package_id: string; name: string }[];
   worldStarters?: readonly { id: string; label: string }[];
+  gpuInfo?: GpuCheckResult | null;
+  onRunGpuCheck?: () => Promise<void>;
+  hasSidecarBridge?: boolean;
+  isConnected?: boolean;
   onComplete: (config: OnboardingConfig) => void;
   onClose: () => void;
 }) {
@@ -66,6 +75,22 @@ export function CampaignSetupWizard({
       );
     }
   }, [availableRulesets, config.rulesetId]);
+
+  useEffect(() => {
+    if (open && step === 2 && isConnected && onRunGpuCheck) {
+      void Promise.resolve(onRunGpuCheck()).catch(() => undefined);
+    }
+  }, [open, step, isConnected, onRunGpuCheck]);
+
+  useEffect(() => {
+    const hwTier = gpuInfo?.allocation_plan?.hardware_tier;
+    if (!hwTier) return;
+    if (hwTier.startsWith("tier_b")) {
+      setConfig((prev) =>
+        prev.hardwareTier === "tier_a" ? { ...prev, hardwareTier: "tier_b" } : prev,
+      );
+    }
+  }, [gpuInfo]);
 
   const starterOptions =
     worldStarters && worldStarters.length > 0 ? worldStarters : DEFAULT_WORLD_STARTERS;
@@ -161,6 +186,30 @@ export function CampaignSetupWizard({
                 <option value="tier_c">Cloud API (Tier C — Budget Capped)</option>
               </select>
             </div>
+            <div className="vtt-badge-row">
+              {gpuInfo && (
+                <span className="status-pill">
+                  Detected Tier: {gpuInfo.allocation_plan.hardware_tier}
+                  {gpuInfo.gpu_report.gpu_names?.length
+                    ? ` (${gpuInfo.gpu_report.gpu_names[0]})`
+                    : ""}
+                </span>
+              )}
+              {onRunGpuCheck && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => void Promise.resolve(onRunGpuCheck()).catch(() => undefined)}
+                >
+                  Detect GPU Tier
+                </button>
+              )}
+            </div>
+            {!isConnected && hasSidecarBridge && (
+              <p className="vtt-muted-note">
+                Offline Electron mode: launching will auto-start the bundled Python sidecar.
+              </p>
+            )}
           </div>
         )}
 

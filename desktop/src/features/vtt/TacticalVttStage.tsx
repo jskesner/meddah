@@ -1,6 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
-import type { SessionSnapshot } from "../../services/types.ts";
+import type { SeatRoleId, SessionSnapshot } from "../../services/types.ts";
 import type { TimeOfDaySlot } from "../../themes/types.ts";
 import { PixiCanvasOverlay } from "./PixiCanvasOverlay.tsx";
 import { TurnOrderStrip } from "./TurnOrderStrip.tsx";
@@ -66,6 +66,11 @@ export function TacticalVttStage({
   lutTintColor,
   liveVtt,
   pendingReaction,
+  seatRole,
+  worldNodes,
+  dungeonFloors,
+  activeRoomId,
+  onNavigateRoom,
   onVttAction,
 }: {
   timeOfDay: TimeOfDaySlot;
@@ -74,9 +79,19 @@ export function TacticalVttStage({
   lutTintColor: string;
   liveVtt?: SessionSnapshot["vtt"] | null;
   pendingReaction?: SessionSnapshot["mud"]["pending_reaction"] | null;
+  seatRole?: SeatRoleId;
+  worldNodes?: SessionSnapshot["studios"]["world_nodes"];
+  dungeonFloors?: Array<{ floor_index: number; label: string; room_ids: string[] }>;
+  activeRoomId?: string;
+  onNavigateRoom?: (roomId: string) => void;
   onVttAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
 }) {
+  const canUseGmPerspective =
+    !seatRole || seatRole === "host" || seatRole === "gm" || seatRole === "co_gm";
+  const isSpectator = seatRole === "spectator";
+
   const [scene, setScene] = useState<VttSceneState>(() => createInitialVttScene());
+  const [viewMode, setViewMode] = useState<"tactical_grid" | "macro_graph">("tactical_grid");
   const [initiative, setInitiative] = useState<TurnInitiativeEntry[]>(() =>
     createInitialInitiative(),
   );
@@ -126,8 +141,164 @@ export function TacticalVttStage({
   const cellRefs = useRef<Record<string, HTMLDivElement | null>>({});
 
   useEffect(() => {
+    if (!canUseGmPerspective && perspective !== "player") {
+      setPerspective("player");
+    }
+  }, [canUseGmPerspective, perspective]);
+
+  useEffect(() => {
     if (!liveVtt) return;
-    if (liveVtt.annotations && liveVtt.annotations.length > 0) {
+    const rawMap = liveVtt.scene_map as Record<string, unknown> | undefined;
+    if (rawMap && (rawMap.tokens || rawMap.scale)) {
+      setScene((prev) => {
+        const sRaw = (rawMap.scale ?? {}) as Record<string, unknown>;
+        const nextScale: VttSceneState["scale"] = {
+          topology: (sRaw.topology as GridTopology) || prev.scale.topology,
+          diagonalMetric: (sRaw.diagonal_metric as DiagonalMetric) || prev.scale.diagonalMetric,
+          cellDistance: Number(sRaw.cell_distance ?? prev.scale.cellDistance),
+          distanceUnit: String(sRaw.distance_unit ?? prev.scale.distanceUnit),
+          scalePreset: (sRaw.scale_preset as ScalePreset) || prev.scale.scalePreset,
+          widthCells: Math.max(1, Number(sRaw.width_cells ?? prev.scale.widthCells)),
+          heightCells: Math.max(1, Number(sRaw.height_cells ?? prev.scale.heightCells)),
+        };
+
+        const rawWalls = Array.isArray(rawMap.walls) ? (rawMap.walls as Record<string, unknown>[]) : [];
+        const mappedWalls: VttSceneState["walls"] = rawWalls.map((w, idx) => ({
+          wallId: String(w.wall_id ?? `wall_${idx}`),
+          x1: Number(w.x1 ?? 0),
+          y1: Number(w.y1 ?? 0),
+          x2: Number(w.x2 ?? 0),
+          y2: Number(w.y2 ?? 0),
+          sightBlock: (w.sight_block as "none" | "normal") || "normal",
+          lightBlock: Boolean(w.light_block ?? true),
+          zBottom: Number(w.z_bottom ?? 0),
+          zTop: Number(w.z_top ?? 10),
+          doorState: (w.door_state as "none" | "open" | "closed" | "locked") || "none",
+          coverGrade: (w.cover_grade as VttSceneState["walls"][number]["coverGrade"]) || "none",
+        }));
+
+        const rawLights = Array.isArray(rawMap.lights)
+          ? (rawMap.lights as Record<string, unknown>[])
+          : [];
+        const mappedLights: VttSceneState["lights"] = rawLights.map((lt, idx) => ({
+          lightId: String(lt.light_id ?? `light_${idx}`),
+          x: Number(lt.x ?? 1),
+          y: Number(lt.y ?? 2),
+          z: Number(lt.z ?? 3),
+          brightRadiusCells: Number(lt.bright_radius_cells ?? 4),
+          dimRadiusCells: Number(lt.dim_radius_cells ?? 7),
+          colorTint: String(lt.color_tint ?? "#fbbf24"),
+          enabled: Boolean(lt.enabled ?? true),
+        }));
+
+        const rawTokens = (rawMap.tokens ?? {}) as Record<string, Record<string, unknown>>;
+        const mappedTokens: Record<string, VttSceneState["tokens"][string]> = {};
+        for (const [eid, tk] of Object.entries(rawTokens)) {
+          const id = String(tk.entity_id ?? eid);
+          const dispRaw = String(tk.faction_disposition ?? "neutral");
+          const disp: FactionDisposition =
+            dispRaw === "ally" || dispRaw === "hostile" ? dispRaw : "neutral";
+          const awRaw = tk.awareness_badge ? String(tk.awareness_badge) : null;
+          const awState =
+            awRaw === "unaware" || awRaw === "suspecting" || awRaw === "detected" ? awRaw : null;
+          const pName = String(tk.perceived_name ?? id);
+          mappedTokens[id] = {
+            entityId: id,
+            trueName: pName,
+            perceivedName: pName,
+            x: Number(tk.x ?? 1),
+            y: Number(tk.y ?? 2),
+            zElevation: Number(tk.z_elevation ?? 0),
+            height: 6,
+            floorId: String(rawMap.floor_id ?? "floor_0"),
+            factionDisposition: disp,
+            visionRangeCells: 12,
+            darkvisionRangeCells: 6,
+            reachCells: 1,
+            moveSpeedCells: 6,
+            awarenessState: awState,
+            disguiseAlias: tk.disguise_badge ? pName : null,
+            disguiseSeenThrough: false,
+            conditions: [],
+          };
+        }
+
+        const liveAnns = (liveVtt.annotations ?? []).map((ann, idx) => ({
+          annotationId: ann.annotation_id || `live_ann_${idx}`,
+          authorSeatId: ann.gm_only ? "gm" : "seat_1",
+          kind: "sticky_pin" as const,
+          x: ann.x,
+          y: ann.y,
+          label: ann.label,
+          gmOnly: Boolean(ann.gm_only),
+        }));
+
+        const mappedFloors: VttSceneState["floors"] =
+          dungeonFloors && dungeonFloors.length > 0
+            ? dungeonFloors.map((fl) => ({
+                floorId: `floor_${fl.floor_index}`,
+                label: fl.label,
+                baseElevation: fl.floor_index * 10,
+              }))
+            : prev.floors;
+
+        return {
+          ...prev,
+          sceneId: String(rawMap.scene_id ?? prev.sceneId),
+          roomId: String(rawMap.room_id ?? prev.roomId),
+          activeFloorId: String(rawMap.floor_id ?? prev.activeFloorId),
+          floors: mappedFloors,
+          scale: nextScale,
+          walls: mappedWalls,
+          lights: mappedLights,
+          tokens: mappedTokens,
+          annotations: liveAnns,
+          cellElevations: (rawMap.cell_elevations as Record<string, number>) ?? {},
+          difficultCells: Array.isArray(rawMap.difficult_cells)
+            ? (rawMap.difficult_cells as string[])
+            : [],
+        };
+      });
+      const rawTkDict = (rawMap.tokens ?? {}) as Record<string, Record<string, unknown>>;
+      const tokenSummaries = Object.entries(rawTkDict).map(([eid, tk]) => ({
+        entityId: String(tk.entity_id ?? eid),
+        perceivedName: String(tk.perceived_name ?? tk.entity_id ?? eid),
+        factionDisposition: (
+          tk.faction_disposition === "ally" || tk.faction_disposition === "hostile"
+            ? tk.faction_disposition
+            : "neutral"
+        ) as FactionDisposition,
+        x: Number(tk.x ?? 1),
+        y: Number(tk.y ?? 2),
+      }));
+      const leadToken =
+        tokenSummaries.find((t) => t.factionDisposition === "ally") ?? tokenSummaries[0];
+      if (leadToken) {
+        setCursor({ x: leadToken.x, y: leadToken.y });
+        setCameraFocusLabel(`${leadToken.perceivedName} (${leadToken.x}, ${leadToken.y})`);
+      }
+      const flowObj = liveVtt.flow_state as
+        | {
+            turn_order?: string[];
+          }
+        | undefined;
+      if ((!flowObj?.turn_order || flowObj.turn_order.length === 0) && tokenSummaries.length > 0) {
+        setInitiative(
+          tokenSummaries.map((tok, idx) => ({
+            entityId: tok.entityId,
+            label: tok.perceivedName,
+            factionDisposition: tok.factionDisposition,
+            initiative: Math.max(1, 20 - idx * 2),
+            reactionAvailable: true,
+            delayed: false,
+            readying: false,
+            conditions: [],
+            hiddenFromPlayers: false,
+          })),
+        );
+        setActiveTurnIdx(0);
+      }
+    } else if (liveVtt.annotations && liveVtt.annotations.length > 0) {
       setScene((prev) => ({
         ...prev,
         annotations: liveVtt.annotations.map((ann, idx) => ({
@@ -151,32 +322,49 @@ export function TacticalVttStage({
           delayed_entities?: string[];
         }
       | undefined;
-    if (flow && flow.mode) {
-      setFlowMode(flow.mode);
+    if (flow && Array.isArray(flow.turn_order) && flow.turn_order.length > 0) {
+      if (flow.mode) {
+        setFlowMode(flow.mode);
+      }
       if (typeof flow.round_number === "number" && flow.round_number > 0) {
         setRoundNumber(flow.round_number);
       }
-      if (Array.isArray(flow.turn_order) && flow.turn_order.length > 0) {
-        const delayedSet = new Set(flow.delayed_entities ?? []);
-        const mapped: TurnInitiativeEntry[] = flow.turn_order.map((eid) => ({
+      const rawMapObj = (liveVtt.scene_map ?? {}) as Record<string, unknown>;
+      const rawTkObj = (rawMapObj.tokens ?? {}) as Record<string, Record<string, unknown>>;
+      const delayedSet = new Set(flow.delayed_entities ?? []);
+      const mapped: TurnInitiativeEntry[] = flow.turn_order.map((eid) => {
+        const tkInfo = rawTkObj[eid];
+        const dispLabel = String(tkInfo?.perceived_name ?? eid);
+        const disp =
+          tkInfo?.faction_disposition === "ally" || tkInfo?.faction_disposition === "hostile"
+            ? tkInfo.faction_disposition
+            : eid.startsWith("pc")
+              ? "ally"
+              : "hostile";
+        return {
           entityId: eid,
-          label: eid,
-          factionDisposition: eid.startsWith("pc") ? "ally" : "hostile",
+          label: dispLabel,
+          factionDisposition: disp,
           initiative: Number(flow.initiative_scores?.[eid] ?? 10),
           reactionAvailable: true,
           delayed: delayedSet.has(eid),
           readying: false,
           conditions: [],
           hiddenFromPlayers: false,
-        }));
-        setInitiative(mapped);
-        if (flow.active_entity_id) {
-          const idx = mapped.findIndex((m) => m.entityId === flow.active_entity_id);
-          if (idx >= 0) setActiveTurnIdx(idx);
-        }
+        };
+      });
+      setInitiative(mapped);
+      if (flow.active_entity_id) {
+        const idx = mapped.findIndex((m) => m.entityId === flow.active_entity_id);
+        if (idx >= 0) setActiveTurnIdx(idx);
+      }
+    } else if (flow && flow.mode) {
+      setFlowMode(flow.mode);
+      if (typeof flow.round_number === "number" && flow.round_number > 0) {
+        setRoundNumber(flow.round_number);
       }
     }
-  }, [liveVtt]);
+  }, [liveVtt, dungeonFloors]);
 
   // Modern Web Guidance toolbar roving-tabindex fallback when native focusgroup is unavailable
   useEffect(() => {
@@ -232,7 +420,9 @@ export function TacticalVttStage({
     };
   }, []);
 
-  const cryptDoorWall = scene.walls.find((w) => w.wallId === "wall_crypt_door");
+  const cryptDoorWall =
+    scene.walls.find((w) => w.wallId === "wall_crypt_door") ??
+    scene.walls.find((w) => w.doorState !== "none");
   const cryptDoorOpen = cryptDoorWall?.doorState === "open";
   const lutClamped = highContrast || timeOfDay === "deep_indoor";
   const effectiveLutLabel = highContrast
@@ -241,9 +431,19 @@ export function TacticalVttStage({
       ? "Neutral Masked (Deep Indoor)"
       : `Active (${timeOfDay})`;
 
+  const tokensList = useMemo(() => Object.values(scene.tokens), [scene.tokens]);
+  const observerTokenIds = useMemo(() => {
+    const allies = tokensList.filter((t) => t.factionDisposition === "ally").map((t) => t.entityId);
+    if (scene.tokens.npc_scout && !allies.includes("npc_scout")) {
+      allies.push("npc_scout");
+    }
+    if (allies.length > 0) return allies;
+    return tokensList.length > 0 ? [tokensList[0].entityId] : [];
+  }, [tokensList, scene.tokens]);
+
   const fogInfo = useMemo(
-    () => computeFogStates(scene, ["pc_rowan", "npc_scout"]),
-    [scene],
+    () => computeFogStates(scene, observerTokenIds),
+    [scene, observerTokenIds],
   );
 
   const activeStencil: AoeStencilSpec | null = useMemo(() => {
@@ -276,11 +476,13 @@ export function TacticalVttStage({
     [scene.annotations, perspective],
   );
 
-  const tokensList = useMemo(() => Object.values(scene.tokens), [scene.tokens]);
-
   function getCellVisibility(cx: number, cy: number): FogCellState {
     const key = `${cx},${cy}`;
     if (perspective === "gm") return "visible";
+    const liveFow = (liveVtt?.fow_states as Record<string, string> | undefined)?.[key];
+    if (liveFow === "visible" || liveFow === "explored_memory" || liveFow === "unexplored") {
+      return liveFow;
+    }
     return fogInfo.gridStates[key] ?? "unexplored";
   }
 
@@ -375,6 +577,12 @@ export function TacticalVttStage({
     announceCellSummary(cx, cy);
   }
 
+  const primaryToken =
+    scene.tokens.pc_rowan ??
+    tokensList.find((t) => t.factionDisposition === "ally") ??
+    tokensList[0] ??
+    null;
+
   function announceCellSummary(cx: number, cy: number) {
     const key = `${cx},${cy}`;
     const cellElev = scene.cellElevations[key] ?? 0;
@@ -382,15 +590,17 @@ export function TacticalVttStage({
     const cellTokens =
       fow === "visible" ? tokensList.filter((t) => Math.round(t.x) === cx && Math.round(t.y) === cy) : [];
     const tokenNames = cellTokens.map((t) => resolveTokenPresentation(t, perspective).displayName);
-    const dist = compute3dDistance(
-      scene.scale,
-      scene.tokens.pc_rowan.x,
-      scene.tokens.pc_rowan.y,
-      scene.tokens.pc_rowan.zElevation,
-      cx,
-      cy,
-      cellElev,
-    );
+    const dist = primaryToken
+      ? compute3dDistance(
+          scene.scale,
+          primaryToken.x,
+          primaryToken.y,
+          primaryToken.zElevation,
+          cx,
+          cy,
+          cellElev,
+        )
+      : { distance3dWorld: 0, distanceUnit: scene.scale.distanceUnit, horizontalCells: 0 };
     const summary = `Cell (${cx}, ${cy}), elevation ${cellElev} ${scene.scale.distanceUnit}, ${FOW_LABEL[fow]}, distance ${dist.distance3dWorld} ${dist.distanceUnit}${
       tokenNames.length > 0 ? `, occupied by ${tokenNames.join(", ")}` : ""
     }`;
@@ -474,10 +684,11 @@ export function TacticalVttStage({
   }
 
   function handleToggleDoor() {
+    const doorWallId = cryptDoorWall?.wallId ?? "wall_crypt_door";
     setScene((prev) => ({
       ...prev,
       walls: prev.walls.map((w) =>
-        w.wallId === "wall_crypt_door"
+        w.wallId === doorWallId
           ? { ...w, doorState: w.doorState === "open" ? "closed" : "open" }
           : w,
       ),
@@ -485,8 +696,8 @@ export function TacticalVttStage({
     const msg = cryptDoorOpen ? "Closed crypt door (LoS sealed)." : "Opened crypt door (LoS clear).";
     setStatusMessage(msg);
     announce(msg);
-    if (onVttAction) {
-      void onVttAction("toggle_door", { wall_id: "wall_crypt_door" });
+    if (onVttAction && !isSpectator) {
+      void onVttAction("toggle_door", { wall_id: doorWallId });
     }
   }
 
@@ -519,20 +730,22 @@ export function TacticalVttStage({
     cursorFow === "visible"
       ? tokensList.filter((t) => Math.round(t.x) === cursor.x && Math.round(t.y) === cursor.y)
       : [];
-  const rowan = scene.tokens.pc_rowan;
-  const cursorDist = compute3dDistance(
-    scene.scale,
-    rowan.x,
-    rowan.y,
-    rowan.zElevation,
-    cursor.x,
-    cursor.y,
-    cursorElevation,
-  );
+  const cursorDist = primaryToken
+    ? compute3dDistance(
+        scene.scale,
+        primaryToken.x,
+        primaryToken.y,
+        primaryToken.zElevation,
+        cursor.x,
+        cursor.y,
+        cursorElevation,
+      )
+    : { distance3dWorld: 0, distanceUnit: scene.scale.distanceUnit, horizontalCells: 0 };
   const inspectedHostile = cursorTokens.find((t) => t.factionDisposition === "hostile") ?? null;
-  const inspectedCover = inspectedHostile
-    ? evaluateCover(scene, "pc_rowan", inspectedHostile.entityId)
-    : null;
+  const inspectedCover =
+    inspectedHostile && primaryToken
+      ? evaluateCover(scene, primaryToken.entityId, inspectedHostile.entityId)
+      : null;
 
   return (
     <section className="vtt-stage" aria-label="2.5D Multi-Scale Tactical VTT">
@@ -568,20 +781,39 @@ export function TacticalVttStage({
           <button
             type="button"
             className="btn btn-secondary"
-            aria-pressed={perspective === "gm"}
-            onClick={() => {
-              const next: VttPerspective = perspective === "player" ? "gm" : "player";
-              setPerspective(next);
-              const msg = `Switched VTT view to ${next === "gm" ? "GM Omniscient" : "Player FoW"}.`;
-              setStatusMessage(msg);
-              announce(msg);
-            }}
+            aria-pressed={viewMode === "tactical_grid"}
+            onClick={() => setViewMode("tactical_grid")}
           >
-            GM Omniscient
+            Tactical Grid
           </button>
           <button
             type="button"
             className="btn btn-secondary"
+            aria-pressed={viewMode === "macro_graph"}
+            onClick={() => setViewMode("macro_graph")}
+          >
+            Macro Room Graph
+          </button>
+          {canUseGmPerspective && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-pressed={perspective === "gm"}
+              onClick={() => {
+                const next: VttPerspective = perspective === "player" ? "gm" : "player";
+                setPerspective(next);
+                const msg = `Switched VTT view to ${next === "gm" ? "GM Omniscient" : "Player FoW"}.`;
+                setStatusMessage(msg);
+                announce(msg);
+              }}
+            >
+              GM Omniscient
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isSpectator}
             aria-pressed={cryptDoorOpen}
             onClick={handleToggleDoor}
           >
@@ -603,17 +835,20 @@ export function TacticalVttStage({
           <button
             type="button"
             className="btn btn-secondary"
+            disabled={isSpectator}
             onClick={() => emitPing(cursor.x, cursor.y, false)}
           >
             Ping Cursor
           </button>
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => emitPing(cursor.x, cursor.y, true)}
-          >
-            GM Camera Pull
-          </button>
+          {canUseGmPerspective && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => emitPing(cursor.x, cursor.y, true)}
+            >
+              GM Camera Pull
+            </button>
+          )}
         </div>
       </div>
 
@@ -638,8 +873,8 @@ export function TacticalVttStage({
                 ...prev,
                 scale: { ...prev.scale, ...SCALE_PRESET_CONFIGS[preset] },
               }));
-              if (onVttAction) {
-                void onVttAction("set_scale_preset", { scale_preset: preset });
+              if (onVttAction && !isSpectator) {
+                void onVttAction("set_scale_preset", { preset });
               }
             }}
           >
@@ -797,6 +1032,13 @@ export function TacticalVttStage({
               .join(", ") || "none"}
             )
           </span>
+          {Array.isArray((liveVtt?.aoe_preview as { hit_token_ids?: string[] } | undefined)?.hit_token_ids) && (
+            <span className="status-pill">
+              Server AoE Hits:{" "}
+              {(liveVtt?.aoe_preview as { hit_token_ids?: string[] })?.hit_token_ids?.join(", ") ||
+                "none"}
+            </span>
+          )}
         </div>
       )}
 
@@ -830,6 +1072,38 @@ export function TacticalVttStage({
             Place Pin at Cursor
           </button>
         </div>
+      )}
+
+      {viewMode === "macro_graph" && (
+        <section className="panel" aria-label="Macro Room Graph">
+          <h3>Macro Room Graph &amp; Floor Map</h3>
+          <ul className="drawer-list">
+            {(worldNodes ?? []).map((node) => {
+              const isCurrent = (activeRoomId || scene.roomId) === node.node_id;
+              return (
+                <li key={node.node_id} className="mud-log-row">
+                  <span>
+                    <strong>{node.name}</strong> (Floor {node.floor_index ?? 0}) · Exits:{" "}
+                    {(node.exits ?? []).join(", ") || "none"}
+                    {isCurrent ? " [Current]" : ""}
+                  </span>
+                  {onNavigateRoom && !isCurrent && !isSpectator && (
+                    <button
+                      type="button"
+                      className="btn btn-secondary"
+                      onClick={() => onNavigateRoom(node.node_id)}
+                    >
+                      Focus Room ({node.name})
+                    </button>
+                  )}
+                </li>
+              );
+            })}
+            {(!worldNodes || worldNodes.length === 0) && (
+              <li className="vtt-muted-note">No macro world nodes synced yet.</li>
+            )}
+          </ul>
+        </section>
       )}
 
       {statusMessage && (
@@ -989,7 +1263,10 @@ export function TacticalVttStage({
             </strong>
           </p>
           <p>
-            3D Range from Rowan: <strong>{cursorDist.distance3dWorld} {cursorDist.distanceUnit}</strong>{" "}
+            3D Range from {primaryToken?.perceivedName ?? "Actor"}:{" "}
+            <strong>
+              {cursorDist.distance3dWorld} {cursorDist.distanceUnit}
+            </strong>{" "}
             ({cursorDist.horizontalCells} cells) · Camera: <strong>{cameraFocusLabel}</strong>
           </p>
           {inspectedCover && inspectedHostile && (

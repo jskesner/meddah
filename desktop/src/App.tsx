@@ -26,6 +26,7 @@ import { KeybindingsDialog } from "./features/workspace/KeybindingsDialog.tsx";
 import { MediaAudioBar } from "./features/workspace/MediaAudioBar.tsx";
 import { ModuleManagerDrawer } from "./features/workspace/ModuleManagerDrawer.tsx";
 import { SafetyContractDrawer } from "./features/workspace/SafetyContractDrawer.tsx";
+import { ThemeCustomizerDialog } from "./features/workspace/ThemeCustomizerDialog.tsx";
 import { TimepieceWidget } from "./features/workspace/TimepieceWidget.tsx";
 import { XCardPauseModal } from "./features/workspace/XCardPauseModal.tsx";
 import {
@@ -34,10 +35,16 @@ import {
   type KeybindingEntry,
   type WorkspacePresetId,
 } from "./features/workspace/keybindings.ts";
+import {
+  STORAGE_KEYS,
+  formatKeyboardEventShortcut,
+  loadStoredJson,
+  saveStoredJson,
+} from "./features/workspace/workspaceStorage.ts";
 import { MeddahSessionProvider, useMeddahSession } from "./services/MeddahSessionContext.tsx";
 import { BUILTIN_THEMES, THEME_LIST } from "./themes/presets.ts";
 import { applyThemeToDocument, exportRpgThemeJson } from "./themes/themeEngine.ts";
-import type { ThemeId, TimeOfDaySlot } from "./themes/types.ts";
+import type { MeddahThemeDefinition, ThemeId, TimeOfDaySlot } from "./themes/types.ts";
 
 export type WorkspaceTab =
   | "play_table"
@@ -118,9 +125,18 @@ const INITIAL_TIMESKIP: TimeSkipProposalState = {
 };
 
 function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initialThemeId?: ThemeId }) {
-  const [themeId, setThemeId] = useState<ThemeId>(initialThemeId);
+  const [themeId, setThemeId] = useState<ThemeId>(() =>
+    initialThemeId !== "obsidian_grimdark"
+      ? initialThemeId
+      : loadStoredJson<ThemeId>(STORAGE_KEYS.themeId, initialThemeId),
+  );
+  const [customTheme, setCustomTheme] = useState<MeddahThemeDefinition | null>(() =>
+    loadStoredJson<MeddahThemeDefinition | null>(STORAGE_KEYS.customTheme, null),
+  );
   const [timeOfDay, setTimeOfDay] = useState<TimeOfDaySlot>("dusk");
-  const [workspacePreset, setWorkspacePreset] = useState<WorkspacePresetId>("balanced_split");
+  const [workspacePreset, setWorkspacePreset] = useState<WorkspacePresetId>(() =>
+    loadStoredJson<WorkspacePresetId>(STORAGE_KEYS.workspacePreset, "balanced_split"),
+  );
   const [activeTab, setActiveTab] = useState<WorkspaceTab>("play_table");
   const [a11yOpen, setA11yOpen] = useState(false);
   const [handoutsOpen, setHandoutsOpen] = useState(false);
@@ -129,15 +145,20 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const [modulesOpen, setModulesOpen] = useState(false);
   const [opsOpen, setOpsOpen] = useState(false);
   const [safetyOpen, setSafetyOpen] = useState(false);
+  const [themeCustomizerOpen, setThemeCustomizerOpen] = useState(false);
   const [keybindingsOpen, setKeybindingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [exportedThemeJson, setExportedThemeJson] = useState<string | null>(null);
 
   const [entries, setEntries] = useState<MudLogEntry[]>([...INITIAL_MUD_ENTRIES]);
-  const [hotbarSlots, setHotbarSlots] = useState<HotbarSlot[]>([...INITIAL_HOTBAR]);
+  const [hotbarSlots, setHotbarSlots] = useState<HotbarSlot[]>(() =>
+    loadStoredJson<HotbarSlot[]>(STORAGE_KEYS.hotbarSlots, [...INITIAL_HOTBAR]),
+  );
   const [elapsedSeconds, setElapsedSeconds] = useState(14 * 86400 + 19 * 3600 + 40 * 60);
   const [timeSkip, setTimeSkip] = useState<TimeSkipProposalState | null>(INITIAL_TIMESKIP);
-  const [keybindings, setKeybindings] = useState<KeybindingEntry[]>([...DEFAULT_KEYBINDINGS]);
+  const [keybindings, setKeybindings] = useState<KeybindingEntry[]>(() =>
+    loadStoredJson<KeybindingEntry[]>(STORAGE_KEYS.keybindings, [...DEFAULT_KEYBINDINGS]),
+  );
   const [campaignLabel, setCampaignLabel] = useState("Sunken Crypt of Ashfall (classic_d20_fantasy)");
 
   const themeSelectId = useId();
@@ -147,11 +168,32 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const session = useMeddahSession();
   const appliedThemeCampaignRef = useRef<string | null>(null);
 
-  const activeTheme = BUILTIN_THEMES[themeId];
+  const isGmRole =
+    session.seatRole === "host" || session.seatRole === "gm" || session.seatRole === "co_gm";
+  const isConnectedNonGm = session.connectionState === "connected" && !isGmRole;
+  const activeTheme = customTheme ?? BUILTIN_THEMES[themeId];
 
   useEffect(() => {
     applyThemeToDocument(activeTheme, timeOfDay, profile);
   }, [activeTheme, timeOfDay, profile]);
+
+  useEffect(() => {
+    saveStoredJson(STORAGE_KEYS.keybindings, keybindings);
+  }, [keybindings]);
+
+  useEffect(() => {
+    saveStoredJson(STORAGE_KEYS.workspacePreset, workspacePreset);
+  }, [workspacePreset]);
+
+  useEffect(() => {
+    saveStoredJson(STORAGE_KEYS.hotbarSlots, hotbarSlots);
+  }, [hotbarSlots]);
+
+  useEffect(() => {
+    if (isConnectedNonGm && workspacePreset === "gm_dual_pane") {
+      setWorkspacePreset("balanced_split");
+    }
+  }, [isConnectedNonGm, workspacePreset]);
 
   useEffect(() => {
     const snap = session.snapshot;
@@ -278,7 +320,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
 
   function handleVoteTimeSkip(vote: TimeSkipVote) {
     if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
-      void session.callDirectorAction("timeskip_vote", { vote });
+      void session.callDirectorAction("timeskip_vote", { choice: vote });
     }
     if (!timeSkip) return;
     if (vote === "approve") {
@@ -295,7 +337,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
 
   function handleScheduleConcurrent(activity: string) {
     if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
-      void session.callDirectorAction("timeskip_schedule", { activity });
+      void session.callDirectorAction("timeskip_schedule", { activity_label: activity });
     }
     if (!timeSkip) return;
     setTimeSkip({
@@ -304,22 +346,47 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
     });
   }
 
+  async function applyPostConnectOnboarding(cfg: OnboardingConfig) {
+    const slug = `${cfg.worldStarter}_${Date.now().toString(36).slice(-4)}`;
+    await session.createCampaign({
+      campaign_id: slug,
+      name: `${cfg.characterName || "Traveler"} — ${cfg.worldStarter}`,
+      ruleset: cfg.rulesetId,
+    });
+    await session.startSession(slug);
+    if (cfg.moduleProfile && cfg.moduleProfile !== "custom") {
+      await session.callModuleAction("apply_profile", { profile_id: cfg.moduleProfile });
+    }
+    if (cfg.paradigm) {
+      await session.callDirectorAction("set_campaign_paradigm", {
+        paradigm: cfg.paradigm,
+        title: `${cfg.characterName || "Traveler"} Campaign`,
+      });
+    }
+    await session.callSafetyAction("update_contract", {
+      rating_preset: cfg.contentRating,
+      lines: cfg.lines,
+    });
+    if (cfg.characterName.trim()) {
+      await session.callSheetAction("rename_character", { name: cfg.characterName.trim() });
+    }
+    await session.refreshSnapshot();
+  }
+
   function handleOnboardingComplete(cfg: OnboardingConfig) {
     if (session.connectionState === "connected" && session.isAdmin) {
-      const slug = `${cfg.worldStarter}_${Date.now().toString(36).slice(-4)}`;
+      void applyPostConnectOnboarding(cfg);
+      return;
+    }
+    if (session.connectionState !== "connected" && session.hasSidecarBridge) {
+      const provider =
+        cfg.hardwareTier === "tier_a" ? "none" : cfg.hardwareTier === "tier_b" ? "ollama" : "openai";
       void session
-        .createCampaign({
-          campaign_id: slug,
-          name: `${cfg.characterName || "Rowan"} — ${cfg.worldStarter}`,
-          ruleset: cfg.rulesetId,
+        .startLocalSidecar({
+          launchMode: cfg.playMode === "hosted_multiplayer" ? "host_multiplayer" : "solo",
+          aiProvider: provider,
         })
-        .then(() => session.startSession(slug))
-        .then(() =>
-          session.callSafetyAction("update_contract", {
-            rating_preset: cfg.contentRating,
-            lines: cfg.lines,
-          }),
-        );
+        .then(() => applyPostConnectOnboarding(cfg));
       return;
     }
     setCampaignLabel(`${cfg.worldStarter} (${cfg.rulesetId} · ${cfg.hardwareTier})`);
@@ -338,6 +405,91 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       },
     ]);
   }
+
+  useEffect(() => {
+    function handleGlobalKeyDown(e: KeyboardEvent) {
+      const target = e.target as HTMLElement | null;
+      const inEditable = Boolean(
+        target &&
+          (target.tagName === "INPUT" ||
+            target.tagName === "TEXTAREA" ||
+            target.tagName === "SELECT" ||
+            target.isContentEditable),
+      );
+      const combo = formatKeyboardEventShortcut(e);
+      if (!combo) return;
+
+      const matched = keybindings.find(
+        (kb) => kb.shortcut.trim().toLowerCase() === combo.toLowerCase(),
+      );
+      if (inEditable && !e.altKey && !e.ctrlKey && !e.metaKey && !/^F\d{1,2}$/.test(e.key)) {
+        return;
+      }
+
+      if (matched) {
+        if (matched.actionId === "trigger_xcard") {
+          e.preventDefault();
+          if (session.connectionState === "connected") {
+            void session.callSafetyAction("trigger_xcard", { anonymous: true });
+          } else {
+            setSafetyOpen(true);
+          }
+          return;
+        }
+        if (matched.actionId === "open_handouts") {
+          e.preventDefault();
+          setHandoutsOpen(true);
+          return;
+        }
+        if (matched.actionId === "open_onboarding") {
+          if (!isConnectedNonGm) {
+            e.preventDefault();
+            setWizardOpen(true);
+          }
+          return;
+        }
+        if (matched.actionId === "open_search") {
+          e.preventDefault();
+          setActiveTab("play_table");
+          return;
+        }
+        if (matched.actionId === "focus_mud") {
+          e.preventDefault();
+          setActiveTab("play_table");
+          const cmdInput = document.querySelector<HTMLInputElement>('input[type="text"]');
+          cmdInput?.focus();
+          return;
+        }
+        if (matched.actionId === "hotbar_1" && hotbarSlots[0]) {
+          e.preventDefault();
+          handleSubmitCommand(hotbarSlots[0].command, "say", "Common");
+          return;
+        }
+      }
+
+      const numMatch = /^[1-9]$/.exec(e.key);
+      if (numMatch && !inEditable && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const slot = hotbarSlots.find((s) => s.slotNumber === Number(numMatch[0]));
+        if (slot) {
+          e.preventDefault();
+          handleSubmitCommand(slot.command, "say", "Common");
+        }
+        return;
+      }
+
+      const fnMatch = /^F([1-9]|1[0-2])$/.exec(e.key);
+      if (fnMatch && !e.altKey && !e.ctrlKey && !e.metaKey) {
+        const slot = hotbarSlots.find((s) => s.slotNumber === Number(fnMatch[1]));
+        if (slot) {
+          e.preventDefault();
+          handleSubmitCommand(slot.command, "say", "Common");
+        }
+      }
+    }
+
+    window.addEventListener("keydown", handleGlobalKeyDown);
+    return () => window.removeEventListener("keydown", handleGlobalKeyDown);
+  });
 
   function handlePinCapabilityToHotbar(cap: CapabilityEntry) {
     setHotbarSlots((prev) => {
@@ -415,6 +567,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               onChange={(e) => {
                 const next = e.target.value as ThemeId;
                 setThemeId(next);
+                setCustomTheme(null);
+                saveStoredJson(STORAGE_KEYS.themeId, next);
+                saveStoredJson(STORAGE_KEYS.customTheme, null);
                 setExportedThemeJson(null);
                 announce(`Switched theme to ${BUILTIN_THEMES[next].name}`);
               }}
@@ -449,7 +604,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               value={workspacePreset}
               onChange={(e) => setWorkspacePreset(e.target.value as WorkspacePresetId)}
             >
-              {WORKSPACE_PRESETS.map((preset) => (
+              {WORKSPACE_PRESETS.filter(
+                (preset) => !isConnectedNonGm || preset.id !== "gm_dual_pane",
+              ).map((preset) => (
                 <option key={preset.id} value={preset.id}>
                   {preset.label}
                 </option>
@@ -463,17 +620,28 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           <button type="button" className="btn btn-secondary" onClick={() => setQuestsOpen(true)}>
             Quests
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => setDirectorOpen(true)}>
-            GM Director
-          </button>
+          {!isConnectedNonGm && (
+            <button type="button" className="btn btn-secondary" onClick={() => setDirectorOpen(true)}>
+              GM Director
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={() => setModulesOpen(true)}>
             Modules
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => setOpsOpen(true)}>
-            Campaign Ops
-          </button>
+          {!isConnectedNonGm && (
+            <button type="button" className="btn btn-secondary" onClick={() => setOpsOpen(true)}>
+              Campaign Ops
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={() => setSafetyOpen(true)}>
             Safety &amp; Lines/Veils
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setThemeCustomizerOpen(true)}
+          >
+            Customize Theme
           </button>
           <button
             type="button"
@@ -482,9 +650,11 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           >
             Keybindings
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => setWizardOpen(true)}>
-            Setup Wizard
-          </button>
+          {!isConnectedNonGm && (
+            <button type="button" className="btn btn-secondary" onClick={() => setWizardOpen(true)}>
+              Setup Wizard
+            </button>
+          )}
           <button type="button" className="btn btn-secondary" onClick={() => setA11yOpen(true)}>
             Accessibility Settings
           </button>
@@ -576,6 +746,15 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
                 lutTintColor={activeTheme.timeOfDayLut[timeOfDay]}
                 liveVtt={session.snapshot?.vtt}
                 pendingReaction={session.snapshot?.mud?.pending_reaction}
+                seatRole={session.seatRole}
+                worldNodes={session.snapshot?.studios?.world_nodes}
+                dungeonFloors={session.snapshot?.studios?.world_state?.dungeon_floors}
+                activeRoomId={session.snapshot?.campaign?.active_room_id}
+                onNavigateRoom={(roomId) => {
+                  if (session.connectionState === "connected") {
+                    void session.sendMudCommand(`go ${roomId}`);
+                  }
+                }}
                 onVttAction={
                   session.connectionState === "connected" ? session.callVttAction : undefined
                 }
@@ -590,6 +769,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               onSheetAction={
                 session.connectionState === "connected" ? session.callSheetAction : undefined
               }
+              onSendCommand={(cmd) => handleSubmitCommand(cmd, "say", "Common")}
               onPinCapabilityToHotbar={handlePinCapabilityToHotbar}
             />
           )}
@@ -798,8 +978,26 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       <CampaignSetupWizard
         open={wizardOpen}
         availableRulesets={session.rulesets}
+        gpuInfo={session.gpuInfo}
+        onRunGpuCheck={session.connectionState === "connected" ? session.runGpuCheck : undefined}
+        hasSidecarBridge={session.hasSidecarBridge}
+        isConnected={session.connectionState === "connected"}
         onComplete={handleOnboardingComplete}
         onClose={() => setWizardOpen(false)}
+      />
+      <ThemeCustomizerDialog
+        open={themeCustomizerOpen}
+        activeTheme={activeTheme}
+        onApplyCustomTheme={(nextTheme) => {
+          setCustomTheme(nextTheme);
+          saveStoredJson(STORAGE_KEYS.customTheme, nextTheme);
+          announce(`Applied custom theme ${nextTheme.name}`);
+        }}
+        onResetCustomTheme={() => {
+          setCustomTheme(null);
+          saveStoredJson(STORAGE_KEYS.customTheme, null);
+        }}
+        onClose={() => setThemeCustomizerOpen(false)}
       />
       <SafetyContractDrawer
         open={safetyOpen}

@@ -812,7 +812,7 @@
   @media (prefers-reduced-motion: no-preference) {
     .nav-tab,
     .btn {
-      transition: background-color 140ms ease-out, border-color 140ms ease-out;
+      transition: border-color 140ms ease-out;
     }
   }
 

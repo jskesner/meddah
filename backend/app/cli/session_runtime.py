@@ -157,6 +157,7 @@ from app.multiplayer import (
     SpectatorDelayBuffer,
     TablePolicyConfig,
     filter_scene_state_for_seat,
+    resolve_seat_permissions,
 )
 from app.multiplayer import SeatRecord as MultiplayerSeatRecord
 from app.ruleset_vm import (
@@ -401,6 +402,8 @@ class SessionRuntime:
         self.reaction_available: bool = True
         self.last_reaction_window: ReactionWindowState | None = None
         self.disable_player_facing_rolls: bool = False
+        self.active_stances: set[str] = set()
+        self.sustained_capabilities: set[str] = set()
         self.sheet_audit_log: list[dict[str, str]] = [
             {
                 "id": "audit_init",
@@ -2345,6 +2348,7 @@ class SessionRuntime:
         pending_imports_list = (
             [dict(v) for v in self.pending_character_imports.values()] if is_gm_view else []
         )
+        seat_perms = resolve_seat_permissions(seat, policy)
         capabilities_payload: list[dict[str, object]] = []
         for a in self.engine.ruleset.actions.values():
             unlocked, lock_msg = self.engine._is_action_unlocked(a.action_id)
@@ -2487,6 +2491,13 @@ class SessionRuntime:
                 "reaction_available": self.reaction_available,
                 "reaction_policies": dict(self.reaction_policies),
                 "disable_player_facing_rolls": self.disable_player_facing_rolls,
+                "active_stances": sorted(self.active_stances),
+                "sustained_capabilities": sorted(self.sustained_capabilities),
+                "can_edit_sheet": seat_perms.can_direct_edit_sheet,
+                "table_policy": {
+                    "allow_player_sheet_override": policy.allow_player_sheet_override,
+                    "disable_player_facing_rolls": policy.disable_player_facing_rolls,
+                },
                 "audit_log": list(self.sheet_audit_log),
                 "portrait_svg": portrait_svg,
             },
@@ -2600,7 +2611,7 @@ class SessionRuntime:
             return {"scale": new_scale.model_dump(mode="json")}
 
         if action == "set_scale_preset":
-            preset = str(params.get("preset", "skirmish"))
+            preset = str(params.get("preset") or params.get("scale_preset") or "skirmish")
             sp: ScalePreset = (
                 cast(ScalePreset, preset)
                 if preset in {"skirmish", "battlefield", "fleet", "abstract_zones"}
@@ -2822,9 +2833,19 @@ class SessionRuntime:
         seat_role: SeatRole,
     ) -> dict[str, object]:
         """Execute character sheet override, form shift, disguise, reaction & advancement."""
-        eid = str(params.get("entity_id", self.engine.active_entity_id))
+        eid = str(params.get("entity_id") or resolve_seat_actor_entity_id(self, seat_id, seat_role))
+
+        def _can_direct_edit() -> bool:
+            if seat_role in {"host", "gm", "co_gm"} or seat_id == "seat_host":
+                return True
+            if self.lobby.policy.allow_player_sheet_override:
+                return True
+            seat_rec = self.lobby.seats.get(seat_id)
+            return bool(seat_rec is not None and seat_rec.can_direct_edit_sheet)
 
         if action == "sheet_override":
+            if not _can_direct_edit():
+                raise PermissionError("Direct sheet override is disabled by table policy.")
             raw_props = params.get("property_overrides")
             prop_map: dict[str, ScalarValue] | None = (
                 {str(k): cast(ScalarValue, v) for k, v in raw_props.items()}
@@ -2837,7 +2858,7 @@ class SessionRuntime:
                 if isinstance(raw_pools, Mapping)
                 else None
             )
-            next_state, _ev = apply_sheet_override(
+            _, raw_ev = apply_sheet_override(
                 self.engine.ruleset,
                 self.engine.state,
                 entity_id=eid,
@@ -2846,7 +2867,10 @@ class SessionRuntime:
                 actor_seat_id=seat_id,
                 reason=str(params.get("reason", "direct_sheet_override")),
             )
-            self.engine.state = next_state
+            next_state = self.engine._apply_new_event(
+                raw_ev.model_copy(update={"event_id": self.engine._next_event_id()})
+            )
+            self.sync_event_store()
             self.sheet_audit_log.insert(
                 0,
                 {
@@ -2856,6 +2880,97 @@ class SessionRuntime:
                 },
             )
             return {"entity": next_state.entities[eid].model_dump(mode="json")}
+
+        if action == "use_capability":
+            act_id = str(params.get("action_id") or "").strip()
+            if not act_id:
+                raise ValueError("use_capability requires a non-empty 'action_id'.")
+            target_id = str(params.get("target_id") or "").strip()
+            cmd = f"use {act_id} {target_id}".strip()
+            turn = self.execute_mud_command(cmd, seat_id=seat_id, seat_role=seat_role)
+            return {
+                "turn": turn.model_dump(mode="json"),
+                "pools": dict(self.engine.state.entities[eid].pools),
+            }
+
+        if action == "toggle_stance":
+            act_id = str(params.get("action_id") or "").strip()
+            if not act_id:
+                raise ValueError("toggle_stance requires a non-empty 'action_id'.")
+            if act_id in self.active_stances:
+                self.active_stances.discard(act_id)
+            else:
+                self.active_stances.add(act_id)
+            self.sheet_audit_log.insert(
+                0,
+                {
+                    "id": f"audit_{len(self.sheet_audit_log) + 1}",
+                    "action": "STANCE_TOGGLE",
+                    "detail": f"{seat_id} toggled stance '{act_id}'.",
+                },
+            )
+            return {"active_stances": sorted(self.active_stances)}
+
+        if action == "toggle_sustained":
+            act_id = str(params.get("action_id") or "").strip()
+            if not act_id:
+                raise ValueError("toggle_sustained requires a non-empty 'action_id'.")
+            if act_id in self.sustained_capabilities:
+                self.sustained_capabilities.discard(act_id)
+            else:
+                self.sustained_capabilities.add(act_id)
+            self.sheet_audit_log.insert(
+                0,
+                {
+                    "id": f"audit_{len(self.sheet_audit_log) + 1}",
+                    "action": "SUSTAINED_TOGGLE",
+                    "detail": f"{seat_id} toggled sustained '{act_id}'.",
+                },
+            )
+            return {"sustained_capabilities": sorted(self.sustained_capabilities)}
+
+        if action == "adjust_pool":
+            if not _can_direct_edit():
+                raise PermissionError("Direct pool adjustment is disabled by table policy.")
+            pool_id = str(params.get("pool_id") or "").strip()
+            if not pool_id:
+                raise ValueError("adjust_pool requires 'pool_id'.")
+            ent_now = self.engine.state.entities[eid]
+            cur_val = ent_now.pools.get(pool_id, 0)
+            delta = _int_val(params.get("delta"), 0)
+            next_val = max(0, cur_val + delta)
+            _, raw_ev = apply_sheet_override(
+                self.engine.ruleset,
+                self.engine.state,
+                entity_id=eid,
+                pool_overrides={pool_id: next_val},
+                actor_seat_id=seat_id,
+                reason="adjust_pool",
+            )
+            next_state = self.engine._apply_new_event(
+                raw_ev.model_copy(update={"event_id": self.engine._next_event_id()})
+            )
+            self.sync_event_store()
+            return {"pools": dict(next_state.entities[eid].pools)}
+
+        if action == "rename_character":
+            new_name = str(params.get("name") or "").strip()
+            if not new_name:
+                raise ValueError("rename_character requires non-empty 'name'.")
+            ent_now = self.engine.state.entities[eid]
+            renamed_ent = ent_now.model_copy(update={"name": new_name})
+            self.engine._apply_new_event(
+                VmEvent(
+                    event_id=self.engine._next_event_id(),
+                    event_type="ENTITY_SPAWNED",
+                    actor_id=seat_id,
+                    payload={"entity": renamed_ent.model_dump(mode="json")},
+                )
+            )
+            self._media_spec_records.clear()
+            self.sync_event_store()
+            self._sync_room_maps_with_engine()
+            return {"entity_id": eid, "name": new_name}
 
         if action == "shift_form":
             res = shift_into_form(

@@ -278,6 +278,14 @@ def serialize_world_studio_state(
             else {}
         ),
         "floor_count": len(dungeon_graph.floors),
+        "dungeon_floors": [
+            {
+                "floor_index": fl.floor_index,
+                "label": fl.label,
+                "room_ids": list(fl.room_ids),
+            }
+            for fl in sorted(dungeon_graph.floors.values(), key=lambda f: f.floor_index)
+        ],
     }
 
 
