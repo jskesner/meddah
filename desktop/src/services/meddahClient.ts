@@ -3,6 +3,8 @@ import type { BootstrapResponse, HealthResponse, MudTurnResult } from "./types.t
 export interface MudSocketHandlers {
   onOpen?: () => void;
   onTurn: (turn: MudTurnResult) => void;
+  onSnapshotUpdated?: (msg: Record<string, unknown>) => void;
+  onSafetyAlert?: (msg: Record<string, unknown>) => void;
   onError?: (message: string) => void;
   onClose?: () => void;
 }
@@ -92,6 +94,10 @@ export class MeddahApiClient {
         };
         if (msg.type === "mud_turn" && msg.result) {
           handlers.onTurn(msg.result);
+        } else if (msg.type === "snapshot_updated") {
+          handlers.onSnapshotUpdated?.(msg as Record<string, unknown>);
+        } else if (msg.type === "xcard_paused") {
+          handlers.onSafetyAlert?.(msg as Record<string, unknown>);
         } else if (msg.type === "error" && msg.error) {
           handlers.onError?.(msg.error);
         }

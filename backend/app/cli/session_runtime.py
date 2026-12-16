@@ -7,6 +7,7 @@ import dataclasses
 import hashlib
 import json
 import tempfile
+import time
 from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import Literal, cast
@@ -47,6 +48,20 @@ from app.agents.contracts import DispositionTier, OracleOdds, StuntOutcomeKind
 from app.agents.deterministic_dialogue_broker import disposition_tier_for_score
 from app.cli.models import MudTurnResult, resolve_headless_secret
 from app.cli.mud_session import MudSessionEngine
+from app.cli.runtime_multiplayer_and_media_ops import (
+    bind_or_spawn_seat_entity,
+    build_live_gpu_inventory,
+    render_cached_heraldry_svgs,
+    render_cached_portrait_svg,
+    render_cached_scene_card_svg,
+    resolve_seat_actor_entity_id,
+    serialize_multiplayer_status,
+    sync_split_party_rooms,
+    synthesize_turn_tts_and_mood,
+)
+from app.cli.runtime_multiplayer_and_media_ops import (
+    handle_media_action as dispatch_media_action,
+)
 from app.cli.runtime_world_and_lifecycle_ops import (
     advance_living_world_for_elapsed_time,
     apply_world_room_transition,
@@ -101,16 +116,17 @@ from app.media import (
     GpuInventorySpec,
     GpuResourceCoordinator,
     ImageService,
+    MediaCacheRecord,
     PortraitSpec,
     SceneCardSpec,
     TimeOfDayLighting,
+    TtsBackendKind,
     TTSService,
+    TtsSynthesisResult,
     VoiceProfile,
     build_retro_mud_blip_cue,
     parse_multi_voice_segments,
     plan_gpu_allocation,
-    render_biome_scene_card_svg,
-    render_procedural_portrait_svg,
 )
 from app.mud_parser import (
     ChannelPresetRegistry,
@@ -134,6 +150,9 @@ from app.mud_parser import (
 )
 from app.mud_parser.diegetic_comms import SpeakerAcousticState
 from app.multiplayer import (
+    FilteredSeatStateView,
+    LobbyManager,
+    MultiplayerGateway,
     RoomLocationTag,
     SpectatorDelayBuffer,
     TablePolicyConfig,
@@ -237,12 +256,15 @@ from app.safety import (
     ContentRatingPreset,
     LayeredSafetyPipeline,
     PlayerSafetyPreferences,
+    SafetyBoundaryKind,
     SafetyCheckResult,
     TriggerBoundaryEntry,
+    XCardMode,
     merge_anonymous_safety_contract,
     scrub_scene_entities_for_lines,
     substitute_text_for_lines,
 )
+from app.safety.pipeline import re_slug
 from app.storage import (
     BudgetConfig,
     CampaignEventStore,
@@ -342,6 +364,7 @@ class SessionRuntime:
         campaign_dir: Path,
         *,
         ai_provider: str = "none",
+        lobby: LobbyManager | None = None,
     ) -> None:
         self.engine = engine
         self.campaign_dir = Path(campaign_dir).resolve()
@@ -453,23 +476,31 @@ class SessionRuntime:
         self.last_deed_room_id: str = self.engine.adventure.start_room_id
 
         # Layer 3 safety & media
+        self._base_content_rating: ContentRatingMatrix = ContentRatingMatrix.from_preset("teen")
+        self._seat_safety_prefs: dict[str, PlayerSafetyPreferences] = {}
+        self.active_xcard_pause: dict[str, object] | None = None
         self.safety_contract: AnonymousSessionSafetyContract = AnonymousSessionSafetyContract(
-            rating=ContentRatingMatrix.from_preset("teen"),
+            rating=self._base_content_rating,
         )
         self.safety_pipeline = LayeredSafetyPipeline(self.safety_contract)
         self.accessibility = AccessibilityProfile()
+        self.gpu_inventory: GpuInventorySpec = build_live_gpu_inventory()
         self.gpu_coordinator = GpuResourceCoordinator(
-            GpuInventorySpec(),
+            self.gpu_inventory,
             ai_provider_configured=(ai_provider != "none"),
         )
         self.media_cache = ContentAddressedMediaCache(
             cache_dir=self.campaign_dir / "media_cache",
         )
+        self._media_spec_records: dict[str, MediaCacheRecord] = {}
         self.image_service = ImageService(
             self.gpu_coordinator,
             self.media_cache,
             prompt_filter=self._media_safety_filter,
         )
+        self.tts_preferred_backend: TtsBackendKind | None = None
+        self.tts_silent_subtitles: bool = False
+        self.last_tts_result: TtsSynthesisResult | None = None
         self.tts_service = TTSService(
             self.gpu_coordinator,
             profiles={
@@ -483,6 +514,16 @@ class SessionRuntime:
         )
         self.audio_director = AudioDirector()
         self.last_audio_cue = self.audio_director.transition_mood("exploration")
+
+        # Layer 3 multiplayer gateway & split-party room queues
+        self.lobby = lobby or LobbyManager()
+        self.multiplayer_gateway = MultiplayerGateway(
+            engine.ruleset,
+            world_hash=self.world_template.content_hash(),
+            lobby=self.lobby,
+        )
+        self.split_party_engine = self.multiplayer_gateway.engine
+        self._last_released_spectator_view: dict[str, FilteredSeatStateView] = {}
 
         # Layer 3 VTT spatial maps
         self._room_maps: dict[str, SpatialSceneMap] = {}
@@ -499,6 +540,7 @@ class SessionRuntime:
         self._seed_adventure_extensions()
         seed_phase4_quest_and_plan_state(self)
         self._sync_room_maps_with_engine()
+        sync_split_party_rooms(self)
 
     def _build_default_module_registry(self) -> ModuleRegistry:
         reg = ModuleRegistry()
@@ -1150,6 +1192,38 @@ class SessionRuntime:
         raise KeyError(f"Unknown module action '{action}'.")
 
     def execute_mud_command(
+        self,
+        raw_command: str,
+        *,
+        seat_id: str = "seat_host",
+        seat_role: SeatRole = "gm",
+        channel: str | None = None,
+        language: str | None = None,
+    ) -> MudTurnResult:
+        """Execute a MUD turn scoped to the seat's controlled entity with aliases & comms."""
+        prev_active = self.engine.active_entity_id
+        actor_eid = resolve_seat_actor_entity_id(self, seat_id, seat_role)
+        swap_active = (
+            seat_role == "player"
+            and seat_id != "seat_host"
+            and actor_eid in self.engine.state.entities
+            and actor_eid != prev_active
+        )
+        if swap_active:
+            self.engine.active_entity_id = actor_eid
+        try:
+            return self._execute_mud_command_inner(
+                raw_command,
+                seat_id=seat_id,
+                seat_role=seat_role,
+                channel=channel,
+                language=language,
+            )
+        finally:
+            if swap_active:
+                self.engine.active_entity_id = prev_active
+
+    def _execute_mud_command_inner(
         self,
         raw_command: str,
         *,
@@ -1819,8 +1893,8 @@ class SessionRuntime:
             ),
         )
 
-    def _sync_room_maps_with_engine(self) -> None:
-        cur_room_id = self.engine.entity_rooms.get(
+    def _sync_room_maps_with_engine(self, *, room_id: str | None = None) -> None:
+        cur_room_id = room_id or self.engine.entity_rooms.get(
             self.engine.active_entity_id,
             self.engine.adventure.start_room_id,
         )
@@ -1934,9 +2008,51 @@ class SessionRuntime:
         self._record_skill_tick_from_turn(turn)
         self.ambient_ticker.record_player_activity(turn.current_room_id)
         maybe_tick_ambient_on_turn(self, turn.current_room_id)
+        synthesize_turn_tts_and_mood(
+            self,
+            safety_res.output_text,
+            speaker_name=speaker_name,
+            turn_category=turn.category,
+        )
         self.sync_event_store()
-        self._sync_room_maps_with_engine()
+        self._sync_room_maps_with_engine(room_id=turn.current_room_id)
+        sync_split_party_rooms(self)
+        if turn.current_room_id in self.split_party_engine.rooms:
+            self.split_party_engine.rooms[turn.current_room_id].room_log.append(
+                safety_res.output_text
+            )
         _ = seat_id
+
+    def handle_media_action(
+        self,
+        action: str,
+        params: Mapping[str, object],
+        *,
+        seat_role: SeatRole = "player",
+    ) -> dict[str, object]:
+        """Dispatch progressive image, TTS & AudioDirector actions."""
+        return dispatch_media_action(self, action, params, seat_role=seat_role)
+
+    def multiplayer_status(self) -> dict[str, object]:
+        """Return live SplitPartyEngine room queues, seat bindings & handoffs."""
+        return serialize_multiplayer_status(self)
+
+    def bind_seat_entity(
+        self,
+        seat_id: str,
+        *,
+        entity_id: str | None = None,
+        entity_name: str | None = None,
+        room_id: str | None = None,
+    ) -> dict[str, object]:
+        """Bind an existing entity or spawn a per-seat PC entity cleanly."""
+        return bind_or_spawn_seat_entity(
+            self,
+            seat_id,
+            entity_id=entity_id,
+            entity_name=entity_name,
+            room_id=room_id,
+        )
 
     def build_snapshot(
         self,
@@ -1944,17 +2060,24 @@ class SessionRuntime:
         seat: MultiplayerSeatRecord,
         policy: TablePolicyConfig,
         spectator_buffer: SpectatorDelayBuffer | None = None,
+        now_ms: int | None = None,
     ) -> dict[str, object]:
         """Compile a FoW-safe, seat-filtered unified snapshot across all subsystems."""
         is_gm_view = seat.seat_role in {"host", "gm", "co_gm"} or (
             seat.seat_role == "host_player" and seat.spoiler_peek_enabled
         )
+        focus_eid = (
+            self.engine.active_entity_id
+            if is_gm_view
+            else resolve_seat_actor_entity_id(self, seat.seat_id, seat.seat_role)
+        )
         cur_room_id = self.engine.entity_rooms.get(
-            self.engine.active_entity_id,
+            focus_eid,
             self.engine.adventure.start_room_id,
         )
         cur_room = self.engine.rooms[cur_room_id]
-        self._sync_room_maps_with_engine()
+        self._sync_room_maps_with_engine(room_id=cur_room_id)
+        sync_split_party_rooms(self)
         scene_map = self._room_maps[cur_room_id]
 
         entity_locations = {
@@ -1973,12 +2096,26 @@ class SessionRuntime:
             policy,
             entity_locations=entity_locations,
         )
-        if spectator_buffer is not None and seat.seat_role == "spectator":
-            spectator_buffer.enqueue(self.engine.state.event_seq * 1000, filtered_view)
+        spectator_buffering = False
+        spectator_delayed_view: FilteredSeatStateView | None = filtered_view
+        if (
+            spectator_buffer is not None
+            and seat.seat_role == "spectator"
+            and spectator_buffer.delay_seconds > 0
+        ):
+            eff_now = now_ms if now_ms is not None else int(time.monotonic() * 1000)
+            spectator_buffer.enqueue(eff_now, filtered_view)
+            due = spectator_buffer.flush_due(eff_now)
+            if due:
+                spectator_delayed_view = due[-1]
+                self._last_released_spectator_view[seat.seat_id] = spectator_delayed_view
+            elif seat.seat_id in self._last_released_spectator_view:
+                spectator_delayed_view = self._last_released_spectator_view[seat.seat_id]
+            else:
+                spectator_delayed_view = None
+                spectator_buffering = True
 
-        observer_ids = [eid for eid in scene_map.tokens if eid == self.engine.active_entity_id] or [
-            self.engine.active_entity_id
-        ]
+        observer_ids = [eid for eid in scene_map.tokens if eid == focus_eid] or [focus_eid]
         updated_map, fow_grid = update_fow_memory(scene_map, seat.seat_id, observer_ids)
         self._room_maps[cur_room_id] = updated_map
         filtered_annotations = filter_annotations_for_seat(
@@ -1986,17 +2123,18 @@ class SessionRuntime:
             is_gm_or_spoiler_view=is_gm_view,
         )
 
-        # Character projection & SVG portrait
-        lead_ent = self.engine.state.entities[self.engine.active_entity_id]
+        # Character projection & SVG portrait routed via ImageService cache
+        lead_ent = self.engine.state.entities[focus_eid]
         lead_view = compute_entity_view(self.engine.ruleset, lead_ent)
-        portrait_svg = render_procedural_portrait_svg(
+        portrait_svg, portrait_rec = render_cached_portrait_svg(
+            self,
             PortraitSpec(
                 entity_id=lead_ent.entity_id,
                 display_name=lead_view.presented_name or lead_ent.name,
                 archetype_tag=self.engine.adventure.ruleset_id,
                 condition_tags=lead_view.conditions,
                 seed=self.engine.campaign.scene_seed,
-            )
+            ),
         )
         tod: TimeOfDayLighting = (
             cast(TimeOfDayLighting, self.engine.adventure.default_time_of_day)
@@ -2004,14 +2142,16 @@ class SessionRuntime:
             in {"dawn", "day", "dusk", "night", "deep_indoor"}
             else "dusk"
         )
-        scene_card_svg = render_biome_scene_card_svg(
+        scene_card_svg, scene_card_rec = render_cached_scene_card_svg(
+            self,
             SceneCardSpec(
                 scene_id=cur_room_id,
                 title=cur_room.name,
                 time_of_day=tod,
                 seed=self.engine.campaign.scene_seed,
-            )
+            ),
         )
+        heraldry_svgs = render_cached_heraldry_svgs(self)
         world_now = self.world_overlay.materialize_world()
         chronology = evaluate_chronology(
             world_now,
@@ -2029,14 +2169,30 @@ class SessionRuntime:
             ListenerLanguageProfile(
                 seat_id=seat.seat_id,
                 entity_id=(
-                    seat.controlled_entity_ids[0]
-                    if seat.controlled_entity_ids
-                    else self.engine.active_entity_id
+                    seat.controlled_entity_ids[0] if seat.controlled_entity_ids else focus_eid
                 ),
                 fluent_languages=("common",),
             ),
         )
         for entry in raw_logs:
+            if spectator_buffering:
+                continue
+            if (
+                seat.seat_role == "spectator"
+                and spectator_buffer is not None
+                and spectator_buffer.delay_seconds > 0
+                and spectator_delayed_view is not None
+                and entry.event_seq > spectator_delayed_view.event_seq
+            ):
+                continue
+            if (
+                not is_gm_view
+                and seat.seat_role != "spectator"
+                and entry.room_id
+                and entry.room_id != cur_room_id
+                and entry.channel != "ooc_system"
+            ):
+                continue
             meta = self._log_language_meta.get(entry.log_id)
             if not is_gm_view and meta is not None:
                 lang_id = str(meta.get("language_id", ""))
@@ -2068,22 +2224,30 @@ class SessionRuntime:
             is_gm=is_gm_view,
         )
         gpu_plan = plan_gpu_allocation(
-            GpuInventorySpec(),
+            self.gpu_inventory,
             ai_provider_configured=(self.ai_provider != "none"),
         )
-        inv = self.engine.state.entity_inventories.get(self.engine.active_entity_id)
+        inv = self.engine.state.entity_inventories.get(focus_eid)
 
         vtt_scene_map = updated_map.model_dump(mode="json")
         if not is_gm_view:
-            visible_eids = {
-                ev.entity_id
-                for ev in filtered_view.entities
-                if ev.visible or ev.is_player_controlled
-            }
-            vtt_scene_map["annotations"] = [a.model_dump(mode="json") for a in filtered_annotations]
-            raw_tokens = vtt_scene_map.get("tokens")
-            if isinstance(raw_tokens, dict):
-                vtt_scene_map["tokens"] = {k: v for k, v in raw_tokens.items() if k in visible_eids}
+            if spectator_buffering or spectator_delayed_view is None:
+                vtt_scene_map["annotations"] = []
+                vtt_scene_map["tokens"] = {}
+            else:
+                visible_eids = {
+                    ev.entity_id
+                    for ev in spectator_delayed_view.entities
+                    if ev.visible or ev.is_player_controlled
+                }
+                vtt_scene_map["annotations"] = [
+                    a.model_dump(mode="json") for a in filtered_annotations
+                ]
+                raw_tokens = vtt_scene_map.get("tokens")
+                if isinstance(raw_tokens, dict):
+                    vtt_scene_map["tokens"] = {
+                        k: v for k, v in raw_tokens.items() if k in visible_eids
+                    }
             vtt_scene_map["explored_by_seat"] = {
                 seat.seat_id: list(updated_map.explored_by_seat.get(seat.seat_id, ()))
             }
@@ -2334,12 +2498,41 @@ class SessionRuntime:
             "quests": quests_payload,
             "safety": {
                 **self.safety_pipeline.export_public_status(),
+                "merged_seat_count": self.safety_contract.merged_seat_count,
+                "lines": [entry.label for entry in self.safety_contract.lines],
+                "veils": [entry.label for entry in self.safety_contract.veils],
+                "active_xcard_pause": self.active_xcard_pause,
                 "accessibility": self.accessibility.model_dump(mode="json"),
             },
             "media": {
                 "scene_card_svg": scene_card_svg,
+                "heraldry_svgs": heraldry_svgs,
                 "gpu_plan": gpu_plan.model_dump(mode="json"),
+                "gpu_inventory": self.gpu_inventory.model_dump(mode="json"),
                 "audio_cue": self.last_audio_cue.model_dump(mode="json"),
+                "last_tts": (
+                    self.last_tts_result.model_dump(mode="json")
+                    if self.last_tts_result is not None
+                    else None
+                ),
+                "cache_stats": {
+                    "asset_count": len(self.media_cache.records),
+                    "bytes_written": self.media_cache.bytes_written,
+                    "cost_spent_usd": self.media_cache.cost_spent_usd,
+                    "portrait_sha256": portrait_rec.sha256_hex,
+                    "scene_card_sha256": scene_card_rec.sha256_hex,
+                },
+            },
+            "multiplayer": {
+                **serialize_multiplayer_status(self),
+                "seat_entity_id": focus_eid,
+                "spectator_buffering": spectator_buffering,
+                "spectator_delay_seconds": (
+                    spectator_buffer.delay_seconds if spectator_buffer is not None else 0
+                ),
+                "spectator_pending_frames": (
+                    spectator_buffer.pending_count() if spectator_buffer is not None else 0
+                ),
             },
             "studios": studios_payload,
             "comms": {
@@ -2367,7 +2560,11 @@ class SessionRuntime:
                 else {"sessions": [], "interrupted_sessions": [], "reports": []}
             ),
             "usage": self.get_usage_summary() if is_gm_view else {"summary": None},
-            "filtered_seat_view": filtered_view.model_dump(mode="json"),
+            "filtered_seat_view": (
+                spectator_delayed_view.model_dump(mode="json")
+                if spectator_delayed_view is not None
+                else filtered_view.model_dump(mode="json")
+            ),
         }
 
     def handle_vtt_action(
@@ -4136,55 +4333,212 @@ class SessionRuntime:
         params: Mapping[str, object],
         *,
         seat_id: str,
+        seat_role: SeatRole = "player",
     ) -> dict[str, object]:
-        """Update Lines & Veils contract, trigger X-Card rewind, or test safety scrubbing."""
+        """Update Lines & Veils contract, trigger/resolve X-Card rewind, or scrub text."""
+        if action == "get_status":
+            return {
+                **self.safety_pipeline.export_public_status(),
+                "merged_seat_count": self.safety_contract.merged_seat_count,
+                "lines": [entry.label for entry in self.safety_contract.lines],
+                "veils": [entry.label for entry in self.safety_contract.veils],
+                "active_xcard_pause": self.active_xcard_pause,
+            }
+
         if action == "update_contract":
-            preset_raw = str(params.get("rating_preset", "teen"))
+            preset_raw = str(params.get("rating_preset", self._base_content_rating.preset))
             preset: ContentRatingPreset = (
                 cast(ContentRatingPreset, preset_raw)
                 if preset_raw in {"everyone", "teen", "mature", "custom"}
-                else "teen"
+                else self._base_content_rating.preset
             )
-            raw_lines = params.get("lines", ())
-            entries: list[TriggerBoundaryEntry] = []
-            if isinstance(raw_lines, Sequence) and not isinstance(raw_lines, (str, bytes)):
-                for idx, term in enumerate(raw_lines):
-                    txt = str(term).strip()
-                    if not txt:
-                        continue
-                    entries.append(
-                        TriggerBoundaryEntry(
-                            trigger_id=f"line_{idx}",
-                            label=txt,
-                            boundary="line",
-                            keywords=(txt,),
+            rating_mat = ContentRatingMatrix.from_preset(preset)
+            raw_axes = params.get("rating_axes")
+            if isinstance(raw_axes, Mapping):
+                ax_map = cast(Mapping[str, object], raw_axes)
+                rating_mat = ContentRatingMatrix(
+                    preset=preset,
+                    combat_gore=max(
+                        0, min(3, _int_val(ax_map.get("combat_gore"), rating_mat.combat_gore))
+                    ),
+                    horror_dread=max(
+                        0, min(3, _int_val(ax_map.get("horror_dread"), rating_mat.horror_dread))
+                    ),
+                    language_profanity=max(
+                        0,
+                        min(
+                            3,
+                            _int_val(
+                                ax_map.get("language_profanity"), rating_mat.language_profanity
+                            ),
+                        ),
+                    ),
+                    romance_intimacy=max(
+                        0,
+                        min(
+                            3,
+                            _int_val(ax_map.get("romance_intimacy"), rating_mat.romance_intimacy),
+                        ),
+                    ),
+                    bleak_themes=max(
+                        0, min(3, _int_val(ax_map.get("bleak_themes"), rating_mat.bleak_themes))
+                    ),
+                )
+            if seat_role in {"host", "gm", "co_gm"} or seat_id == "seat_host":
+                self._base_content_rating = rating_mat
+                seat_rating_override: ContentRatingMatrix | None = None
+            else:
+                seat_rating_override = (
+                    rating_mat if ("rating_preset" in params or "rating_axes" in params) else None
+                )
+
+            def _parse_boundary_items(
+                raw_items: object, kind: SafetyBoundaryKind
+            ) -> list[TriggerBoundaryEntry]:
+                parsed: list[TriggerBoundaryEntry] = []
+                if not isinstance(raw_items, Sequence) or isinstance(raw_items, (str, bytes)):
+                    return parsed
+                for item in raw_items:
+                    if isinstance(item, Mapping):
+                        item_map = cast(Mapping[str, object], item)
+                        label = str(
+                            item_map.get("label") or item_map.get("trigger_id") or ""
+                        ).strip()
+                        if not label:
+                            continue
+                        trig_id = re_slug(str(item_map.get("trigger_id") or label))
+                        raw_kws = item_map.get("keywords")
+                        kws = (
+                            tuple(
+                                str(k).strip()
+                                for k in cast(Sequence[object], raw_kws)
+                                if str(k).strip()
+                            )
+                            if isinstance(raw_kws, Sequence)
+                            and not isinstance(raw_kws, (str, bytes))
+                            else (label,)
                         )
-                    )
-            self.safety_contract = merge_anonymous_safety_contract(
-                ContentRatingMatrix.from_preset(preset),
-                (PlayerSafetyPreferences(seat_id=seat_id, entries=tuple(entries)),),
+                        parsed.append(
+                            TriggerBoundaryEntry(
+                                trigger_id=trig_id,
+                                label=label,
+                                boundary=kind,
+                                keywords=kws or (label,),
+                                custom=True,
+                            )
+                        )
+                    else:
+                        txt = str(item).strip()
+                        if not txt:
+                            continue
+                        parsed.append(
+                            TriggerBoundaryEntry(
+                                trigger_id=re_slug(txt),
+                                label=txt,
+                                boundary=kind,
+                                keywords=(txt,),
+                                custom=True,
+                            )
+                        )
+                return parsed
+
+            entries = [
+                *_parse_boundary_items(params.get("lines", ()), "line"),
+                *_parse_boundary_items(params.get("veils", ()), "veil"),
+            ]
+            self._seat_safety_prefs[seat_id] = PlayerSafetyPreferences(
+                seat_id=seat_id,
+                rating_override=seat_rating_override,
+                entries=tuple(entries),
             )
+            self.safety_contract = merge_anonymous_safety_contract(
+                self._base_content_rating,
+                tuple(self._seat_safety_prefs[k] for k in sorted(self._seat_safety_prefs)),
+            )
+            prev_hits = list(self.safety_pipeline.local_hit_log)
+            prev_xcards = list(self.safety_pipeline.xcard_history)
             self.safety_pipeline = LayeredSafetyPipeline(self.safety_contract)
+            self.safety_pipeline.local_hit_log.extend(prev_hits)
+            self.safety_pipeline.xcard_history.extend(prev_xcards)
+            self._media_spec_records.clear()
+
             scrubbed_state, substituted = scrub_scene_entities_for_lines(
                 self.engine.state,
                 self.safety_contract,
             )
-            self.engine.state = scrubbed_state
+            if substituted:
+                for sub_eid in substituted:
+                    scrubbed_ent = scrubbed_state.entities.get(sub_eid)
+                    if scrubbed_ent is not None:
+                        self.engine._apply_new_event(
+                            VmEvent(
+                                event_id=self.engine._next_event_id(),
+                                event_type="ENTITY_SPAWNED",
+                                actor_id="system",
+                                payload={"entity": scrubbed_ent.model_dump(mode="json")},
+                            )
+                        )
+                self.sync_event_store()
             return {
                 **self.safety_pipeline.export_public_status(),
+                "merged_seat_count": self.safety_contract.merged_seat_count,
+                "lines": [entry.label for entry in self.safety_contract.lines],
+                "veils": [entry.label for entry in self.safety_contract.veils],
                 "substituted_entities": list(substituted),
             }
 
         if action == "trigger_xcard":
+            raw_mode = str(params.get("mode", "pause_and_rewrite"))
+            mode: XCardMode = (
+                cast(XCardMode, raw_mode)
+                if raw_mode in {"pause_and_rewrite", "fast_forward_veil", "rewind_beat"}
+                else "pause_and_rewrite"
+            )
+            rewind_beats = max(1, _int_val(params.get("rewind_beats"), 1))
+            if mode == "rewind_beat":
+                self.sync_event_store()
             rec = self.safety_pipeline.trigger_xcard(
+                mode=mode,
                 anonymous=bool(params.get("anonymous", True)),
                 actor_seat_id=seat_id,
                 excluded_topic=str(params["excluded_topic"])
                 if params.get("excluded_topic")
                 else None,
+                event_store=self.event_store if mode == "rewind_beat" else None,
+                ruleset=self.engine.ruleset if mode == "rewind_beat" else None,
+                rewind_beats=rewind_beats,
             )
+            if rec.rewound_to_seq is not None:
+                self.engine.state = self.event_store.load_state(self.engine.ruleset)
+                self.engine.event_log = list(self.event_store.list_events())
+                self._synced_event_count = len(self.engine.event_log)
             self.safety_contract = self.safety_pipeline.contract
-            return rec.model_dump(mode="json")
+            self._media_spec_records.clear()
+            self.last_audio_cue = self.audio_director.dramatic_cut_to_silence()
+            self.active_xcard_pause = {
+                **rec.model_dump(mode="json"),
+                "paused": True,
+            }
+            return dict(self.active_xcard_pause)
+
+        if action == "resolve_xcard":
+            if seat_role not in {"host", "gm", "co_gm"} and seat_id != "seat_host":
+                raise PermissionError("Resolving an X-Card pause requires Host/GM permission.")
+            if bool(params.get("rewind", False)):
+                self.sync_event_store()
+                self.event_store.undo_last_events(
+                    self.engine.ruleset,
+                    count=max(1, _int_val(params.get("rewind_beats"), 1)),
+                )
+                self.engine.state = self.event_store.load_state(self.engine.ruleset)
+                self.engine.event_log = list(self.event_store.list_events())
+                self._synced_event_count = len(self.engine.event_log)
+            self.active_xcard_pause = None
+            self.last_audio_cue = self.audio_director.transition_mood("exploration", force=True)
+            return {
+                "paused": False,
+                **self.safety_pipeline.export_public_status(),
+            }
 
         if action == "scrub_text":
             out_txt, triggers, terms = substitute_text_for_lines(

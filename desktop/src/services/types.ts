@@ -145,6 +145,13 @@ export interface LobbyStatus {
   invites: LobbyInvite[];
   seats: LobbySeat[];
   waiting_room: WaitingRoomRequest[];
+  tunnel?: {
+    status: string;
+    provider: string;
+    public_url: string | null;
+    pid: number | null;
+    error: string | null;
+  };
 }
 
 export interface GpuCheckResult {
@@ -595,12 +602,55 @@ export interface SessionSnapshot {
     line_count?: number;
     veil_count?: number;
     xcard_count?: number;
+    merged_seat_count?: number;
+    lines?: string[];
+    veils?: string[];
+    active_xcard_pause?: {
+      xcard_id: string;
+      mode: string;
+      anonymous: boolean;
+      paused: boolean;
+      rewound_to_seq?: number | null;
+      fade_text?: string;
+    } | null;
     accessibility?: Record<string, unknown>;
   };
   media: {
     scene_card_svg: string;
+    heraldry_svgs?: Record<string, string>;
     gpu_plan: Record<string, unknown>;
+    gpu_inventory?: Record<string, unknown>;
     audio_cue: Record<string, unknown>;
+    last_tts?: {
+      backend_used: string;
+      active_speaker_ids: string[];
+      audio_cues: Array<Record<string, unknown>>;
+      segments: Array<{
+        speaker_id: string;
+        text: string;
+        is_dialogue: boolean;
+        tone?: string | null;
+      }>;
+      safety_blocked: boolean;
+    } | null;
+    cache_stats?: {
+      asset_count: number;
+      bytes_written: number;
+      cost_spent_usd: number;
+      portrait_sha256?: string;
+      scene_card_sha256?: string;
+    };
+  };
+  multiplayer?: {
+    seat_entity_id?: string;
+    spectator_buffering?: boolean;
+    spectator_delay_seconds?: number;
+    spectator_pending_frames?: number;
+    split_party_rooms?: Record<
+      string,
+      { room_id: string; entity_ids: string[]; seat_ids: string[]; log_count: number }
+    >;
+    handoffs?: Array<Record<string, unknown>>;
   };
   studios: {
     gm_access?: boolean;

@@ -23,8 +23,11 @@ import {
 } from "./features/onboarding/CampaignSetupWizard.tsx";
 import { CampaignOpsDrawer } from "./features/workspace/CampaignOpsDrawer.tsx";
 import { KeybindingsDialog } from "./features/workspace/KeybindingsDialog.tsx";
+import { MediaAudioBar } from "./features/workspace/MediaAudioBar.tsx";
 import { ModuleManagerDrawer } from "./features/workspace/ModuleManagerDrawer.tsx";
+import { SafetyContractDrawer } from "./features/workspace/SafetyContractDrawer.tsx";
 import { TimepieceWidget } from "./features/workspace/TimepieceWidget.tsx";
+import { XCardPauseModal } from "./features/workspace/XCardPauseModal.tsx";
 import {
   DEFAULT_KEYBINDINGS,
   WORKSPACE_PRESETS,
@@ -125,6 +128,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const [directorOpen, setDirectorOpen] = useState(false);
   const [modulesOpen, setModulesOpen] = useState(false);
   const [opsOpen, setOpsOpen] = useState(false);
+  const [safetyOpen, setSafetyOpen] = useState(false);
   const [keybindingsOpen, setKeybindingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [exportedThemeJson, setExportedThemeJson] = useState<string | null>(null);
@@ -468,6 +472,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           <button type="button" className="btn btn-secondary" onClick={() => setOpsOpen(true)}>
             Campaign Ops
           </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setSafetyOpen(true)}>
+            Safety &amp; Lines/Veils
+          </button>
           <button
             type="button"
             className="btn btn-secondary"
@@ -686,6 +693,17 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
                   src={`data:image/svg+xml;utf8,${encodeURIComponent(session.snapshot.media.scene_card_svg)}`}
                 />
               )}
+              {session.snapshot.multiplayer?.spectator_buffering && (
+                <p className="status-pill" role="status">
+                  Spectator Delay Buffering ({session.snapshot.multiplayer.spectator_delay_seconds ?? 0}s)
+                </p>
+              )}
+              <MediaAudioBar
+                media={session.snapshot.media}
+                seatRole={session.seatRole}
+                onCallRpc={session.connectionState === "connected" ? session.callRpc : undefined}
+                onRefreshSnapshot={session.refreshSnapshot}
+              />
               <button
                 type="button"
                 className="btn btn-secondary"
@@ -782,6 +800,23 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         availableRulesets={session.rulesets}
         onComplete={handleOnboardingComplete}
         onClose={() => setWizardOpen(false)}
+      />
+      <SafetyContractDrawer
+        open={safetyOpen}
+        safety={session.snapshot?.safety}
+        onSafetyAction={
+          session.connectionState === "connected" ? session.callSafetyAction : undefined
+        }
+        onRefreshSnapshot={session.refreshSnapshot}
+        onClose={() => setSafetyOpen(false)}
+      />
+      <XCardPauseModal
+        safety={session.snapshot?.safety}
+        seatRole={session.seatRole}
+        onSafetyAction={
+          session.connectionState === "connected" ? session.callSafetyAction : undefined
+        }
+        onRefreshSnapshot={session.refreshSnapshot}
       />
     </div>
   );
