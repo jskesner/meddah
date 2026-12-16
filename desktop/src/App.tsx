@@ -21,6 +21,7 @@ import {
   CampaignSetupWizard,
   type OnboardingConfig,
 } from "./features/onboarding/CampaignSetupWizard.tsx";
+import { CampaignOpsDrawer } from "./features/workspace/CampaignOpsDrawer.tsx";
 import { KeybindingsDialog } from "./features/workspace/KeybindingsDialog.tsx";
 import { ModuleManagerDrawer } from "./features/workspace/ModuleManagerDrawer.tsx";
 import { TimepieceWidget } from "./features/workspace/TimepieceWidget.tsx";
@@ -123,6 +124,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const [questsOpen, setQuestsOpen] = useState(false);
   const [directorOpen, setDirectorOpen] = useState(false);
   const [modulesOpen, setModulesOpen] = useState(false);
+  const [opsOpen, setOpsOpen] = useState(false);
   const [keybindingsOpen, setKeybindingsOpen] = useState(false);
   const [wizardOpen, setWizardOpen] = useState(false);
   const [exportedThemeJson, setExportedThemeJson] = useState<string | null>(null);
@@ -463,6 +465,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           <button type="button" className="btn btn-secondary" onClick={() => setModulesOpen(true)}>
             Modules
           </button>
+          <button type="button" className="btn btn-secondary" onClick={() => setOpsOpen(true)}>
+            Campaign Ops
+          </button>
           <button
             type="button"
             className="btn btn-secondary"
@@ -514,6 +519,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               pendingManualRoll={session.snapshot?.mud?.pending_manual_roll}
               pendingReaction={session.snapshot?.mud?.pending_reaction}
               aliases={session.snapshot?.mud?.aliases}
+              serverBookmarks={session.snapshot?.mud?.bookmarks}
               dialogueNpcs={session.snapshot?.dialogue?.npcs}
               pendingRollPrompts={session.snapshot?.director?.pending_roll_prompts}
               pendingBlunderWarning={session.snapshot?.director?.pending_blunder_warning}
@@ -525,6 +531,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               hintStage={session.snapshot?.director?.hint_stage}
               onDirectorAction={
                 session.connectionState === "connected" ? session.callDirectorAction : undefined
+              }
+              onHandoutAction={
+                session.connectionState === "connected" ? session.callHandoutAction : undefined
               }
               onSubmitManualRoll={(total) =>
                 void session.callSheetAction("submit_manual_roll", { total })
@@ -638,6 +647,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
             elapsedWorldSeconds={elapsedSeconds}
             timeOfDay={timeOfDay}
             highContrast={profile.highContrast}
+            chronology={session.snapshot?.timepiece?.chronology}
             onProposeQuickSkip={() => {
               if (
                 session.connectionState === "connected" &&
@@ -743,6 +753,23 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           session.connectionState === "connected" ? session.callModuleAction : undefined
         }
         onClose={() => setModulesOpen(false)}
+      />
+      <CampaignOpsDrawer
+        open={opsOpen}
+        campaignId={session.snapshot?.campaign?.campaign_id}
+        rulesetId={session.snapshot?.studios?.ruleset_id}
+        timeline={session.snapshot?.timeline}
+        lifecycle={session.snapshot?.lifecycle}
+        usage={session.snapshot?.usage}
+        readOnly={
+          session.connectionState === "connected" &&
+          (!session.isAdmin || session.snapshot?.studios?.gm_access === false)
+        }
+        onCallRpc={
+          session.connectionState === "connected" && session.isAdmin ? session.callRpc : undefined
+        }
+        onRefreshSnapshot={session.refreshSnapshot}
+        onClose={() => setOpsOpen(false)}
       />
       <KeybindingsDialog
         open={keybindingsOpen}

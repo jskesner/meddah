@@ -38,6 +38,7 @@ export function MudTerminal({
   pendingManualRoll,
   pendingReaction,
   aliases,
+  serverBookmarks,
   dialogueNpcs,
   pendingRollPrompts,
   pendingBlunderWarning,
@@ -47,6 +48,7 @@ export function MudTerminal({
   onCancelManualRoll,
   onRespondReaction,
   onDirectorAction,
+  onHandoutAction,
   onSubmitCommand,
   onToggleBookmark,
   onVoteTimeSkip,
@@ -69,6 +71,7 @@ export function MudTerminal({
     prompts: Array<{ target_id: string; eligible_reaction_ids: string[] }>;
   } | null;
   aliases?: Record<string, string>;
+  serverBookmarks?: Array<{ bookmark_id: string; log_id: string; tag: string; seat_id: string }>;
   dialogueNpcs?: Array<{
     npc_id: string;
     name: string;
@@ -105,6 +108,7 @@ export function MudTerminal({
   onCancelManualRoll?: () => void;
   onRespondReaction?: (choice: string) => void;
   onDirectorAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
+  onHandoutAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onSubmitCommand: (command: string, channel: CommsChannelId, language: string) => void;
   onToggleBookmark: (entryId: string) => void;
   onVoteTimeSkip: (vote: TimeSkipVote) => void;
@@ -127,6 +131,8 @@ export function MudTerminal({
   const [manualRollInput, setManualRollInput] = useState("15");
   const [oracleQueryInput, setOracleQueryInput] = useState("");
   const [directorFeedback, setDirectorFeedback] = useState("");
+  const [serverHitsCount, setServerHitsCount] = useState<number | null>(null);
+  const [localSavedIds, setLocalSavedIds] = useState<Record<string, boolean>>({});
   const [history, setHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [activityInput, setActivityInput] = useState("");
@@ -193,11 +199,35 @@ export function MudTerminal({
             id={searchId}
             type="search"
             value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
+            onChange={(e) => {
+              setSearchQuery(e.target.value);
+              setServerHitsCount(null);
+            }}
             placeholder="speaker, room, keyword..."
           />
-          <span className="status-pill" aria-label={`${filtered.length} matching entries`}>
-            <span>{filtered.length} hits</span>
+          {onHandoutAction && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={async () => {
+                try {
+                  const res = (await onHandoutAction("search_chronicle", {
+                    query: searchQuery.trim(),
+                  })) as { entries?: Array<Record<string, unknown>> };
+                  setServerHitsCount((res.entries ?? []).length);
+                } catch {
+                  setServerHitsCount(null);
+                }
+              }}
+            >
+              Search FTS5 Chronicle
+            </button>
+          )}
+          <span
+            className="status-pill"
+            aria-label={`${serverHitsCount ?? filtered.length} matching entries`}
+          >
+            <span>{serverHitsCount ?? filtered.length} hits</span>
           </span>
         </div>
       </div>
@@ -231,7 +261,22 @@ export function MudTerminal({
         <button
           type="button"
           className="btn btn-secondary"
-          onClick={() => {
+          onClick={async () => {
+            if (onHandoutAction) {
+              try {
+                const res = (await onHandoutAction("export_chronicle", {
+                  format: chronicleFormat,
+                  style: chronicleMode === "full_transcript" ? "transcript" : "narrative",
+                })) as { content?: string };
+                if (typeof res.content === "string" && res.content.length > 0) {
+                  setChroniclePreview(res.content);
+                  announce(`Exported server chronicle in ${chronicleFormat} format`);
+                  return;
+                }
+              } catch {
+                // fallback cleanly to local chronicle formatter
+              }
+            }
             setChroniclePreview(exportChronicle(entries, chronicleFormat, chronicleMode));
             announce(`Exported chronicle in ${chronicleFormat} format`);
           }}
@@ -736,11 +781,28 @@ export function MudTerminal({
               <button
                 type="button"
                 className="btn-bookmark"
-                aria-pressed={entry.bookmarked}
+                aria-pressed={
+                  entry.bookmarked ||
+                  Boolean(localSavedIds[entry.id]) ||
+                  Boolean(serverBookmarks?.some((b) => b.log_id === entry.id))
+                }
                 aria-label={`Bookmark entry from ${entry.speaker}`}
-                onClick={() => onToggleBookmark(entry.id)}
+                onClick={() => {
+                  onToggleBookmark(entry.id);
+                  setLocalSavedIds((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }));
+                  if (onHandoutAction) {
+                    void onHandoutAction("add_bookmark", {
+                      log_id: entry.id,
+                      tag: "highlight",
+                    });
+                  }
+                }}
               >
-                {entry.bookmarked ? "★ Saved" : "☆ Save"}
+                {entry.bookmarked ||
+                localSavedIds[entry.id] ||
+                serverBookmarks?.some((b) => b.log_id === entry.id)
+                  ? "★ Saved"
+                  : "☆ Save"}
               </button>
             </li>
           );

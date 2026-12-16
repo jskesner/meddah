@@ -47,6 +47,26 @@ from app.agents.contracts import DispositionTier, OracleOdds, StuntOutcomeKind
 from app.agents.deterministic_dialogue_broker import disposition_tier_for_score
 from app.cli.models import MudTurnResult, resolve_headless_secret
 from app.cli.mud_session import MudSessionEngine
+from app.cli.runtime_world_and_lifecycle_ops import (
+    advance_living_world_for_elapsed_time,
+    apply_world_room_transition,
+    begin_lifecycle_session,
+    check_edge_traversal_before_move,
+    dispatch_world_studio_action,
+    end_lifecycle_session,
+    fork_timeline_branch,
+    get_usage_summary_payload,
+    init_event_store_and_recovery,
+    list_session_reports,
+    list_timeline_state,
+    load_or_init_budget,
+    maybe_tick_ambient_on_turn,
+    set_usage_budget,
+    switch_timeline_branch,
+    sync_event_store,
+    verify_crash_recovery,
+    wrap_up_lifecycle_session,
+)
 from app.cli.session_director_ops import (
     build_configured_llm_router,
     build_phase4_snapshot_sections,
@@ -58,6 +78,7 @@ from app.cli.session_director_ops import (
     seed_phase4_quest_and_plan_state,
 )
 from app.cli.studio_phase2_helpers import export_compendium_text, import_compendium_text
+from app.cli.world_studio_helpers import serialize_world_studio_state
 from app.ingestion import (
     CompendiumCategory,
     CompendiumEntry,
@@ -223,8 +244,8 @@ from app.safety import (
     substitute_text_for_lines,
 )
 from app.storage import (
+    BudgetConfig,
     CampaignEventStore,
-    CampaignPins,
     CharacterImportReport,
     ChronicleLogEntry,
     ChronicleStore,
@@ -235,7 +256,9 @@ from app.storage import (
     HandoutKind,
     HandoutVisibilityMode,
     JournalTier,
+    RecoveryReport,
     SessionLifecycleManager,
+    SessionRecord,
     UsageLedgerStore,
     export_character_package,
     export_character_sheet,
@@ -334,6 +357,15 @@ class SessionRuntime:
             campaign_id=engine.campaign.campaign_id,
         )
         self.lifecycle_manager = SessionLifecycleManager(self.campaign_dir)
+        self._synced_event_count: int = 0
+        self.recovery_report: RecoveryReport | None = None
+        self.interrupted_sessions: list[SessionRecord] = []
+        self.active_session_record: SessionRecord | None = None
+        self.last_wrap_up_recap: str = ""
+        self.last_chronology_note: str = ""
+        self.last_ambient_cue: str = ""
+        self.faction_dispositions: dict[str, dict[str, str]] = {}
+        self.budget_config: BudgetConfig = load_or_init_budget(self)
         self._init_event_store()
 
         # Layer 0 capabilities, comms, languages, reactions & advancement
@@ -1351,6 +1383,26 @@ class SessionRuntime:
         if pre_turn is not None:
             return pre_turn
 
+        traversal_err = check_edge_traversal_before_move(self, expanded)
+        if traversal_err is not None:
+            blocked_res = self.engine._make_turn_result(
+                raw=expanded,
+                category="movement",
+                lines=(traversal_err,),
+                error=traversal_err,
+            )
+            self.record_mud_turn(blocked_res, seat_id=seat_id)
+            return blocked_res
+
+        prev_elapsed = self.engine.state.elapsed_world_seconds
+        prev_room_id = self.engine.entity_rooms.get(
+            self.engine.active_entity_id,
+            self.engine.adventure.start_room_id,
+        )
+        prev_floor = self._node_floors.get(
+            prev_room_id,
+            self.engine.rooms[prev_room_id].floor_index if prev_room_id in self.engine.rooms else 0,
+        )
         prev_event_count = len(self.engine.event_log)
         res = self.engine.execute_command(
             expanded,
@@ -1359,19 +1411,88 @@ class SessionRuntime:
         )
         new_events = self.engine.event_log[prev_event_count:]
         res = post_process_turn(self, res, seat_id=seat_id, new_events=new_events)
+
+        new_room_id = res.current_room_id
+        new_floor = self._node_floors.get(
+            new_room_id,
+            self.engine.rooms[new_room_id].floor_index if new_room_id in self.engine.rooms else 0,
+        )
+        room_notes = apply_world_room_transition(
+            self,
+            prev_room_id,
+            new_room_id,
+            prev_floor=prev_floor,
+            new_floor=new_floor,
+        )
+        if room_notes:
+            res = res.model_copy(update={"output_lines": (*res.output_lines, *room_notes)})
+        if self.engine.state.elapsed_world_seconds > prev_elapsed:
+            advance_living_world_for_elapsed_time(
+                self,
+                previous_elapsed_seconds=prev_elapsed,
+                new_elapsed_seconds=self.engine.state.elapsed_world_seconds,
+                trigger_reason="mud_command",
+            )
         self.record_mud_turn(res, seat_id=seat_id)
         return res
 
     def _init_event_store(self) -> None:
-        pins = CampaignPins(
-            campaign_id=self.engine.campaign.campaign_id,
-            name=self.engine.campaign.name,
-            ruleset_id=self.engine.ruleset.manifest.package_id,
-            ruleset_hash=self.engine.ruleset.content_hash(),
-            world_id=self.engine.adventure.module_id,
-            scene_seed=self.engine.campaign.scene_seed,
+        init_event_store_and_recovery(self)
+
+    def sync_event_store(self) -> int:
+        """Persist any new VM events into campaign.sqlite WAL."""
+        return sync_event_store(self)
+
+    def get_usage_summary(self, session_id: str | None = None) -> dict[str, object]:
+        """Return token/cost usage summary and persisted BudgetConfig."""
+        return get_usage_summary_payload(self, session_id=session_id)
+
+    def set_usage_budget(self, params: Mapping[str, object]) -> dict[str, object]:
+        """Persist updated campaign/session/daily cost caps & overrun policy."""
+        return set_usage_budget(self, params)
+
+    def begin_lifecycle_session(self) -> SessionRecord:
+        """Start/register active session lifecycle record in SQLite."""
+        return begin_lifecycle_session(self)
+
+    def wrap_up_lifecycle_session(self) -> dict[str, object]:
+        """Transition session to `wrapping_up` & compile deterministic recap."""
+        return wrap_up_lifecycle_session(self)
+
+    def end_lifecycle_session(self, *, backup_dir: Path) -> dict[str, object]:
+        """Finalize session end pipeline, clearing crash flag & writing reports."""
+        return end_lifecycle_session(self, backup_dir=backup_dir)
+
+    def list_session_reports(self) -> dict[str, object]:
+        """List session lifecycle records & End-of-Session report bundles."""
+        return list_session_reports(self)
+
+    def list_timeline_state(self) -> dict[str, object]:
+        """List branches, checkpoints & WAL recovery report."""
+        return list_timeline_state(self)
+
+    def fork_timeline_branch(
+        self,
+        branch_id: str,
+        label: str,
+        *,
+        fork_event_seq: int | None = None,
+    ) -> dict[str, object]:
+        """Fork a parallel What-If timeline branch."""
+        return fork_timeline_branch(
+            self,
+            branch_id=branch_id,
+            label=label,
+            fork_event_seq=fork_event_seq,
         )
-        self.event_store.initialize_campaign(pins, self.engine.ruleset, self.engine.initial_state)
+
+    def switch_timeline_branch(self, branch_id: str) -> dict[str, object]:
+        """Switch active branch & update in-memory engine state."""
+        return switch_timeline_branch(self, branch_id)
+
+    def verify_crash_recovery(self) -> dict[str, object]:
+        """Verify WAL replay integrity and repair projection if needed."""
+        return verify_crash_recovery(self)
 
     def _media_safety_filter(self, prompt: str) -> SafetyCheckResult:
         return self.safety_pipeline.check_media_prompt(prompt, modality="image_prompt")
@@ -1812,6 +1933,8 @@ class SessionRuntime:
         )
         self._record_skill_tick_from_turn(turn)
         self.ambient_ticker.record_player_activity(turn.current_room_id)
+        maybe_tick_ambient_on_turn(self, turn.current_room_id)
+        self.sync_event_store()
         self._sync_room_maps_with_engine()
         _ = seat_id
 
@@ -2002,6 +2125,12 @@ class SessionRuntime:
                     {"npc_id": npc.entity_id, "name": npc.name}
                     for npc in self.engine.adventure.npcs
                 ],
+                "world_state": serialize_world_studio_state(
+                    self.world_overlay,
+                    self.dungeon_graph,
+                    is_gm_view=True,
+                    faction_dispositions=self.faction_dispositions,
+                ),
             }
         else:
             visible_stages: list[dict[str, object]] = []
@@ -2037,6 +2166,11 @@ class SessionRuntime:
                 "world_nodes": [],
                 "overlay_version": 0,
                 "npcs": [],
+                "world_state": serialize_world_studio_state(
+                    self.world_overlay,
+                    self.dungeon_graph,
+                    is_gm_view=False,
+                ),
             }
 
         inv_appearance = (
@@ -2112,6 +2246,11 @@ class SessionRuntime:
                     p.model_dump(mode="json") for p in self.channel_registry.presets.values()
                 ],
                 "aliases": dict(seat_alias_map),
+                "bookmarks": [
+                    b.model_dump(mode="json")
+                    for b in self.chronicle_store.list_bookmarks(seat_id=seat.seat_id)
+                ],
+                "last_ambient_cue": self.last_ambient_cue,
                 "interactive_reactions_enabled": self.engine.interactive_reactions_enabled,
                 "pending_reaction": (
                     self.engine.state.pending_reaction.model_dump(mode="json")
@@ -2127,6 +2266,7 @@ class SessionRuntime:
             },
             "timepiece": {
                 "elapsed_world_seconds": self.engine.state.elapsed_world_seconds,
+                "timepiece_style": self.world_overlay.base_template.timepiece_style,
                 "chronology": chronology.model_dump(mode="json"),
                 "pending_time_skip": (
                     self.engine.state.pending_time_skip.model_dump(mode="json")
@@ -2220,6 +2360,13 @@ class SessionRuntime:
             },
             "director": phase4_sections["director"],
             "dialogue": phase4_sections["dialogue"],
+            "timeline": self.list_timeline_state() if is_gm_view else {"active_branch_id": "main"},
+            "lifecycle": (
+                self.list_session_reports()
+                if is_gm_view
+                else {"sessions": [], "interrupted_sessions": [], "reports": []}
+            ),
+            "usage": self.get_usage_summary() if is_gm_view else {"summary": None},
             "filtered_seat_view": filtered_view.model_dump(mode="json"),
         }
 
@@ -3216,6 +3363,31 @@ class SessionRuntime:
                 ),
             }
 
+        if action == "add_bookmark":
+            log_id = str(params["log_id"]).strip()
+            bm_id = f"bm_{seat_id}_{log_id}"
+            bm = self.chronicle_store.add_bookmark(
+                bm_id,
+                log_id=log_id,
+                tag=str(params.get("tag", "highlight")),
+                seat_id=seat_id,
+            )
+            return {
+                "bookmark": bm.model_dump(mode="json"),
+                "bookmarks": [
+                    b.model_dump(mode="json")
+                    for b in self.chronicle_store.list_bookmarks(seat_id=seat_id)
+                ],
+            }
+
+        if action == "list_bookmarks":
+            return {
+                "bookmarks": [
+                    b.model_dump(mode="json")
+                    for b in self.chronicle_store.list_bookmarks(seat_id=seat_id)
+                ],
+            }
+
         raise KeyError(f"Unknown handout action '{action}'.")
 
     def handle_director_action(
@@ -3328,6 +3500,7 @@ class SessionRuntime:
             }
 
         if action == "timeskip_propose":
+            prev_elapsed = self.engine.state.elapsed_world_seconds
             dur = max(60, _int_val(params.get("duration_seconds"), 600))
             res = propose_time_skip(
                 self.engine.ruleset,
@@ -3338,10 +3511,19 @@ class SessionRuntime:
                 proposer_seat_id=seat_id,
                 auto_commit_if_solo=bool(params.get("auto_commit_if_solo", False)),
             )
-            self.engine.state = res.state
+            self.engine._append_events(res.events, res.state)
+            self.sync_event_store()
+            if res.state.elapsed_world_seconds > prev_elapsed:
+                advance_living_world_for_elapsed_time(
+                    self,
+                    previous_elapsed_seconds=prev_elapsed,
+                    new_elapsed_seconds=res.state.elapsed_world_seconds,
+                    trigger_reason="timeskip",
+                )
             return {"pending_time_skip": res.state.pending_time_skip}
 
         if action == "timeskip_vote":
+            prev_elapsed = self.engine.state.elapsed_world_seconds
             choice_raw = str(params.get("choice", "approve"))
             choice: TimeSkipVoteChoice = (
                 cast(TimeSkipVoteChoice, choice_raw)
@@ -3349,7 +3531,15 @@ class SessionRuntime:
                 else "approve"
             )
             res = vote_on_time_skip(self.engine.ruleset, self.engine.state, seat_id, choice)
-            self.engine.state = res.state
+            self.engine._append_events(res.events, res.state)
+            self.sync_event_store()
+            if res.state.elapsed_world_seconds > prev_elapsed:
+                advance_living_world_for_elapsed_time(
+                    self,
+                    previous_elapsed_seconds=prev_elapsed,
+                    new_elapsed_seconds=res.state.elapsed_world_seconds,
+                    trigger_reason="timeskip_vote",
+                )
             return {
                 "elapsed_world_seconds": res.state.elapsed_world_seconds,
                 "pending_time_skip": res.state.pending_time_skip,
@@ -3363,7 +3553,8 @@ class SessionRuntime:
                 str(params.get("activity_label", "Watch Perimeter")),
                 actor_seat_id=seat_id,
             )
-            self.engine.state = res.state
+            self.engine._append_events(res.events, res.state)
+            self.sync_event_store()
             return {"activities": len(res.state.active_timed_activities)}
 
         if action == "tick_ambient":
@@ -3931,6 +4122,11 @@ class SessionRuntime:
                 "proposals_count": len(job.proposals),
                 "probes_count": len(run_deterministic_probes(doc)),
             }
+
+        world_res = dispatch_world_studio_action(self, action, params)
+        if world_res is not None:
+            self.sync_event_store()
+            return world_res
 
         raise KeyError(f"Unknown studio action '{action}'.")
 

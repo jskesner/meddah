@@ -3,9 +3,11 @@ import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
 import type { SessionSnapshot } from "../../services/types.ts";
 
 import { QuestAndCampaignPlannerPanel } from "./QuestAndCampaignPlannerPanel.tsx";
+import { WorldLivingToolsPanel } from "./WorldLivingToolsPanel.tsx";
 
 const WORLD_SUBTABS = [
   { id: "world_dungeon", label: "World & Multi-Floor Dungeon" },
+  { id: "living_world", label: "Living World, Clocks & Encounters" },
   { id: "npc_dialogue", label: "NPC & Dialogue Broker" },
   { id: "oracle_director", label: "Solo Oracle & Director" },
   { id: "quest_planner", label: "Quest & Campaign Planner" },
@@ -64,6 +66,7 @@ export function WorldAndDirectorStudio({
   readOnly = false,
   onStudioAction,
   onDirectorAction,
+  onLibraryRpc,
 }: {
   liveStudios?: SessionSnapshot["studios"] | null;
   liveDirector?: SessionSnapshot["director"] | null;
@@ -71,6 +74,10 @@ export function WorldAndDirectorStudio({
   readOnly?: boolean;
   onStudioAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onDirectorAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
+  onLibraryRpc?: <T = Record<string, unknown>>(
+    method: string,
+    params?: Record<string, unknown>,
+  ) => Promise<T>;
 } = {}) {
   const [subTab, setSubTab] = useState<string>("world_dungeon");
   const [directorError, setDirectorError] = useState<string | null>(null);
@@ -537,6 +544,17 @@ export function WorldAndDirectorStudio({
                   </button>
                 </div>
               </div>
+            );
+          }
+
+          if (tabId === "living_world") {
+            return (
+              <WorldLivingToolsPanel
+                worldState={liveStudios?.world_state}
+                readOnly={readOnly}
+                onStudioAction={onStudioAction}
+                onLibraryRpc={onLibraryRpc}
+              />
             );
           }
 

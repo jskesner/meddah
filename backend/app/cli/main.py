@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
 import json
 import os
 import sys
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import TextIO, cast
 
@@ -54,11 +55,12 @@ def _emit(out: TextIO, data: object, *, as_json: bool) -> None:
         out.write(json.dumps(data, indent=2) + "\n")
 
 
-def _print_turn(out: TextIO, turn: MudTurnResult, *, as_json: bool) -> None:
+def _print_turn(out: TextIO, turn: MudTurnResult | Mapping[str, object], *, as_json: bool) -> None:
+    model = turn if isinstance(turn, MudTurnResult) else MudTurnResult.model_validate(dict(turn))
     if as_json:
-        out.write(turn.model_dump_json() + "\n")
+        out.write(model.model_dump_json() + "\n")
         return
-    for ln in turn.output_lines:
+    for ln in model.output_lines:
         out.write(ln + "\n")
 
 
@@ -171,10 +173,10 @@ def _run_attach(
         )
 
     if not as_json:
-        brief = eng.execute_command("briefing")
+        brief = store.run_mud_command("briefing")
         _print_turn(stdout, brief, as_json=False)
         stdout.write("\n")
-    intro = eng.execute_command("look")
+    intro = store.run_mud_command("look")
     _print_turn(stdout, intro, as_json=as_json)
 
     interactive_tty = (
@@ -193,7 +195,7 @@ def _run_attach(
                 continue
             if cmd.lower() in {"quit", "exit"}:
                 break
-            turn = eng.execute_command(cmd)
+            turn = store.run_mud_command(cmd)
             _print_turn(stdout, turn, as_json=as_json)
     else:
         line_iter = iter(commands) if commands is not None else stdin
@@ -203,7 +205,7 @@ def _run_attach(
                 continue
             if cmd.lower() in {"quit", "exit"}:
                 break
-            turn = eng.execute_command(cmd)
+            turn = store.run_mud_command(cmd)
             _print_turn(stdout, turn, as_json=as_json)
 
     store.end_session(label="attach_exit")
@@ -233,6 +235,11 @@ def build_parser() -> argparse.ArgumentParser:
     p_serve.add_argument("--ai-provider", default="none")
     p_serve.add_argument("--mode", choices=["table", "guild-server"], default="table")
     p_serve.add_argument("--serve-web-client", action="store_true")
+    p_serve.add_argument(
+        "--web-client-dir",
+        default=os.environ.get("MEDDAH_WEB_CLIENT_DIR"),
+        help="Directory containing built static web client assets (desktop/dist)",
+    )
     p_serve.add_argument("--admin-sock", default=None)
 
     # meddah attach
@@ -306,6 +313,26 @@ def build_parser() -> argparse.ArgumentParser:
     p_rsi.add_argument("path")
     p_rsv = rs_sub.add_parser("validate")
     p_rsv.add_argument("path")
+    p_ring = rs_sub.add_parser("ingest", help="Ingest a ruleset document or SRD URL")
+    p_ring.add_argument("source", help="Path to local file or https:// URL")
+    p_ring.add_argument("--discover-links", action="store_true")
+    p_ring.add_argument("--package-id", default=None)
+    p_ring.add_argument("--name", default=None)
+    p_ring.add_argument("--commit", action="store_true")
+
+    # meddah lobby ...
+    p_lob = sub.add_parser("lobby", help="Manage multiplayer invites & waiting room")
+    lob_sub = p_lob.add_subparsers(dest="subcommand", required=True)
+    lob_sub.add_parser("status")
+    p_lci = lob_sub.add_parser("create-invite")
+    p_lci.add_argument("--role", default="player")
+    p_lci.add_argument("--max-uses", type=int, default=None)
+    p_lci.add_argument("--single-use", action="store_true")
+    p_la = lob_sub.add_parser("approve")
+    p_la.add_argument("request_id")
+    p_lr = lob_sub.add_parser("reject")
+    p_lr.add_argument("request_id")
+    p_lr.add_argument("--reason", default="")
 
     # meddah backup
     p_bk = sub.add_parser("backup", help="Create a .rpgcampaign backup archive")
@@ -361,16 +388,20 @@ def main(
                     store.create_campaign(args.campaign, args.campaign, args.ruleset)
                 store.start_session(args.campaign)
             sock = Path(args.admin_sock) if args.admin_sock else None
+            wc_raw = cast(str | None, getattr(args, "web_client_dir", None))
             srv = MeddahHeadlessServer(
                 store,
                 host=args.host,
                 port=args.port,
                 admin_sock=sock,
                 serve_web_client=bool(args.serve_web_client),
+                web_client_dir=Path(wc_raw) if wc_raw else None,
             )
+            secret_path = store.config_dir / "admin.token"
             out_stream.write(
                 f"Starting Meddah server on http://{args.host}:{args.port} "
-                f"(mode={store.server_mode}, ai={store.ai_provider}, admin_token={token[:10]}...)\n"
+                f"(mode={store.server_mode}, ai={store.ai_provider}, admin_token={token[:10]}..., "
+                f"secret_file={secret_path})\n"
             )
             asyncio.run(srv.serve_forever())
             return 0
@@ -534,6 +565,79 @@ def main(
                 _emit(
                     out_stream,
                     rpc.call("ruleset.validate", {"path": args.path}),
+                    as_json=as_json,
+                )
+            elif args.subcommand == "ingest":
+                src = str(args.source).strip()
+                if src.startswith(("http://", "https://")):
+                    ing_res = rpc.call(
+                        "ruleset.ingest_url",
+                        {
+                            "url": src,
+                            "discover_links": bool(args.discover_links),
+                            "package_id": args.package_id,
+                            "name": args.name,
+                        },
+                    )
+                else:
+                    src_path = Path(src)
+                    raw_bytes = src_path.read_bytes()
+                    payload: dict[str, object] = {
+                        "filename": src_path.name,
+                        "package_id": args.package_id,
+                        "name": args.name,
+                    }
+                    if src_path.suffix.lower() == ".pdf":
+                        payload["content_base64"] = base64.b64encode(raw_bytes).decode("ascii")
+                    else:
+                        payload["content_text"] = raw_bytes.decode("utf-8", errors="replace")
+                    ing_res = rpc.call("ruleset.ingest_document", payload)
+                if args.commit and isinstance(ing_res, dict):
+                    job = ing_res.get("job")
+                    if isinstance(job, dict) and job.get("job_id"):
+                        jid = str(job["job_id"])
+                        rpc.call("ruleset.workbench_bulk_accept", {"job_id": jid})
+                        commit_res = rpc.call("ruleset.workbench_commit", {"job_id": jid})
+                        ing_res = {**ing_res, "commit": commit_res}
+                _emit(out_stream, ing_res, as_json=as_json)
+            return 0
+
+        if args.command == "lobby":
+            if args.subcommand == "status":
+                _emit(out_stream, rpc.call("lobby.status"), as_json=as_json)
+            elif args.subcommand == "create-invite":
+                _emit(
+                    out_stream,
+                    rpc.call(
+                        "lobby.create_invite",
+                        {
+                            "seat_role": args.role,
+                            "max_uses": args.max_uses,
+                            "single_use": bool(args.single_use),
+                        },
+                    ),
+                    as_json=as_json,
+                )
+            elif args.subcommand == "approve":
+                _emit(
+                    out_stream,
+                    rpc.call(
+                        "lobby.review_waiting_room",
+                        {"request_id": args.request_id, "decision": "approve"},
+                    ),
+                    as_json=as_json,
+                )
+            elif args.subcommand == "reject":
+                _emit(
+                    out_stream,
+                    rpc.call(
+                        "lobby.review_waiting_room",
+                        {
+                            "request_id": args.request_id,
+                            "decision": "reject",
+                            "reason": args.reason,
+                        },
+                    ),
                     as_json=as_json,
                 )
             return 0

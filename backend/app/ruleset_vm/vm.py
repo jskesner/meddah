@@ -290,6 +290,7 @@ VmEventType = Literal[
     "SHEET_OVERRIDE",
     "MODULE_OVERRIDE",
     "RULESET_MIGRATED",
+    "ENTITY_SPAWNED",
     "MESSAGE_EMITTED",
 ]
 
@@ -756,6 +757,12 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
                 "event_seq": next_seq,
             }
         )
+
+    if event.event_type == "ENTITY_SPAWNED":
+        entity = EntityState.model_validate(payload["entity"])
+        updated_entities = dict(state.entities)
+        updated_entities[entity.entity_id] = entity
+        return state.model_copy(update={"entities": updated_entities, "event_seq": next_seq})
 
     if event.event_type == "SHEET_OVERRIDE":
         entity_id = str(payload["entity_id"])

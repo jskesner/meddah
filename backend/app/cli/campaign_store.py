@@ -25,6 +25,7 @@ from app.cli.models import (
 )
 from app.cli.mud_session import MudSessionEngine
 from app.cli.session_runtime import SessionRuntime
+from app.cli.starter_adventure import resolve_sample_rulesets_dir
 from app.cli.studio_service import RulesetStudioService
 from app.ingestion import import_ruleset_data, import_ruleset_file, lint_ruleset_schema
 from app.multiplayer import (
@@ -48,6 +49,17 @@ from app.ruleset_vm import (
     replay_events,
     state_hash,
 )
+from app.storage import (
+    CampaignEventStore,
+    CampaignPins,
+    export_campaign_package,
+    export_ruleset_package,
+    export_world_package,
+    import_campaign_package,
+    import_ruleset_package,
+    import_world_package,
+)
+from app.world_gen import WorldOverlayEngine, WorldTemplate
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
 
@@ -122,11 +134,11 @@ class HeadlessLibraryStore:
         ):
             sub.mkdir(parents=True, exist_ok=True)
 
-        default_samples = DEFAULT_REPO_ROOT / "sample_rulesets"
+        resolved_default = resolve_sample_rulesets_dir()
         self.sample_rulesets_dir: Path | None = (
             sample_rulesets_dir
             if sample_rulesets_dir is not None
-            else (default_samples if default_samples.is_dir() else None)
+            else (resolved_default if resolved_default.is_dir() else None)
         )
         self.server_mode: ServerMode = server_mode
         self.ai_provider: AiProviderChoice = ai_provider
@@ -415,17 +427,52 @@ class HeadlessLibraryStore:
             self._active_engine = None
         shutil.rmtree(cdir)
 
-    def export_campaign(self, campaign_id: str, output_path: Path) -> Path:
-        """Export a self-contained portable .rpgcampaign archive with ruleset & event log."""
+    def export_campaign(
+        self,
+        campaign_id: str,
+        output_path: Path,
+        *,
+        player_safe: bool = False,
+    ) -> Path:
+        """Export a portable .rpgcampaign archive with WAL SQLite, pins, ruleset & snapshot."""
         cid = _safe_id(campaign_id, "campaign_id")
         cdir = self._campaign_dir(cid)
         if not (cdir / "campaign.json").is_file():
             raise KeyError(f"Unknown campaign '{cid}'.")
         if self._active_engine is not None and self._active_engine.campaign.campaign_id == cid:
             self._persist_active_engine()
+        meta = CampaignMetadata.model_validate_json((cdir / "campaign.json").read_text("utf-8"))
+        ruleset, _ = import_ruleset_file(cdir / "ruleset.json")
+        if (
+            self._active_runtime is not None
+            and self._active_engine is not None
+            and self._active_engine.campaign.campaign_id == cid
+        ):
+            ev_store = self._active_runtime.event_store
+            self._active_runtime.sync_event_store()
+        else:
+            ev_store = CampaignEventStore(cdir)
+            if not (ev_store.pins_path.is_file() and ev_store.db_path.is_file()):
+                eng = self._load_engine_from_disk(cid)
+                ev_store.initialize_campaign(
+                    CampaignPins(
+                        campaign_id=meta.campaign_id,
+                        name=meta.name,
+                        ruleset_id=meta.ruleset_id,
+                        ruleset_hash=meta.ruleset_hash,
+                        world_id=eng.adventure.module_id,
+                        scene_seed=meta.scene_seed,
+                    ),
+                    ruleset,
+                    eng.initial_state,
+                )
+                if eng.event_log:
+                    ev_store.append_events(ruleset, eng.event_log)
+
         dest = Path(output_path)
         dest.parent.mkdir(parents=True, exist_ok=True)
-        with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+        export_campaign_package(ev_store, dest, player_safe=player_safe)
+        with zipfile.ZipFile(dest, "a", compression=zipfile.ZIP_DEFLATED) as zf:
             for fname in ("campaign.json", "ruleset.json", "session_snapshot.json"):
                 fp = cdir / fname
                 if fp.is_file():
@@ -475,6 +522,20 @@ class HeadlessLibraryStore:
                 sample_rulesets_dir=self.sample_rulesets_dir,
             )
 
+        with zipfile.ZipFile(archive_path, "r") as zf:
+            names = set(zf.namelist())
+        if (
+            "manifest.json" in names
+            and "pins.json" in names
+            and "campaign.sqlite" in names
+            and files.get("manifest.json", {}).get("package_type") == "campaign"
+        ):
+            import_campaign_package(Path(archive_path), cdir, ruleset)
+            ev_store = CampaignEventStore(cdir)
+            pins = ev_store.get_pins()
+            if pins.campaign_id != target_cid:
+                ev_store.update_pins(pins.model_copy(update={"campaign_id": target_cid}))
+
         cdir.mkdir(parents=True, exist_ok=True)
         (cdir / "campaign.json").write_text(
             updated_meta.model_dump_json(indent=2), encoding="utf-8"
@@ -485,6 +546,71 @@ class HeadlessLibraryStore:
             encoding="utf-8",
         )
         return updated_meta
+
+    def export_world_archive(
+        self,
+        output_path: Path,
+        *,
+        include_overlay: bool = False,
+        player_safe: bool = False,
+    ) -> dict[str, object]:
+        """Export active world template (+ optional overlay) as a portable `.rpgworld` zip."""
+        rt = self.ensure_active_runtime()
+        payload = rt.world_overlay.export_world_payload(
+            include_overlay=include_overlay,
+            player_safe=player_safe,
+        )
+        manifest = export_world_package(
+            payload,
+            Path(output_path),
+            package_id=rt.world_template.world_id,
+            name=rt.world_template.name,
+            version=rt.world_template.version,
+            bundled_ruleset=rt.engine.ruleset,
+            player_safe=player_safe,
+        )
+        return {"archive_path": str(output_path), "manifest": manifest.model_dump(mode="json")}
+
+    def import_world_archive(self, archive_path: Path) -> dict[str, object]:
+        """Import and verify a `.rpgworld` archive into the active campaign session."""
+        rt = self.ensure_active_runtime()
+        world_data, manifest, _ = import_world_package(Path(archive_path))
+        new_world = WorldTemplate.model_validate(world_data)
+        rt.world_template = new_world
+        rt.world_overlay = WorldOverlayEngine(
+            new_world,
+            campaign_id=rt.engine.campaign.campaign_id,
+        )
+        return {"manifest": manifest.model_dump(mode="json"), "world_id": new_world.world_id}
+
+    def export_ruleset_archive(
+        self,
+        ruleset_id: str,
+        output_path: Path,
+        *,
+        redacted_compendium: bool = True,
+    ) -> dict[str, object]:
+        """Export a `.rpgrules` zip archive with block YAML and optional redaction."""
+        rs, _ = self.load_ruleset(ruleset_id)
+        manifest = export_ruleset_package(
+            rs,
+            Path(output_path),
+            redacted_compendium=redacted_compendium,
+        )
+        return {"archive_path": str(output_path), "manifest": manifest.model_dump(mode="json")}
+
+    def import_ruleset_archive(self, archive_path: Path) -> dict[str, object]:
+        """Import a verified `.rpgrules` archive into the local ruleset library."""
+        rs, manifest = import_ruleset_package(Path(archive_path))
+        self.rulesets_dir.mkdir(parents=True, exist_ok=True)
+        pkg_id = _safe_id(rs.manifest.package_id, "package_id")
+        dest = self.rulesets_dir / f"{pkg_id}.json"
+        dest.write_text(rs.model_dump_json(indent=2), encoding="utf-8")
+        return {
+            "package_id": rs.manifest.package_id,
+            "path": str(dest),
+            "manifest": manifest.model_dump(mode="json"),
+        }
 
     # ------------------------------------------------------------------
     # Hot-Swappable Active Session Lifecycle & Backups
@@ -518,6 +644,8 @@ class HeadlessLibraryStore:
     def _persist_active_engine(self) -> None:
         if self._active_engine is None:
             return
+        if self._active_runtime is not None and self._active_runtime.engine is self._active_engine:
+            self._active_runtime.sync_event_store()
         cid = self._active_engine.campaign.campaign_id
         cdir = self._campaign_dir(cid)
         cdir.mkdir(parents=True, exist_ok=True)
@@ -563,12 +691,35 @@ class HeadlessLibraryStore:
             return rt
         return self._active_runtime
 
+    def run_mud_command(
+        self,
+        command: str,
+        *,
+        seat_id: str = "seat_host",
+        seat_role: SeatRole = "gm",
+        channel: str | None = None,
+        language: str | None = None,
+    ) -> dict[str, object]:
+        """Execute a MUD command through the unified SessionRuntime & persist WAL state."""
+        rt = self.ensure_active_runtime()
+        res = rt.execute_mud_command(
+            command,
+            seat_id=seat_id,
+            seat_role=seat_role,
+            channel=channel,
+            language=language,
+        )
+        self._persist_active_engine()
+        return res.model_dump(mode="json")
+
     def start_session(self, campaign_id: str) -> SessionStatusSnapshot:
         """Start (or resume) the specified campaign as the single active session."""
         if self._active_engine is not None:
             self._persist_active_engine()
         self._active_engine = self._load_engine_from_disk(campaign_id)
-        self._rebuild_active_runtime()
+        rt = self._rebuild_active_runtime()
+        if rt is not None:
+            rt.begin_lifecycle_session()
         self._persist_active_engine()
         return self.session_status()
 
@@ -578,22 +729,28 @@ class HeadlessLibraryStore:
             self._active_engine.create_checkpoint(label="auto_switch")
             self._persist_active_engine()
         self._active_engine = self._load_engine_from_disk(campaign_id)
-        self._rebuild_active_runtime()
+        rt = self._rebuild_active_runtime()
+        if rt is not None:
+            rt.begin_lifecycle_session()
         self._persist_active_engine()
         return self.session_status()
 
     def wrap_up_session(self) -> SessionStatusSnapshot:
-        """Create a wrap-up checkpoint and persist active campaign state without unloading."""
+        """Transition lifecycle to wrapping_up, compile recap & persist checkpoint."""
         if self._active_engine is None:
             raise RuntimeError("No active session running.")
         self._active_engine.create_checkpoint(label="wrap_up")
+        rt = self.ensure_active_runtime()
+        rt.wrap_up_lifecycle_session()
         self._persist_active_engine()
         return self.session_status()
 
     def end_session(self, *, label: str = "session_end") -> SessionStatusSnapshot:
-        """Create an atomic shutdown checkpoint, persist to disk, and unload active session."""
+        """Run end-of-session lifecycle pipeline, checkpoint, persist & unload active session."""
         if self._active_engine is not None:
             self._active_engine.create_checkpoint(label=label)
+            if self._active_runtime is not None:
+                self._active_runtime.end_lifecycle_session(backup_dir=self.backups_dir)
             self._persist_active_engine()
             self._close_active_runtime()
             self._active_engine = None
@@ -608,9 +765,14 @@ class HeadlessLibraryStore:
         return cp
 
     def rewind_session(self, target_event_seq: int) -> CheckpointSummary:
-        """Rewind active session to an earlier event_seq via VM replay and persist."""
+        """Rewind active session to an earlier event_seq via VM + WAL replay and persist."""
         if self._active_engine is None:
             raise RuntimeError("No active session running.")
+        if self._active_runtime is not None:
+            self._active_runtime.sync_event_store()
+            self._active_runtime.event_store.rewind_to_event(
+                self._active_engine.ruleset, target_event_seq
+            )
         cp = self._active_engine.rewind_to_event(target_event_seq)
         self._rebuild_active_runtime()
         self._persist_active_engine()

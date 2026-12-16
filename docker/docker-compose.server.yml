@@ -3,7 +3,7 @@ services:
     build:
       context: ..
       dockerfile: docker/Dockerfile.server
-    image: meddah-server:0.2.5
+    image: meddah-server:0.6.0
     container_name: meddah-server
     restart: unless-stopped
     ports:
@@ -13,6 +13,8 @@ services:
       MEDDAH_HOST: "0.0.0.0"
       MEDDAH_PORT: "8420"
       MEDDAH_DATA_DIR: "/data"
+      MEDDAH_SAMPLE_RULESETS_DIR: "${MEDDAH_SAMPLE_RULESETS_DIR:-/opt/meddah/sample_rulesets}"
+      MEDDAH_WEB_CLIENT_DIR: "${MEDDAH_WEB_CLIENT_DIR:-/opt/meddah/web-client}"
       MEDDAH_ADMIN_TOKEN: "${MEDDAH_ADMIN_TOKEN:-}"
       AI_PROVIDER: "${AI_PROVIDER:-none}"
       OLLAMA_BASE_URL: "${OLLAMA_BASE_URL:-http://ollama:11434}"

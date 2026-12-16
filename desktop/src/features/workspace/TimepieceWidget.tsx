@@ -23,16 +23,39 @@ export function TimepieceWidget({
   elapsedWorldSeconds,
   timeOfDay,
   highContrast,
+  chronology,
   onProposeQuickSkip,
 }: {
   skin: TimepieceSkin;
   elapsedWorldSeconds: number;
   timeOfDay: TimeOfDaySlot;
   highContrast: boolean;
+  chronology?: Record<string, unknown> | null;
   onProposeQuickSkip: () => void;
 }) {
   const deepIndoor = timeOfDay === "deep_indoor";
   const formatted = formatWorldClock(elapsedWorldSeconds);
+
+  const monthName = typeof chronology?.month_name === "string" ? chronology.month_name : null;
+  const dayOfMonth = typeof chronology?.day_of_month === "number" ? chronology.day_of_month : null;
+  const year = typeof chronology?.year === "number" ? chronology.year : null;
+  const seasonName = typeof chronology?.season_name === "string" ? chronology.season_name : null;
+  const weatherState =
+    typeof chronology?.weather_state === "string" ? chronology.weather_state : null;
+  const timeBand = typeof chronology?.time_band === "string" ? chronology.time_band : null;
+  const timepieceStyle =
+    typeof chronology?.timepiece_style === "string" ? chronology.timepiece_style : null;
+  const moonPhases =
+    chronology?.moon_phases && typeof chronology.moon_phases === "object"
+      ? Object.entries(chronology.moon_phases as Record<string, string>)
+      : [];
+  const activeFestivals = Array.isArray(chronology?.active_festivals)
+    ? (chronology.active_festivals as string[])
+    : [];
+  const cyclicalEntries =
+    chronology?.cyclical_states && typeof chronology.cyclical_states === "object"
+      ? Object.entries(chronology.cyclical_states as Record<string, string>)
+      : [];
 
   return (
     <section
@@ -45,13 +68,31 @@ export function TimepieceWidget({
           <span aria-hidden="true">&#9201;</span>
           <span>{SKIN_GLYPH[skin]}</span>
         </span>
-        <span className="timepiece-readout">{formatted}</span>
+        <span className="timepiece-readout">
+          {monthName && dayOfMonth !== null && year !== null
+            ? `${monthName} ${dayOfMonth}, Year ${year} · ${formatted}`
+            : formatted}
+        </span>
       </div>
       <p className="timepiece-sub">
         Elapsed: <code>{elapsedWorldSeconds}s</code> · Lighting:{" "}
-        <strong>{deepIndoor ? "Deep Indoor (Neutral Masked)" : timeOfDay}</strong>
+        <strong>{deepIndoor ? "Deep Indoor (Neutral Masked)" : timeBand ?? timeOfDay}</strong>
         {highContrast ? " (WCAG High-Contrast Clamped)" : ""}
       </p>
+      {(seasonName || weatherState || moonPhases.length > 0 || activeFestivals.length > 0) && (
+        <p className="timepiece-sub" data-testid="timepiece-chronology-hud">
+          {seasonName ? `Season: ${seasonName}` : ""}
+          {weatherState ? ` · Weather: ${weatherState}` : ""}
+          {moonPhases.length > 0
+            ? ` · Moons: ${moonPhases.map(([m, p]) => `${m}=${p}`).join(", ")}`
+            : ""}
+          {cyclicalEntries.length > 0
+            ? ` · Cycles: ${cyclicalEntries.map(([k, v]) => `${k}=${v}`).join(", ")}`
+            : ""}
+          {activeFestivals.length > 0 ? ` · Festivals: ${activeFestivals.join(", ")}` : ""}
+          {timepieceStyle && timepieceStyle !== "theme_default" ? ` · Style: ${timepieceStyle}` : ""}
+        </p>
+      )}
       <button type="button" className="btn btn-secondary" onClick={onProposeQuickSkip}>
         Propose +10m Time Skip
       </button>
