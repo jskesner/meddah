@@ -751,8 +751,68 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
         pkg = str(payload.get("package_id", ""))
         new_hash = str(payload.get("new_hash", ""))
         msg = f"Ruleset migrated to '{pkg}' ({new_hash[:10]})."
+        updated_entities = dict(state.entities)
+        raw_pd = payload.get("property_defaults")
+        raw_pld = payload.get("pool_defaults")
+        raw_epu = payload.get("entity_property_updates")
+        raw_eplu = payload.get("entity_pool_updates")
+        raw_do = payload.get("default_overrides")
+        prop_defaults = cast(Mapping[str, object], raw_pd) if isinstance(raw_pd, Mapping) else None
+        pool_defaults = (
+            cast(Mapping[str, object], raw_pld) if isinstance(raw_pld, Mapping) else None
+        )
+        ent_prop_updates = (
+            cast(Mapping[str, object], raw_epu) if isinstance(raw_epu, Mapping) else None
+        )
+        ent_pool_updates = (
+            cast(Mapping[str, object], raw_eplu) if isinstance(raw_eplu, Mapping) else None
+        )
+        default_overrides = (
+            cast(Mapping[str, object], raw_do) if isinstance(raw_do, Mapping) else None
+        )
+        for eid, ent in list(updated_entities.items()):
+            props = dict(ent.base_properties)
+            pools = dict(ent.pools)
+            changed = False
+            if prop_defaults is not None:
+                for k, v in prop_defaults.items():
+                    sk = str(k)
+                    if sk not in props and isinstance(v, (int, float, bool, str)):
+                        props[sk] = v
+                        changed = True
+            if pool_defaults is not None:
+                for k, v in pool_defaults.items():
+                    sk = str(k)
+                    if sk not in pools and isinstance(v, int) and not isinstance(v, bool):
+                        pools[sk] = v
+                        changed = True
+            if default_overrides is not None:
+                for k, v in default_overrides.items():
+                    sk = str(k)
+                    if isinstance(v, (int, float, bool, str)):
+                        props[sk] = v
+                        changed = True
+            raw_ep = ent_prop_updates.get(eid) if ent_prop_updates is not None else None
+            if isinstance(raw_ep, Mapping):
+                ep_map = cast(Mapping[str, object], raw_ep)
+                for k, v in ep_map.items():
+                    if isinstance(v, (int, float, bool, str)):
+                        props[str(k)] = v
+                        changed = True
+            raw_epl = ent_pool_updates.get(eid) if ent_pool_updates is not None else None
+            if isinstance(raw_epl, Mapping):
+                epl_map = cast(Mapping[str, object], raw_epl)
+                for k, v in epl_map.items():
+                    if isinstance(v, int) and not isinstance(v, bool):
+                        pools[str(k)] = v
+                        changed = True
+            if changed:
+                updated_entities[eid] = ent.model_copy(
+                    update={"base_properties": props, "pools": pools}
+                )
         return state.model_copy(
             update={
+                "entities": updated_entities,
                 "log_messages": (*state.log_messages, msg),
                 "event_seq": next_seq,
             }

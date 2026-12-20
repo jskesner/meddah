@@ -251,7 +251,7 @@ class ModuleRegistry:
             raise KeyError(f"Unknown module_id '{module_id}'")
         if manifest.scope == "player_local":
             return True
-        if is_server_admin or seat_role == "host":
+        if is_server_admin or seat_role in {"host", "host_player"}:
             return True
         return seat_role in {"gm", "co_gm"} and can_toggle_campaign_modules
 

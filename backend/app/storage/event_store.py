@@ -953,6 +953,10 @@ class CampaignEventStore:
             raise ValueError("Backup archive missing required pins.json or campaign.sqlite.")
         dest_dir = Path(target_campaign_dir).resolve()
         dest_dir.mkdir(parents=True, exist_ok=True)
+        for sidecar_name in ("campaign.sqlite-wal", "campaign.sqlite-shm"):
+            sidecar_path = dest_dir / sidecar_name
+            if sidecar_path.exists():
+                sidecar_path.unlink()
         for rel_name, payload in entries.items():
             if not (rel_name in {"pins.json", "campaign.sqlite"} or rel_name.startswith("media/")):
                 continue

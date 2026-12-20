@@ -364,5 +364,18 @@ def resolve_headless_secret(
             val = cfg_path.read_text(encoding="utf-8").strip()
             if val:
                 return val
+        enc_path = config_dir / "secrets.enc"
+        if enc_path.is_file():
+            from app.cli.secrets_store import HeadlessSecretsStore
+
+            try:
+                vault = HeadlessSecretsStore(config_dir)
+                val = vault.get_secret(env_var)
+                if not val:
+                    val = vault.get_secret(env_var.lower())
+                if val and val.strip():
+                    return val.strip()
+            except (ValueError, OSError):
+                pass
 
     return None

@@ -33,11 +33,13 @@ from app.multiplayer import (
     ConnectionTier,
     ConnectionTierConfig,
     HandshakeRequest,
+    InviteTokenSpec,
     LobbyManager,
     SpectatorAudienceMode,
     SpectatorDelayBuffer,
     TablePolicyConfig,
     TunnelProvider,
+    WaitingRoomRequest,
     build_connection_descriptor,
     resolve_seat_permissions,
 )
@@ -59,6 +61,7 @@ from app.storage import (
     import_campaign_package,
     import_ruleset_package,
     import_world_package,
+    safe_read_zip_entries,
 )
 from app.world_gen import WorldOverlayEngine, WorldTemplate
 
@@ -160,9 +163,75 @@ class HeadlessLibraryStore:
         self._spectator_buffers: dict[str, SpectatorDelayBuffer] = {}
         self._lobby_seq = 0
         self._seats_file = self.config_dir / "seats.json"
+        self._lobby_state_file = self.config_dir / "lobby_state.json"
         self._ensure_default_host_seat()
+        self._load_lobby_state()
         self.tunnel_manager = TunnelProcessManager()
         self.studio_service = RulesetStudioService(self)
+
+    def _save_lobby_state(self) -> None:
+        payload = {
+            "connection": self.lobby.connection.model_dump(mode="json"),
+            "policy": self.lobby.policy.model_dump(mode="json"),
+            "seats": {k: v.model_dump(mode="json") for k, v in sorted(self.lobby.seats.items())},
+            "invites": {
+                k: v.model_dump(mode="json") for k, v in sorted(self.lobby.invites.items())
+            },
+            "waiting_room": {
+                k: v.model_dump(mode="json") for k, v in sorted(self.lobby.waiting_room.items())
+            },
+            "banned_device_tokens": sorted(self.lobby.banned_device_tokens),
+            "remembered_devices": dict(sorted(self.lobby.remembered_devices.items())),
+            "lobby_seat_tokens": dict(sorted(self._lobby_seat_tokens.items())),
+            "lobby_seq": self._lobby_seq,
+        }
+        tmp_path = self._lobby_state_file.with_suffix(".json.tmp")
+        tmp_path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+        tmp_path.replace(self._lobby_state_file)
+
+    def _load_lobby_state(self) -> None:
+        if not self._lobby_state_file.is_file():
+            return
+        try:
+            raw = json.loads(self._lobby_state_file.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, dict):
+            return
+        if isinstance(raw.get("connection"), dict):
+            self.lobby.connection = ConnectionTierConfig.model_validate(raw["connection"])
+        if isinstance(raw.get("policy"), dict):
+            self.lobby.policy = TablePolicyConfig.model_validate(raw["policy"])
+        if isinstance(raw.get("seats"), dict):
+            loaded_seats = {
+                str(k): MultiplayerSeatRecord.model_validate(v)
+                for k, v in raw["seats"].items()
+                if isinstance(v, dict)
+            }
+            if loaded_seats:
+                self.lobby.seats = loaded_seats
+        if isinstance(raw.get("invites"), dict):
+            self.lobby.invites = {
+                str(k): InviteTokenSpec.model_validate(v)
+                for k, v in raw["invites"].items()
+                if isinstance(v, dict)
+            }
+        if isinstance(raw.get("waiting_room"), dict):
+            self.lobby.waiting_room = {
+                str(k): WaitingRoomRequest.model_validate(v)
+                for k, v in raw["waiting_room"].items()
+                if isinstance(v, dict)
+            }
+        if isinstance(raw.get("banned_device_tokens"), list):
+            self.lobby.banned_device_tokens = {str(t) for t in raw["banned_device_tokens"] if t}
+        if isinstance(raw.get("remembered_devices"), dict):
+            self.lobby.remembered_devices = {
+                str(k): str(v) for k, v in raw["remembered_devices"].items()
+            }
+        if isinstance(raw.get("lobby_seat_tokens"), dict):
+            self._lobby_seat_tokens = {str(k): str(v) for k, v in raw["lobby_seat_tokens"].items()}
+        if isinstance(raw.get("lobby_seq"), int):
+            self._lobby_seq = raw["lobby_seq"]
 
     def _ensure_default_host_seat(self) -> None:
         if not self._seats_file.is_file():
@@ -671,6 +740,10 @@ class HeadlessLibraryStore:
             cdir,
             ai_provider=self.ai_provider,
             lobby=self.lobby,
+            config_dir=self.config_dir,
+        )
+        self._active_engine.state = self._active_engine.state.model_copy(
+            update={"pvp_covert_policy": self.lobby.policy.pvp_covert_policy}
         )
         return self._active_runtime
 
@@ -733,28 +806,49 @@ class HeadlessLibraryStore:
         return self.session_status()
 
     def list_rolling_backups(self) -> list[dict[str, object]]:
-        """List rolling zip backups in backups_dir sorted newest-first."""
+        """List rolling backup archives (.zip / .rpgcampaign) sorted newest-first."""
         if not self.backups_dir.is_dir():
             return []
-        zips = sorted(
-            self.backups_dir.glob("*.zip"),
-            key=lambda p: (p.stat().st_mtime, p.name),
-            reverse=True,
-        )
+        archives = [
+            p
+            for p in self.backups_dir.iterdir()
+            if p.is_file() and p.suffix.lower() in {".zip", ".rpgcampaign"}
+        ]
+        archives.sort(key=lambda p: (p.stat().st_mtime, p.name), reverse=True)
         return [
             {
                 "filename": p.name,
                 "path": str(p),
                 "size_bytes": p.stat().st_size,
             }
-            for p in zips
+            for p in archives
         ]
 
     def restore_session_backup(self, backup_path: Path) -> dict[str, object]:
-        """Restore a rolling zip backup into the active campaign & verify WAL replay."""
+        """Restore a rolling backup archive safely after verifying path & ruleset pins."""
         rt = self.ensure_active_runtime()
+        backups_root = self.backups_dir.resolve()
+        candidate = Path(backup_path)
+        resolved = (
+            (backups_root / candidate).resolve()
+            if not candidate.is_absolute()
+            else candidate.resolve()
+        )
+        if backups_root not in resolved.parents:
+            raise ValueError("Backup path must reside inside the server backups directory.")
+        if not resolved.is_file():
+            raise FileNotFoundError(f"Backup archive not found: {resolved.name}")
+        entries = safe_read_zip_entries(resolved)
+        if "pins.json" in entries:
+            pins_obj = json.loads(entries["pins.json"].decode("utf-8"))
+            bak_rs = str(pins_obj.get("ruleset_id", ""))
+            active_rs = rt.engine.ruleset.manifest.package_id
+            if bak_rs and bak_rs != active_rs:
+                raise ValueError(
+                    f"Backup ruleset '{bak_rs}' does not match active ruleset '{active_rs}'."
+                )
         report = CampaignEventStore.restore_from_backup(
-            Path(backup_path),
+            resolved,
             rt.campaign_dir,
             rt.engine.ruleset,
         )
@@ -770,10 +864,13 @@ class HeadlessLibraryStore:
         }
 
     def switch_session(self, campaign_id: str) -> SessionStatusSnapshot:
-        """Checkpoint the current active campaign and hot-swap cleanly to another campaign."""
+        """Cleanly end the outgoing session, checkpoint/backup, and swap to target campaign."""
         if self._active_engine is not None:
             self._active_engine.create_checkpoint(label="auto_switch")
+            if self._active_runtime is not None:
+                self._active_runtime.end_lifecycle_session(backup_dir=self.backups_dir)
             self._persist_active_engine()
+            self._close_active_runtime()
         self._active_engine = self._load_engine_from_disk(campaign_id)
         rt = self._rebuild_active_runtime()
         if rt is not None:
@@ -1082,6 +1179,10 @@ class HeadlessLibraryStore:
             self.active_runtime.engine.disable_player_facing_rolls = (
                 next_pol.disable_player_facing_rolls
             )
+            self.active_runtime.engine.state = self.active_runtime.engine.state.model_copy(
+                update={"pvp_covert_policy": next_pol.pvp_covert_policy}
+            )
+        self._save_lobby_state()
         return self.lobby_status()
 
     def start_lobby_tunnel(self, params: Mapping[str, object]) -> dict[str, object]:
@@ -1120,6 +1221,7 @@ class HeadlessLibraryStore:
                     "public_url": pub_url,
                 }
             )
+        self._save_lobby_state()
         return {"tunnel": tunnel_res, "lobby": self.lobby_status()}
 
     def stop_lobby_tunnel(self) -> dict[str, object]:
@@ -1130,6 +1232,7 @@ class HeadlessLibraryStore:
             self.lobby.connection = self.lobby.connection.model_copy(
                 update={"public_url": None, "tunnel_provider": "none", "tier": "lan_direct"}
             )
+        self._save_lobby_state()
         return {"tunnel": tunnel_res, "lobby": self.lobby_status()}
 
     def create_lobby_invite(self, params: Mapping[str, object]) -> dict[str, object]:
@@ -1149,11 +1252,13 @@ class HeadlessLibraryStore:
             spectator_audience=aud,
         )
         desc = build_connection_descriptor(self.lobby.connection, inv.invite_code)
+        self._save_lobby_state()
         return {"invite": inv.model_dump(mode="json"), "connection_descriptor": desc}
 
     def revoke_lobby_invite(self, invite_code: str) -> dict[str, object]:
         """Revoke an issued invite code immediately."""
         inv = self.lobby.revoke_invite("seat_host", invite_code)
+        self._save_lobby_state()
         return {"invite": inv.model_dump(mode="json")}
 
     def process_lobby_handshake(self, params: Mapping[str, object]) -> dict[str, object]:
@@ -1219,6 +1324,7 @@ class HeadlessLibraryStore:
             out["seat_token"] = tok
             if seat_rec.device_token:
                 out["device_token"] = seat_rec.device_token
+        self._save_lobby_state()
         return out
 
     def approve_waiting_request(self, params: Mapping[str, object]) -> dict[str, object]:
@@ -1257,21 +1363,25 @@ class HeadlessLibraryStore:
         out: dict[str, object] = {"seat": seat.model_dump(mode="json"), "seat_token": tok}
         if seat.device_token:
             out["device_token"] = seat.device_token
+        self._save_lobby_state()
         return out
 
     def reject_waiting_request(self, request_id: str, reason: str = "") -> dict[str, object]:
         """Reject a pending guest in the waiting room."""
         req = self.lobby.reject_waiting_request("seat_host", request_id, reason=reason)
+        self._save_lobby_state()
         return {"waiting_request": req.model_dump(mode="json")}
 
     def kick_lobby_seat(self, seat_id: str) -> dict[str, object]:
         """Kick a Phase 5A multiplayer seat."""
         seat = self.lobby.kick_seat("seat_host", seat_id)
+        self._save_lobby_state()
         return {"seat": seat.model_dump(mode="json")}
 
     def ban_lobby_seat(self, seat_id: str) -> dict[str, object]:
         """Ban a Phase 5A multiplayer seat and revoke its remembered device."""
         seat = self.lobby.ban_seat("seat_host", seat_id)
+        self._save_lobby_state()
         return {"seat": seat.model_dump(mode="json")}
 
     def update_lobby_seat(self, seat_id: str, params: Mapping[str, object]) -> dict[str, object]:
@@ -1293,4 +1403,5 @@ class HeadlessLibraryStore:
                 seat_id,
                 bool(params["spoiler_peek_enabled"]),
             )
+        self._save_lobby_state()
         return {"seat": self.lobby.seats[seat_id].model_dump(mode="json")}

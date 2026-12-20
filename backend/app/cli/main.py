@@ -670,8 +670,8 @@ def main(
                 _emit(
                     out_stream,
                     rpc.call(
-                        "lobby.review_waiting_room",
-                        {"request_id": args.request_id, "decision": "approve"},
+                        "lobby.approve_request",
+                        {"request_id": args.request_id},
                     ),
                     as_json=as_json,
                 )
@@ -679,10 +679,9 @@ def main(
                 _emit(
                     out_stream,
                     rpc.call(
-                        "lobby.review_waiting_room",
+                        "lobby.reject_request",
                         {
                             "request_id": args.request_id,
-                            "decision": "reject",
                             "reason": args.reason,
                         },
                     ),

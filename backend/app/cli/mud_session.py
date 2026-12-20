@@ -2271,7 +2271,9 @@ class MudSessionEngine:
         verb: str,
         args: tuple[str, ...],
         seat_id: str,
+        seat_role: SeatRole = "player",
     ) -> MudTurnResult:
+        is_gm_approved = seat_role in {"host", "gm", "co_gm"}
         if verb == "hide":
             if not is_pillar_active(self.ruleset, "stealth"):
                 return self._make_turn_result(
@@ -2290,15 +2292,23 @@ class MudSessionEngine:
                     category="covert",
                     lines=("No observers present to hide from.",),
                 )
-            res = set_awareness_level(
-                self.ruleset,
-                self.state,
-                obs_id,
-                self.active_entity_id,
-                "unaware",
-                actor_seat_id=seat_id,
-                gm_approved=True,
-            )
+            try:
+                res = set_awareness_level(
+                    self.ruleset,
+                    self.state,
+                    obs_id,
+                    self.active_entity_id,
+                    "unaware",
+                    actor_seat_id=seat_id,
+                    gm_approved=is_gm_approved,
+                )
+            except (KeyError, ValueError, PermissionError) as exc:
+                return self._make_turn_result(
+                    raw=raw,
+                    category="covert",
+                    lines=(f"Hide failed: {exc}",),
+                    error=str(exc),
+                )
             self._append_events(res.events, res.state)
             return self._make_turn_result(
                 raw=raw,
@@ -2324,15 +2334,23 @@ class MudSessionEngine:
                 self.state, self._current_room(), self.entity_rooms, self.active_entity_id
             )
             if obs_id is not None:
-                res = set_awareness_level(
-                    self.ruleset,
-                    self.state,
-                    obs_id,
-                    self.active_entity_id,
-                    "unaware",
-                    actor_seat_id=seat_id,
-                    gm_approved=True,
-                )
+                try:
+                    res = set_awareness_level(
+                        self.ruleset,
+                        self.state,
+                        obs_id,
+                        self.active_entity_id,
+                        "unaware",
+                        actor_seat_id=seat_id,
+                        gm_approved=is_gm_approved,
+                    )
+                except (KeyError, ValueError, PermissionError) as exc:
+                    return self._make_turn_result(
+                        raw=raw,
+                        category="covert",
+                        lines=(f"Sneak failed: {exc}",),
+                        error=str(exc),
+                    )
                 self._append_events(res.events, res.state)
                 lines.insert(
                     0,
@@ -2376,7 +2394,7 @@ class MudSessionEngine:
                     item_id,
                     provenance_state=prov,
                     actor_seat_id=seat_id,
-                    gm_approved=True,
+                    gm_approved=is_gm_approved,
                 )
             except (KeyError, ValueError, PermissionError) as exc:
                 return self._make_turn_result(
@@ -3000,7 +3018,7 @@ class MudSessionEngine:
             return self._make_turn_result(raw=raw, category="inventory", lines=item_lines)
 
         if parsed.category == "covert":
-            return self._handle_covert(raw, parsed.verb, parsed.args, eff_seat)
+            return self._handle_covert(raw, parsed.verb, parsed.args, eff_seat, eff_role)
 
         if parsed.category == "time_control":
             return self._handle_time_control(raw, parsed.verb, parsed.args, eff_seat, eff_role)

@@ -74,9 +74,11 @@ from app.cli.models import HeadlessSeatRole, MudTurnResult, resolve_headless_sec
 from app.ingestion.compendium_index import CompendiumEntry, SourceCitation
 from app.ruleset_vm.rng import DeterministicRngStream
 from app.ruleset_vm.vm import VmEvent, compute_entity_view, state_hash
+from app.storage import ChronicleLogEntry
+from app.storage.event_store import utc_now_iso
 from app.vtt import MapAnnotation
 from app.world_gen.chronology import evaluate_chronology
-from app.world_gen.contracts import ChronologySnapshot
+from app.world_gen.contracts import CampaignWorldOverlay, ChronologySnapshot
 from app.world_gen.cow_overlay import WorldOverlayEngine
 
 if TYPE_CHECKING:
@@ -137,8 +139,13 @@ def build_configured_llm_router(
     else:
         tier = "tier_c_cloud"
 
-    ollama_url = resolve_headless_secret("OLLAMA_BASE_URL") or "http://127.0.0.1:11434"
-    ollama_model = resolve_headless_secret("OLLAMA_MODEL") or "llama3.1:8b"
+    ollama_url = (
+        resolve_headless_secret("OLLAMA_BASE_URL", config_dir=rt.config_dir)
+        or "http://127.0.0.1:11434"
+    )
+    ollama_model = (
+        resolve_headless_secret("OLLAMA_MODEL", config_dir=rt.config_dir) or "llama3.1:8b"
+    )
     model = model_override or "deterministic-zero-ai"
     base_url = endpoint_override or "http://127.0.0.1:11434"
     api_key = api_key_override or ""
@@ -149,15 +156,21 @@ def build_configured_llm_router(
     elif prov == "openai":
         model = model_override or "gpt-4o-mini"
         base_url = endpoint_override or "https://api.openai.com/v1"
-        api_key = api_key_override or (resolve_headless_secret("OPENAI_API_KEY") or "")
+        api_key = api_key_override or (
+            resolve_headless_secret("OPENAI_API_KEY", config_dir=rt.config_dir) or ""
+        )
     elif prov == "anthropic":
         model = model_override or "claude-3-5-haiku-latest"
         base_url = endpoint_override or "https://api.anthropic.com/v1"
-        api_key = api_key_override or (resolve_headless_secret("ANTHROPIC_API_KEY") or "")
+        api_key = api_key_override or (
+            resolve_headless_secret("ANTHROPIC_API_KEY", config_dir=rt.config_dir) or ""
+        )
     elif prov == "gemini":
         model = model_override or "gemini-2.0-flash"
         base_url = endpoint_override or "https://generativelanguage.googleapis.com/v1beta"
-        api_key = api_key_override or (resolve_headless_secret("GEMINI_API_KEY") or "")
+        api_key = api_key_override or (
+            resolve_headless_secret("GEMINI_API_KEY", config_dir=rt.config_dir) or ""
+        )
 
     return LlmRouter(
         LlmProviderConfig(
@@ -431,6 +444,14 @@ def handle_pre_engine_command(
             prompt_seq=rt._stunt_counter,
         )
         rt.pending_roll_prompts[proposal.prompt_id] = proposal
+        safe_summary = rt.safety_pipeline.filter_narrative_output(
+            proposal.action_summary,
+            prefer_substitution=True,
+        ).output_text
+        safe_stakes = rt.safety_pipeline.filter_narrative_output(
+            proposal.stakes_summary,
+            prefer_substitution=True,
+        ).output_text
         return MudTurnResult(
             command_raw=stripped,
             category="meta",
@@ -439,8 +460,8 @@ def handle_pre_engine_command(
             event_seq=rt.engine.state.event_seq,
             elapsed_world_seconds=rt.engine.state.elapsed_world_seconds,
             output_lines=(
-                f"[Improvised Stunt Card: {proposal.prompt_id}] {proposal.action_summary}",
-                f"Stakes: {proposal.stakes_summary} (DC {proposal.difficulty_target})",
+                f"[Improvised Stunt Card: {proposal.prompt_id}] {safe_summary}",
+                f"Stakes: {safe_stakes} (DC {proposal.difficulty_target})",
                 (
                     "Outcomes: improvised_damage_push | inflict_condition | "
                     "create_advantage | traverse_obstacle"
@@ -695,6 +716,8 @@ def _route_freeform_through_orchestrator(
         rt.pending_roll_prompts[prop.prompt_id] = prop
 
     cogm_mode = rt.gm_director.get_domain_mode("scene_description")
+    if cogm_mode == "off":
+        return turn.model_copy(update={"event_seq": rt.engine.state.event_seq})
     if cogm_mode == "suggest_whisper":
         _queue_whisper(
             rt,
@@ -702,6 +725,16 @@ def _route_freeform_through_orchestrator(
             seat_id=seat_id,
             summary=f"Scene narration draft for '{turn.command_raw}'",
             narration_preview=ai_res.narration,
+        )
+        lines = list(turn.output_lines)
+        if ai_res.status_badge:
+            lines.append(ai_res.status_badge)
+        lines.append("[Co-GM narration draft queued for GM approval.]")
+        return turn.model_copy(
+            update={
+                "output_lines": tuple(lines),
+                "event_seq": rt.engine.state.event_seq,
+            }
         )
 
     lines = list(turn.output_lines)
@@ -765,9 +798,18 @@ def apply_dialogue_outcome(rt: SessionRuntime, outcome: object) -> None:
     if outcome.advance_clock_id and outcome.advance_clock_delta:
         cur_val = rt.engine.state.clocks.get(outcome.advance_clock_id, 0)
         next_val = max(0, cur_val + outcome.advance_clock_delta)
-        clocks = dict(rt.engine.state.clocks)
-        clocks[outcome.advance_clock_id] = next_val
-        rt.engine.state = rt.engine.state.model_copy(update={"clocks": clocks})
+        rt.engine._apply_new_event(
+            VmEvent(
+                event_id=rt.engine._next_event_id(),
+                event_type="CLOCK_ADVANCED",
+                actor_id="dialogue",
+                payload={
+                    "clock_id": outcome.advance_clock_id,
+                    "new_value": next_val,
+                },
+            )
+        )
+        rt.sync_event_store()
         _advance_quests_for_trigger(rt, "clock", outcome.advance_clock_id)
     for gid in outcome.grant_item_ids:
         _advance_quests_for_trigger(rt, "item", gid)
@@ -998,11 +1040,24 @@ def dispatch_phase4_director_action(
         "prompt_reset_override",
         "set_campaign_paradigm",
     }
+    host_operational_actions = {
+        "set_ai_provider",
+        "reset_ai_circuit",
+        "enqueue_llm_job",
+        "cogm_set_mode",
+        "set_gm_preset",
+        "set_campaign_paradigm",
+    }
     if action not in player_actions and action not in gm_only_actions:
         return None
     if seat_role == "spectator":
         raise PermissionError("Spectator seats are read-only.")
-    if action in gm_only_actions and seat_role not in {"host", "gm", "co_gm"}:
+    if action in host_operational_actions:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
+            raise PermissionError(
+                f"Director action '{action}' requires Host/GM/Co-GM/Host-Player permission."
+            )
+    elif action in gm_only_actions and seat_role not in {"host", "gm", "co_gm"}:
         raise PermissionError(f"Director action '{action}' requires Host/GM/Co-GM permission.")
 
     if action == "stunt_propose":
@@ -1077,7 +1132,16 @@ def dispatch_phase4_director_action(
             held_items=_held_item_ids(rt),
         )
         apply_dialogue_outcome(rt, reply.outcome)
-        return reply.model_dump(mode="json")
+        out = reply.model_dump(mode="json")
+        if isinstance(out.get("response_text"), str):
+            out["response_text"] = rt.safety_pipeline.filter_narrative_output(
+                out["response_text"], prefer_substitution=True
+            ).output_text
+        if isinstance(out.get("text"), str):
+            out["text"] = rt.safety_pipeline.filter_narrative_output(
+                out["text"], prefer_substitution=True
+            ).output_text
+        return out
 
     if action == "dialogue_ask_freeform":
         npc_id = str(params["npc_id"])
@@ -1089,7 +1153,16 @@ def dispatch_phase4_director_action(
             held_items=_held_item_ids(rt),
         )
         apply_dialogue_outcome(rt, reply.outcome)
-        return reply.model_dump(mode="json")
+        out = reply.model_dump(mode="json")
+        if isinstance(out.get("response_text"), str):
+            out["response_text"] = rt.safety_pipeline.filter_narrative_output(
+                out["response_text"], prefer_substitution=True
+            ).output_text
+        if isinstance(out.get("text"), str):
+            out["text"] = rt.safety_pipeline.filter_narrative_output(
+                out["text"], prefer_substitution=True
+            ).output_text
+        return out
 
     if action == "dialogue_social_contest":
         npc_id = str(params["npc_id"])
@@ -1111,7 +1184,16 @@ def dispatch_phase4_director_action(
         rt.engine.state = new_state
         rt.engine.event_log.extend(evts)
         apply_dialogue_outcome(rt, reply.outcome)
-        return {**reply.model_dump(mode="json"), "emitted_events": len(evts)}
+        out = {**reply.model_dump(mode="json"), "emitted_events": len(evts)}
+        if isinstance(out.get("response_text"), str):
+            out["response_text"] = rt.safety_pipeline.filter_narrative_output(
+                out["response_text"], prefer_substitution=True
+            ).output_text
+        if isinstance(out.get("text"), str):
+            out["text"] = rt.safety_pipeline.filter_narrative_output(
+                out["text"], prefer_substitution=True
+            ).output_text
+        return out
 
     if action == "rules_oracle_query":
         query = str(params.get("question") or params.get("query") or "").strip() or "action"
@@ -1223,6 +1305,13 @@ def dispatch_phase4_director_action(
             raise KeyError(f"Unknown quest proposal '{qid}'.")
         q_obj = QuestGraph.model_validate(prop_raw["quest"])
         rt.quests[q_obj.quest_id] = q_obj
+        if prop_raw.get("overlay") is not None:
+            next_ov = CampaignWorldOverlay.model_validate(prop_raw["overlay"])
+            rt.world_overlay = WorldOverlayEngine(
+                rt.world_overlay.base_template,
+                next_ov,
+                campaign_id=rt.engine.campaign.campaign_id,
+            )
         rt.tracked_quest_id = q_obj.quest_id
         return {"accepted": True, "quest": q_obj.model_dump(mode="json")}
 
@@ -1433,7 +1522,40 @@ def dispatch_phase4_director_action(
         if found is None:
             raise KeyError(f"Unknown whisper '{wid}'.")
         found["status"] = "approved" if decision == "approve" else "dismissed"
-        return {"whisper": dict(found)}
+        published_text = ""
+        if decision == "approve":
+            raw_preview = str(found.get("narration_preview") or "").strip()
+            if raw_preview:
+                published_text = rt.safety_pipeline.filter_narrative_output(
+                    raw_preview,
+                    prefer_substitution=True,
+                ).output_text
+                rt._log_counter += 1
+                room_id = rt.engine.entity_rooms.get(
+                    rt.engine.active_entity_id,
+                    rt.engine.adventure.start_room_id,
+                )
+                active_sid = (
+                    rt.active_session_record.session_id
+                    if rt.active_session_record is not None
+                    else "default"
+                )
+                active_bid = rt.event_store.get_pins().active_branch_id
+                rt.chronicle_store.append_log(
+                    ChronicleLogEntry(
+                        log_id=f"log_{rt._log_counter:06d}_{rt.engine.state.event_seq}",
+                        campaign_id=rt.engine.campaign.campaign_id,
+                        session_id=active_sid,
+                        branch_id=active_bid,
+                        event_seq=rt.engine.state.event_seq,
+                        channel="ic_narrative",
+                        speaker_name="Narrator",
+                        room_id=room_id,
+                        text=published_text,
+                        created_at_iso=utc_now_iso(seq=rt._log_counter),
+                    )
+                )
+        return {"whisper": dict(found), "published_text": published_text}
 
     if action == "set_gm_preset":
         preset_raw = str(params.get("preset_id", "rules_as_written"))
