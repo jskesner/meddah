@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import cast
 
 import pytest
+
 from app.agents.contracts import DialogueOutcomeSpec
 from app.cli.campaign_store import HeadlessLibraryStore
 from app.cli.main import main as cli_main
