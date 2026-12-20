@@ -240,7 +240,7 @@ export function QuestJournalDrawer({
                               </button>
                             </>
                           )}
-                          {abd.status === "pending_confrontation" && (
+                          {isGm && abd.status === "pending_confrontation" && (
                             <>
                               <button
                                 type="button"

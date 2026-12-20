@@ -193,7 +193,8 @@ def test_g1_1_module_registry_dormancy_rbac_sandbox_and_profiles(tmp_path: Path)
             seat_role="player",
         ),
     )
-    assert rt.engine.manual_roll_mode is True
+    assert rt._seat_manual_roll_mode["seat_p1"] is True
+    assert rt.engine.manual_roll_mode is False
     assert "checkpoint_id" in local_out
 
     # Delegate campaign module toggle (GM/Co-GM) & test sandbox preview without mutating live state

@@ -330,6 +330,7 @@ def resolve_randomizer(
     target_value: int | float | None = None,
     tiers: Sequence[OutcomeTier] = (),
     wager_bonus: int | float = 0,
+    manual_roll_total: int | float | None = None,
 ) -> tuple[RollResult, dict[str, DeckRuntimeState]]:
     """Resolve any of the 7 Ruleset VM randomizer types and match OutcomeTiers."""
     pos_before = rng.position
@@ -346,7 +347,29 @@ def resolve_randomizer(
     total: int | float = 0
     breakdown = ""
 
-    if spec.kind == "dice_formula":
+    if manual_roll_total is not None:
+        raw_rolls = (int(manual_roll_total),)
+        kept_rolls = (int(manual_roll_total),)
+        if spec.kind == "dice_pool":
+            hits = int(manual_roll_total)
+            total = int(manual_roll_total)
+            breakdown = f"manual_pool({total})"
+        elif spec.kind == "coin_flip":
+            heads_count = int(manual_roll_total)
+            hits = heads_count
+            total = int(manual_roll_total)
+            breakdown = f"manual_coins({total})"
+        elif spec.kind in {"resource_wager", "diceless"}:
+            total = manual_roll_total
+            breakdown = f"manual({total})"
+        else:
+            total = manual_roll_total + modifier_value + wager_bonus
+            breakdown = (
+                f"manual({manual_roll_total}) + mod({modifier_value}) = {total}"
+                if modifier_value
+                else f"manual({manual_roll_total}) = {total}"
+            )
+    elif spec.kind == "dice_formula":
         raw_rolls, kept_rolls, base_total, dice_desc = _evaluate_dice_formula(
             spec.formula or "0", rng, eval_ctx
         )

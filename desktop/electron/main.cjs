@@ -16,7 +16,7 @@ const CSP_HEADER = [
   "style-src 'self' 'unsafe-inline'",
   "img-src 'self' data: blob:",
   "media-src 'self' data: blob:",
-  "connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https: wss:",
+  "connect-src 'self' http: https: ws: wss:",
 ].join("; ");
 
 function secretsFilePath() {
@@ -122,7 +122,7 @@ app.whenReady().then(() => {
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
     const isMainWin =
       mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id;
-    if (!isMainWin) {
+    if (!isMainWin || process.env.MEDDAH_DESKTOP_DEV_URL) {
       callback({ responseHeaders: details.responseHeaders });
       return;
     }

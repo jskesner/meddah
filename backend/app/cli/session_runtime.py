@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import base64
+import contextlib
 import dataclasses
 import hashlib
 import json
@@ -504,6 +505,7 @@ class SessionRuntime:
         # Layer 3 safety & media
         self._base_content_rating: ContentRatingMatrix = ContentRatingMatrix.from_preset("teen")
         self._seat_safety_prefs: dict[str, PlayerSafetyPreferences] = {}
+        self._xcard_lines: list[TriggerBoundaryEntry] = []
         self.active_xcard_pause: dict[str, object] | None = None
         self.safety_contract: AnonymousSessionSafetyContract = AnonymousSessionSafetyContract(
             rating=self._base_content_rating,
@@ -528,6 +530,7 @@ class SessionRuntime:
         self.tts_silent_subtitles: bool = False
         self.last_tts_result: TtsSynthesisResult | None = None
         self._seat_media_prefs: dict[str, dict[str, object]] = {}
+        self._seat_manual_roll_mode: dict[str, bool] = {}
         self.tts_service = TTSService(
             self.gpu_coordinator,
             profiles={
@@ -566,8 +569,139 @@ class SessionRuntime:
 
         self._seed_adventure_extensions()
         seed_phase4_quest_and_plan_state(self)
+        self._load_runtime_state()
+        self._hydrate_module_registry_from_state()
         self._sync_room_maps_with_engine()
         sync_split_party_rooms(self)
+
+    def _runtime_state_path(self) -> Path:
+        return self.campaign_dir / "runtime_state.json"
+
+    def _hydrate_module_registry_from_state(self) -> None:
+        if not self.engine.state.active_modules and not self.engine.state.module_sub_options:
+            return
+        declared = self._effective_declared_primitives()
+        active_set = set(self.engine.state.active_modules)
+        sub_map = self.engine.state.module_sub_options
+        for mod_id in sorted(self.module_registry.resolve_all(declared)):
+            if mod_id in active_set or mod_id in sub_map:
+                sub_opts = sub_map.get(mod_id) or None
+                with contextlib.suppress(KeyError, ValueError):
+                    self.module_registry.set_enabled(
+                        mod_id,
+                        mod_id in active_set,
+                        sub_options=dict(sub_opts) if sub_opts else None,
+                    )
+
+    def _save_runtime_state(self) -> None:
+        try:
+            payload: dict[str, object] = {
+                "base_content_rating": self._base_content_rating.model_dump(mode="json"),
+                "seat_safety_prefs": {
+                    k: v.model_dump(mode="json") for k, v in sorted(self._seat_safety_prefs.items())
+                },
+                "xcard_lines": [entry.model_dump(mode="json") for entry in self._xcard_lines],
+                "active_xcard_pause": self.active_xcard_pause,
+                "quests": {k: v.model_dump(mode="json") for k, v in sorted(self.quests.items())},
+                "campaign_plan": self.campaign_plan.model_dump(mode="json"),
+                "seat_aliases": {
+                    k: v.model_dump(mode="json") for k, v in sorted(self.seat_aliases.items())
+                },
+                "seat_language_profiles": {
+                    k: v.model_dump(mode="json")
+                    for k, v in sorted(self.seat_language_profiles.items())
+                },
+                "seat_manual_roll_mode": dict(sorted(self._seat_manual_roll_mode.items())),
+            }
+            path = self._runtime_state_path()
+            path.parent.mkdir(parents=True, exist_ok=True)
+            tmp = path.with_suffix(".json.tmp")
+            tmp.write_text(json.dumps(payload, indent=2), encoding="utf-8")
+            tmp.replace(path)
+        except OSError:
+            pass
+
+    def _load_runtime_state(self) -> None:
+        path = self._runtime_state_path()
+        if not path.is_file():
+            return
+        try:
+            raw = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, json.JSONDecodeError):
+            return
+        if not isinstance(raw, Mapping):
+            return
+        if isinstance(raw.get("base_content_rating"), Mapping):
+            with contextlib.suppress(ValueError):
+                self._base_content_rating = ContentRatingMatrix.model_validate(
+                    raw["base_content_rating"]
+                )
+        raw_prefs = raw.get("seat_safety_prefs")
+        if isinstance(raw_prefs, Mapping):
+            for sid, pdata in raw_prefs.items():
+                if isinstance(pdata, Mapping):
+                    with contextlib.suppress(ValueError):
+                        self._seat_safety_prefs[str(sid)] = PlayerSafetyPreferences.model_validate(
+                            pdata
+                        )
+        raw_xcards = raw.get("xcard_lines")
+        if isinstance(raw_xcards, list):
+            self._xcard_lines = []
+            for item in raw_xcards:
+                if isinstance(item, Mapping):
+                    with contextlib.suppress(ValueError):
+                        self._xcard_lines.append(TriggerBoundaryEntry.model_validate(item))
+        if self._seat_safety_prefs or self._xcard_lines:
+            self._rebuild_safety_contract()
+        if isinstance(raw.get("active_xcard_pause"), Mapping):
+            self.active_xcard_pause = dict(raw["active_xcard_pause"])
+        raw_aliases = raw.get("seat_aliases")
+        if isinstance(raw_aliases, Mapping):
+            for sid, adata in raw_aliases.items():
+                if isinstance(adata, Mapping):
+                    with contextlib.suppress(ValueError):
+                        self.seat_aliases[str(sid)] = ClientCommandAliases.model_validate(adata)
+        raw_langs = raw.get("seat_language_profiles")
+        if isinstance(raw_langs, Mapping):
+            for sid, ldata in raw_langs.items():
+                if isinstance(ldata, Mapping):
+                    with contextlib.suppress(ValueError):
+                        self.seat_language_profiles[str(sid)] = (
+                            ListenerLanguageProfile.model_validate(ldata)
+                        )
+        raw_manual_modes = raw.get("seat_manual_roll_mode")
+        if isinstance(raw_manual_modes, Mapping):
+            for sid, enabled_val in raw_manual_modes.items():
+                if isinstance(enabled_val, bool):
+                    self._seat_manual_roll_mode[str(sid)] = enabled_val
+        if isinstance(raw.get("campaign_plan"), Mapping):
+            with contextlib.suppress(ValueError):
+                self.campaign_plan = CampaignArcPlan.model_validate(raw["campaign_plan"])
+        raw_quests = raw.get("quests")
+        if isinstance(raw_quests, Mapping):
+            for qid, qdata in raw_quests.items():
+                if isinstance(qdata, Mapping):
+                    with contextlib.suppress(ValueError):
+                        self.quests[str(qid)] = QuestGraph.model_validate(qdata)
+
+    def _rebuild_safety_contract(self) -> None:
+        base_contract = merge_anonymous_safety_contract(
+            self._base_content_rating,
+            tuple(self._seat_safety_prefs[k] for k in sorted(self._seat_safety_prefs)),
+        )
+        if self._xcard_lines:
+            seen_ids = {e.trigger_id for e in base_contract.lines}
+            extra_lines = tuple(e for e in self._xcard_lines if e.trigger_id not in seen_ids)
+            if extra_lines:
+                base_contract = base_contract.model_copy(
+                    update={"lines": (*base_contract.lines, *extra_lines)}
+                )
+        prev_hits = list(self.safety_pipeline.local_hit_log)
+        prev_xcards = list(self.safety_pipeline.xcard_history)
+        self.safety_contract = base_contract
+        self.safety_pipeline = LayeredSafetyPipeline(self.safety_contract)
+        self.safety_pipeline.local_hit_log.extend(prev_hits)
+        self.safety_pipeline.xcard_history.extend(prev_xcards)
 
     def _build_default_module_registry(self) -> ModuleRegistry:
         reg = ModuleRegistry()
@@ -1117,7 +1251,10 @@ class SessionRuntime:
     ) -> dict[str, object]:
         """Manage §1.0 ModuleRegistry states, profiles, boundaries & sandbox previews."""
         is_admin = seat_id == "seat_host" or seat_role == "host"
-        delegated = seat_id in self.can_toggle_campaign_modules_seats
+        seat_rec = self.lobby.seats.get(seat_id)
+        delegated = seat_id in self.can_toggle_campaign_modules_seats or bool(
+            seat_rec is not None and seat_rec.can_toggle_campaign_modules
+        )
 
         if action == "list":
             return self._module_list_payload()
@@ -1185,22 +1322,35 @@ class SessionRuntime:
             )
             cp = self.engine.create_checkpoint(label=f"module_toggle_{mod_id}")
             if boundary == "immediate":
-                self.module_registry.set_enabled(mod_id, enabled, sub_options=sub_opts or None)
                 if mod_id == "manual_dice_mode":
-                    self.engine.manual_roll_mode = enabled
-                evt = VmEvent(
-                    event_id=self.engine._next_event_id(),
-                    event_type="MODULE_OVERRIDE",
-                    actor_id=seat_id,
-                    payload={
-                        "module_id": mod_id,
-                        "enabled": enabled,
-                        "sub_options": sub_opts,
-                        "boundary": boundary,
-                        "reason": str(params.get("reason", "ui_toggle")),
-                    },
-                )
-                self.engine._apply_new_event(evt)
+                    self._seat_manual_roll_mode[seat_id] = enabled
+                    if is_admin or seat_role in {"gm", "co_gm", "host_player"}:
+                        self.engine.manual_roll_mode = enabled
+                    self._save_runtime_state()
+                if (
+                    mod_id != "manual_dice_mode"
+                    or is_admin
+                    or seat_role
+                    in {
+                        "gm",
+                        "co_gm",
+                        "host_player",
+                    }
+                ):
+                    self.module_registry.set_enabled(mod_id, enabled, sub_options=sub_opts or None)
+                    evt = VmEvent(
+                        event_id=self.engine._next_event_id(),
+                        event_type="MODULE_OVERRIDE",
+                        actor_id=seat_id,
+                        payload={
+                            "module_id": mod_id,
+                            "enabled": enabled,
+                            "sub_options": sub_opts,
+                            "boundary": boundary,
+                            "reason": str(params.get("reason", "ui_toggle")),
+                        },
+                    )
+                    self.engine._apply_new_event(evt)
                 self.module_override_events.append(
                     {
                         "module_id": mod_id,
@@ -1846,11 +1996,17 @@ class SessionRuntime:
             self.engine.rooms[prev_room_id].floor_index if prev_room_id in self.engine.rooms else 0,
         )
         prev_event_count = len(self.engine.event_log)
-        res = self.engine.execute_command(
-            expanded,
-            seat_id=seat_id,
-            seat_role=seat_role,
-        )
+        prev_manual_mode = self.engine.manual_roll_mode
+        if seat_id in self._seat_manual_roll_mode:
+            self.engine.manual_roll_mode = self._seat_manual_roll_mode[seat_id]
+        try:
+            res = self.engine.execute_command(
+                expanded,
+                seat_id=seat_id,
+                seat_role=seat_role,
+            )
+        finally:
+            self.engine.manual_roll_mode = prev_manual_mode
         new_events = self.engine.event_log[prev_event_count:]
         res = post_process_turn(self, res, seat_id=seat_id, new_events=new_events)
 
@@ -1906,6 +2062,7 @@ class SessionRuntime:
 
     def end_lifecycle_session(self, *, backup_dir: Path) -> dict[str, object]:
         """Finalize session end pipeline, clearing crash flag & writing reports."""
+        self._save_runtime_state()
         return end_lifecycle_session(self, backup_dir=backup_dir)
 
     def list_session_reports(self) -> dict[str, object]:
@@ -2085,9 +2242,15 @@ class SessionRuntime:
 
     def _seed_adventure_extensions(self) -> None:
         adv = self.engine.adventure
+        existing_handouts = {
+            h.handout_id
+            for h in self.handout_store.list_handouts_for_seat(seat_id="seat_host", is_gm=True)
+        }
         if adv.handouts:
-            for raw in adv.handouts:
-                hid = str(raw.get("handout_id", f"ho_{len(adv.handouts)}"))
+            for idx, raw in enumerate(adv.handouts, start=1):
+                hid = str(raw.get("handout_id", f"ho_{idx}"))
+                if hid in existing_handouts:
+                    continue
                 self.handout_store.upsert_handout(
                     HandoutBlock(
                         handout_id=hid,
@@ -2102,7 +2265,7 @@ class SessionRuntime:
                         gm_notes=str(raw.get("gm_notes", "")),
                     )
                 )
-        else:
+        elif "briefing_folio" not in existing_handouts:
             brief_md = "\n\n".join(adv.opening_briefing) or adv.subtitle or adv.title
             self.handout_store.upsert_handout(
                 HandoutBlock(
@@ -2114,9 +2277,15 @@ class SessionRuntime:
                 )
             )
 
+        existing_codex = {
+            c.entry_id
+            for c in self.handout_store.list_codex_for_seat(seat_id="seat_host", is_gm=True)
+        }
         if adv.codex_entries:
-            for raw in adv.codex_entries:
-                eid = str(raw.get("entry_id", "codex_1"))
+            for idx, raw in enumerate(adv.codex_entries, start=1):
+                eid = str(raw.get("entry_id", f"codex_{idx}"))
+                if eid in existing_codex:
+                    continue
                 cat = str(raw.get("category", "location"))
                 codex_cat: CodexCategory = (
                     cast(CodexCategory, cat)
@@ -2133,7 +2302,7 @@ class SessionRuntime:
                         gm_secrets=str(raw.get("gm_secrets", "")),
                     )
                 )
-        else:
+        elif f"codex_{adv.module_id}" not in existing_codex:
             self.handout_store.upsert_codex_entry(
                 CodexEntry(
                     entry_id=f"codex_{adv.module_id}",
@@ -2192,26 +2361,33 @@ class SessionRuntime:
                 ),
             )
 
-        state = self.engine.state
         if adv.disguise_presets and is_pillar_active(self.engine.ruleset, "disguise"):
+            preset_events_added = False
             for raw_pre in adv.disguise_presets:
                 pid = str(raw_pre.get("preset_id", "")).strip()
-                if not pid or "pc_lead" not in state.entities:
+                if not pid or "pc_lead" not in self.engine.state.entities:
                     continue
+                if pid in self.engine.state.entities["pc_lead"].disguise_presets:
+                    continue
+                presented = str(
+                    raw_pre.get("presented_name") or raw_pre.get("perceived_name") or pid
+                )
                 res = save_disguise_preset(
                     self.engine.ruleset,
-                    state,
+                    self.engine.state,
                     "pc_lead",
                     DisguisePreset(
                         preset_id=pid,
                         label=str(raw_pre.get("label", pid)),
                         alias_id=f"alias_{pid}",
-                        presented_name=str(raw_pre.get("perceived_name", pid)),
+                        presented_name=presented,
                     ),
                     actor_seat_id="seat_host",
                 )
-                state = res.state
-        self.engine.state = state
+                self.engine._append_events(res.events, res.state)
+                preset_events_added = True
+            if preset_events_added:
+                self.sync_event_store()
 
     def _build_room_map(self, room_id: str) -> SpatialSceneMap:
         room = self.engine.rooms[room_id]
@@ -3087,14 +3263,22 @@ class SessionRuntime:
             and not is_gm_view
         ):
             raise PermissionError("VTT actions are paused while an X-Card safety pause is active.")
+        caller_seat = self.lobby.seats.get(seat_id)
+        caller_actor_id = (
+            caller_seat.controlled_entity_ids[0]
+            if caller_seat is not None and caller_seat.controlled_entity_ids
+            else self.engine.active_entity_id
+        )
         cur_room_id = self.engine.entity_rooms.get(
-            self.engine.active_entity_id,
+            caller_actor_id,
             self.engine.adventure.start_room_id,
         )
         self._sync_room_maps_with_engine()
         scene_map = self._room_maps[cur_room_id]
 
         if action == "caliper_rescale":
+            if not is_gm_view:
+                raise PermissionError("Calibrating VTT scale requires Host/GM permission.")
             p1 = (_float_val(params.get("x1"), 1.0), _float_val(params.get("y1"), 2.0))
             p2 = (_float_val(params.get("x2"), 3.0), _float_val(params.get("y2"), 2.0))
             known = _float_val(params.get("known_distance"), 10.0)
@@ -3111,6 +3295,8 @@ class SessionRuntime:
             return {"scale": new_scale.model_dump(mode="json")}
 
         if action == "set_scale_preset":
+            if not is_gm_view:
+                raise PermissionError("Changing VTT scale preset requires Host/GM permission.")
             preset = str(params.get("preset") or params.get("scale_preset") or "skirmish")
             sp: ScalePreset = (
                 cast(ScalePreset, preset)
@@ -3136,6 +3322,8 @@ class SessionRuntime:
             return {"scale": new_scale.model_dump(mode="json")}
 
         if action == "toggle_door":
+            if not is_gm_view:
+                raise PermissionError("Toggling VTT doors requires Host/GM permission.")
             wall_id = str(params.get("wall_id", ""))
             new_walls = tuple(
                 w.model_copy(update={"door_state": "open" if w.door_state != "open" else "closed"})
@@ -3230,9 +3418,15 @@ class SessionRuntime:
             return {"target_id": tgt, "awareness": lvl}
 
         if action == "move_token":
-            tid = str(params.get("token_id", self.engine.active_entity_id))
+            tid = str(params.get("token_id", caller_actor_id))
             if tid not in scene_map.tokens:
                 raise KeyError(f"Unknown token '{tid}' in active scene.")
+            if not is_gm_view:
+                allowed_eids = set(caller_seat.controlled_entity_ids) if caller_seat else set()
+                allowed_eids.add(caller_actor_id)
+                tok_ent = scene_map.tokens[tid].entity_id or tid
+                if tid not in allowed_eids and tok_ent not in allowed_eids:
+                    raise PermissionError(f"Seat '{seat_id}' does not control token '{tid}'.")
             tok = scene_map.tokens[tid].model_copy(
                 update={
                     "x": _float_val(params.get("x"), scene_map.tokens[tid].x),
@@ -3248,6 +3442,8 @@ class SessionRuntime:
             return {"token": tok.model_dump(mode="json")}
 
         if action == "set_flow_mode":
+            if not is_gm_view:
+                raise PermissionError("Changing flow mode requires Host/GM permission.")
             raw_mode = str(params.get("mode", "freeform"))
             flow_mode: FlowMode = (
                 cast(FlowMode, raw_mode)
@@ -3262,9 +3458,12 @@ class SessionRuntime:
                 payload={"flow": next_flow.model_dump(mode="json")},
             )
             self.engine._apply_new_event(evt)
+            self.sync_event_store()
             return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
 
         if action == "start_initiative":
+            if not is_gm_view:
+                raise PermissionError("Starting initiative requires Host/GM permission.")
             ctxs = {
                 eid: compute_entity_view(self.engine.ruleset, ent).to_eval_context()
                 for eid, ent in sorted(self.engine.state.entities.items())
@@ -3282,9 +3481,16 @@ class SessionRuntime:
                 payload={"flow": next_flow.model_dump(mode="json")},
             )
             self.engine._apply_new_event(evt)
+            self.sync_event_store()
             return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
 
         if action == "advance_turn":
+            if not is_gm_view:
+                active_turn_eid = self.engine.state.flow.active_entity_id
+                allowed_eids = set(caller_seat.controlled_entity_ids) if caller_seat else set()
+                allowed_eids.add(caller_actor_id)
+                if active_turn_eid and active_turn_eid not in allowed_eids:
+                    raise PermissionError("Only GM or the active turn holder can advance turn.")
             next_flow = advance_turn(self.engine.state.flow)
             evt = VmEvent(
                 event_id=self.engine._next_event_id(),
@@ -3298,7 +3504,12 @@ class SessionRuntime:
             return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
 
         if action == "delay_turn":
-            tid = str(params.get("entity_id", self.engine.active_entity_id))
+            tid = str(params.get("entity_id", caller_actor_id))
+            if not is_gm_view:
+                allowed_eids = set(caller_seat.controlled_entity_ids) if caller_seat else set()
+                allowed_eids.add(caller_actor_id)
+                if tid not in allowed_eids:
+                    raise PermissionError("Only GM or the entity's owner can delay its turn.")
             next_flow = delay_turn(self.engine.state.flow, tid)
             evt = VmEvent(
                 event_id=self.engine._next_event_id(),
@@ -3307,10 +3518,17 @@ class SessionRuntime:
                 payload={"flow": next_flow.model_dump(mode="json")},
             )
             self.engine._apply_new_event(evt)
+            self.sync_event_store()
             return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
 
         if action == "handoff_spotlight":
-            tid = str(params.get("entity_id", self.engine.active_entity_id))
+            if not is_gm_view:
+                active_turn_eid = self.engine.state.flow.active_entity_id
+                allowed_eids = set(caller_seat.controlled_entity_ids) if caller_seat else set()
+                allowed_eids.add(caller_actor_id)
+                if active_turn_eid and active_turn_eid not in allowed_eids:
+                    raise PermissionError("Only GM or spotlight holder can hand off spotlight.")
+            tid = str(params.get("entity_id", caller_actor_id))
             participants = tuple(
                 eid for eid in sorted(self.engine.state.entities) if not eid.startswith("__")
             )
@@ -3322,6 +3540,7 @@ class SessionRuntime:
                 payload={"flow": next_flow.model_dump(mode="json")},
             )
             self.engine._apply_new_event(evt)
+            self.sync_event_store()
             return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
 
         raise KeyError(f"Unknown VTT action '{action}'.")
@@ -3335,7 +3554,18 @@ class SessionRuntime:
         seat_role: SeatRole,
     ) -> dict[str, object]:
         """Execute character sheet override, form shift, disguise, reaction & advancement."""
-        eid = str(params.get("entity_id") or resolve_seat_actor_entity_id(self, seat_id, seat_role))
+        is_gm_seat = seat_role in {"host", "gm", "co_gm"} or seat_id == "seat_host"
+        resolved_actor = resolve_seat_actor_entity_id(self, seat_id, seat_role)
+        requested_eid = str(params.get("entity_id") or "")
+        if requested_eid and not is_gm_seat:
+            seat_rec = self.lobby.seats.get(seat_id)
+            allowed_eids = set(seat_rec.controlled_entity_ids) if seat_rec else set()
+            allowed_eids.add(resolved_actor)
+            if requested_eid not in allowed_eids:
+                raise PermissionError(
+                    f"Seat '{seat_id}' lacks permission to modify entity '{requested_eid}'."
+                )
+        eid = requested_eid or resolved_actor
 
         def _can_direct_edit() -> bool:
             if seat_role in {"host", "gm", "co_gm"} or seat_id == "seat_host":
@@ -3609,7 +3839,12 @@ class SessionRuntime:
             return {"cleared": True}
 
         if action == "set_language_profile":
-            target_seat = str(params.get("seat_id", seat_id))
+            req_seat = str(params.get("seat_id", seat_id))
+            if not is_gm_seat and req_seat != seat_id:
+                raise PermissionError(
+                    "Only Host/GM/Co-GM can update another seat's language profile."
+                )
+            target_seat = req_seat
             raw_fluent = params.get("fluent_languages", ())
             raw_partial = params.get("partial_languages", ())
             fluent = (
@@ -4506,14 +4741,22 @@ class SessionRuntime:
                     new_elapsed_seconds=res.state.elapsed_world_seconds,
                     trigger_reason="timeskip",
                 )
-            return {"pending_time_skip": res.state.pending_time_skip}
+            return {
+                "pending_time_skip": (
+                    res.state.pending_time_skip.model_dump(mode="json")
+                    if res.state.pending_time_skip is not None
+                    else None
+                )
+            }
 
         if action == "timeskip_vote":
             prev_elapsed = self.engine.state.elapsed_world_seconds
-            choice_raw = str(params.get("choice", "approve"))
+            choice_raw = str(params.get("choice", "approve")).lower()
+            if choice_raw == "decline":
+                choice_raw = "keep_exploring"
             choice: TimeSkipVoteChoice = (
                 cast(TimeSkipVoteChoice, choice_raw)
-                if choice_raw in {"approve", "hold_act_first", "decline"}
+                if choice_raw in {"approve", "hold_act_first", "keep_exploring"}
                 else "approve"
             )
             res = vote_on_time_skip(self.engine.ruleset, self.engine.state, seat_id, choice)
@@ -4528,7 +4771,11 @@ class SessionRuntime:
                 )
             return {
                 "elapsed_world_seconds": res.state.elapsed_world_seconds,
-                "pending_time_skip": res.state.pending_time_skip,
+                "pending_time_skip": (
+                    res.state.pending_time_skip.model_dump(mode="json")
+                    if res.state.pending_time_skip is not None
+                    else None
+                ),
             }
 
         if action == "timeskip_schedule":
@@ -4844,13 +5091,25 @@ class SessionRuntime:
             if errs:
                 raise ValueError("; ".join(errs))
             self.engine.ruleset = updated_rs
+            new_hash = updated_rs.content_hash()
             (self.campaign_dir / "ruleset.json").write_text(
                 updated_rs.model_dump_json(indent=2),
                 encoding="utf-8",
             )
+            self.engine.campaign = self.engine.campaign.model_copy(
+                update={"ruleset_hash": new_hash}
+            )
+            if self.event_store.pins_path.is_file():
+                cur_pins = self.event_store.get_pins()
+                self.event_store.update_pins(cur_pins.model_copy(update={"ruleset_hash": new_hash}))
+            camp_meta_file = self.campaign_dir / "campaign.json"
+            if camp_meta_file.is_file():
+                camp_meta_file.write_text(
+                    self.engine.campaign.model_dump_json(indent=2), encoding="utf-8"
+                )
             return {
                 "ruleset": updated_rs.model_dump(mode="json"),
-                "ruleset_hash": updated_rs.content_hash(),
+                "ruleset_hash": new_hash,
                 "lint_report": lint_ruleset_schema(updated_rs).model_dump(mode="json"),
             }
 
@@ -5300,16 +5559,9 @@ class SessionRuntime:
                 rating_override=seat_rating_override,
                 entries=tuple(entries),
             )
-            self.safety_contract = merge_anonymous_safety_contract(
-                self._base_content_rating,
-                tuple(self._seat_safety_prefs[k] for k in sorted(self._seat_safety_prefs)),
-            )
-            prev_hits = list(self.safety_pipeline.local_hit_log)
-            prev_xcards = list(self.safety_pipeline.xcard_history)
-            self.safety_pipeline = LayeredSafetyPipeline(self.safety_contract)
-            self.safety_pipeline.local_hit_log.extend(prev_hits)
-            self.safety_pipeline.xcard_history.extend(prev_xcards)
+            self._rebuild_safety_contract()
             self._media_spec_records.clear()
+            self._save_runtime_state()
 
             scrubbed_state, substituted = scrub_scene_entities_for_lines(
                 self.engine.state,
@@ -5370,6 +5622,18 @@ class SessionRuntime:
                 self._sync_room_maps_with_engine()
                 sync_split_party_rooms(self)
             self.safety_contract = self.safety_pipeline.contract
+            excl_raw = str(params["excluded_topic"]).strip() if params.get("excluded_topic") else ""
+            if excl_raw:
+                excl_slug = re_slug(excl_raw)
+                if excl_slug not in {e.trigger_id for e in self._xcard_lines}:
+                    self._xcard_lines.append(
+                        TriggerBoundaryEntry(
+                            trigger_id=excl_slug,
+                            label=excl_raw,
+                            boundary="line",
+                            keywords=(excl_raw,),
+                        )
+                    )
             scrubbed_state, substituted = scrub_scene_entities_for_lines(
                 self.engine.state,
                 self.safety_contract,
@@ -5400,6 +5664,7 @@ class SessionRuntime:
                 "paused": True,
                 "substituted_entities": list(substituted),
             }
+            self._save_runtime_state()
             return dict(self.active_xcard_pause)
 
         if action == "resolve_xcard":
@@ -5421,6 +5686,7 @@ class SessionRuntime:
                 sync_split_party_rooms(self)
             self.active_xcard_pause = None
             self.last_audio_cue = self.audio_director.transition_mood("exploration", force=True)
+            self._save_runtime_state()
             return {
                 "paused": False,
                 **self.safety_pipeline.export_public_status(),

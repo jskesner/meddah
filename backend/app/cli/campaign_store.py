@@ -5,6 +5,7 @@ from __future__ import annotations
 import hashlib
 import hmac
 import json
+import os
 import secrets
 import shutil
 import stat
@@ -49,6 +50,7 @@ from app.ruleset_vm import (
     PvpCovertPolicy,
     RulesetSchema,
     SeatRole,
+    VmEvent,
     replay_events,
     state_hash,
 )
@@ -160,6 +162,8 @@ class HeadlessLibraryStore:
             )
         )
         self._lobby_seat_tokens: dict[str, str] = {}
+        self._approved_waiting_deliveries: dict[str, dict[str, object]] = {}
+        self._waiting_remember_prefs: dict[str, bool] = {}
         self._spectator_buffers: dict[str, SpectatorDelayBuffer] = {}
         self._lobby_seq = 0
         self._seats_file = self.config_dir / "seats.json"
@@ -280,6 +284,8 @@ class HeadlessLibraryStore:
         token = f"mdh_adm_{secrets.token_urlsafe(24)}"
         secret_file = self.config_dir / "meddah_admin_token.secret"
         secret_file.write_text(token, encoding="utf-8")
+        if "MEDDAH_ADMIN_TOKEN" in os.environ:
+            os.environ["MEDDAH_ADMIN_TOKEN"] = token
         return token
 
     def verify_admin_token(self, candidate: str | None) -> bool:
@@ -742,9 +748,15 @@ class HeadlessLibraryStore:
             lobby=self.lobby,
             config_dir=self.config_dir,
         )
-        self._active_engine.state = self._active_engine.state.model_copy(
-            update={"pvp_covert_policy": self.lobby.policy.pvp_covert_policy}
-        )
+        if self._active_engine.state.pvp_covert_policy != self.lobby.policy.pvp_covert_policy:
+            self._active_engine._apply_new_event(
+                VmEvent(
+                    event_id=self._active_engine._next_event_id(),
+                    event_type="COVERT_POLICY_UPDATED",
+                    actor_id="seat_host",
+                    payload={"pvp_covert_policy": self.lobby.policy.pvp_covert_policy},
+                )
+            )
         return self._active_runtime
 
     @property
@@ -916,6 +928,9 @@ class HeadlessLibraryStore:
             self._active_runtime.event_store.rewind_to_event(
                 self._active_engine.ruleset, target_event_seq
             )
+            cid = self._active_engine.campaign.campaign_id
+            self._active_runtime.chronicle_store.rewind_logs(cid, after_event_seq=target_event_seq)
+            self._active_runtime.deed_ledger.rewind_deeds(cid, after_event_seq=target_event_seq)
         cp = self._active_engine.rewind_to_event(target_event_seq)
         self._rebuild_active_runtime()
         self._persist_active_engine()
@@ -1179,9 +1194,16 @@ class HeadlessLibraryStore:
             self.active_runtime.engine.disable_player_facing_rolls = (
                 next_pol.disable_player_facing_rolls
             )
-            self.active_runtime.engine.state = self.active_runtime.engine.state.model_copy(
-                update={"pvp_covert_policy": next_pol.pvp_covert_policy}
-            )
+            if self.active_runtime.engine.state.pvp_covert_policy != next_pol.pvp_covert_policy:
+                self.active_runtime.engine._apply_new_event(
+                    VmEvent(
+                        event_id=self.active_runtime.engine._next_event_id(),
+                        event_type="COVERT_POLICY_UPDATED",
+                        actor_id="seat_host",
+                        payload={"pvp_covert_policy": next_pol.pvp_covert_policy},
+                    )
+                )
+                self.active_runtime.sync_event_store()
         self._save_lobby_state()
         return self.lobby_status()
 
@@ -1302,6 +1324,8 @@ class HeadlessLibraryStore:
             "ruleset_hash": r_hash,
             "ruleset_download_url": "/api/v1/ruleset/active.rpgrules",
         }
+        if resp.waiting_request_id is not None:
+            self._waiting_remember_prefs[resp.waiting_request_id] = remember_req
         if resp.accepted and resp.status == "connected" and resp.seat_id is not None:
             tok = f"mdh_seat_{secrets.token_urlsafe(18)}"
             self._lobby_seat_tokens[_hash_token(tok)] = resp.seat_id
@@ -1320,6 +1344,7 @@ class HeadlessLibraryStore:
                     resp.seat_id,
                     entity_name=req.display_name,
                 )
+                self._persist_active_engine()
                 seat_rec = self.lobby.seats[resp.seat_id]
             out["seat_token"] = tok
             if seat_rec.device_token:
@@ -1337,7 +1362,10 @@ class HeadlessLibraryStore:
         ents = (
             tuple(str(x) for x in raw_ents) if isinstance(raw_ents, (list, tuple)) else ("pc_lead",)
         )
-        remember_req = bool(params.get("remember_device", False))
+        remember_default = self._waiting_remember_prefs.pop(req_id, False)
+        remember_req = (
+            bool(params["remember_device"]) if "remember_device" in params else remember_default
+        )
         seat = self.lobby.approve_waiting_request(
             "seat_host",
             req_id,
@@ -1357,30 +1385,64 @@ class HeadlessLibraryStore:
                 seat.seat_id,
                 entity_name=seat.display_name,
             )
+            self._persist_active_engine()
             seat = self.lobby.seats[seat.seat_id]
         tok = f"mdh_seat_{secrets.token_urlsafe(18)}"
         self._lobby_seat_tokens[_hash_token(tok)] = seat.seat_id
+        delivery: dict[str, object] = {
+            "status": "approved",
+            "seat_id": seat.seat_id,
+            "seat_token": tok,
+        }
         out: dict[str, object] = {"seat": seat.model_dump(mode="json"), "seat_token": tok}
         if seat.device_token:
             out["device_token"] = seat.device_token
+            delivery["device_token"] = seat.device_token
+        self._approved_waiting_deliveries[req_id] = delivery
         self._save_lobby_state()
         return out
 
     def reject_waiting_request(self, request_id: str, reason: str = "") -> dict[str, object]:
         """Reject a pending guest in the waiting room."""
+        self._waiting_remember_prefs.pop(request_id, None)
         req = self.lobby.reject_waiting_request("seat_host", request_id, reason=reason)
+        self._approved_waiting_deliveries[request_id] = {
+            "status": "rejected",
+            "reason": reason or "Host declined the waiting-room request.",
+        }
         self._save_lobby_state()
         return {"waiting_request": req.model_dump(mode="json")}
+
+    def poll_waiting_request(self, request_id: str) -> dict[str, object]:
+        """Single-use status poll allowing a queued waiting-room guest to claim admission."""
+        rid = request_id.strip()
+        if not rid:
+            return {"status": "rejected", "reason": "Missing waiting request ID."}
+        delivery = self._approved_waiting_deliveries.pop(rid, None)
+        if delivery is not None:
+            return delivery
+        req = self.lobby.waiting_room.get(rid)
+        if req is None:
+            return {"status": "rejected", "reason": "Waiting request not found or expired."}
+        if req.status != "pending":
+            return {"status": "rejected", "reason": "Waiting request has already been handled."}
+        return {"status": "pending", "request_id": rid}
 
     def kick_lobby_seat(self, seat_id: str) -> dict[str, object]:
         """Kick a Phase 5A multiplayer seat."""
         seat = self.lobby.kick_seat("seat_host", seat_id)
+        self._lobby_seat_tokens = {
+            h: sid for h, sid in self._lobby_seat_tokens.items() if sid != seat_id
+        }
         self._save_lobby_state()
         return {"seat": seat.model_dump(mode="json")}
 
     def ban_lobby_seat(self, seat_id: str) -> dict[str, object]:
         """Ban a Phase 5A multiplayer seat and revoke its remembered device."""
         seat = self.lobby.ban_seat("seat_host", seat_id)
+        self._lobby_seat_tokens = {
+            h: sid for h, sid in self._lobby_seat_tokens.items() if sid != seat_id
+        }
         self._save_lobby_state()
         return {"seat": seat.model_dump(mode="json")}
 

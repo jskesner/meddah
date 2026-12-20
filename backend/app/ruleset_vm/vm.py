@@ -204,6 +204,7 @@ class EntityState(BaseModel):
     tags: tuple[str, ...] = ()
     aura_modifiers: dict[str, int | float] = Field(default_factory=dict)
     granted_actions: tuple[str, ...] = ()
+    item_granted_actions: tuple[str, ...] = ()
     equipped_slots: dict[str, dict[str, ScalarValue]] = Field(default_factory=dict)
     available_forms: tuple[str, ...] = ()
     active_form: ActiveFormState | None = None
@@ -443,7 +444,8 @@ def compute_entity_view(ruleset: RulesetSchema, entity: EntityState) -> Computed
                 ctx[pool_k] = pool_v
         return ctx
 
-    # Pre-Pass 1: apply form deltas targeting non-derived properties so derived stats reflect them
+    # Pre-Pass 1: apply form deltas and gear auras targeting non-derived properties
+    # so Pass 1 topological derived stats reflect them.
     if form_def is not None and form_def.property_deltas:
         pre_ctx = {"@self": _build_ctx(props)}
         for target_prop, delta_expr in sorted(form_def.property_deltas.items()):
@@ -455,6 +457,15 @@ def compute_entity_view(ruleset: RulesetSchema, entity: EntityState) -> Computed
                 existing = props.get(target_prop, 0)
                 if isinstance(existing, (int, float)) and not isinstance(existing, bool):
                     props[target_prop] = existing + delta_val
+
+    if form_def is None or not form_def.suppress_gear_auras:
+        for target_prop, aura_delta in sorted(entity.aura_modifiers.items()):
+            target_def = ruleset.properties.get(target_prop)
+            if target_def is not None and target_def.formula is not None:
+                continue
+            existing = props.get(target_prop, 0)
+            if isinstance(existing, (int, float)) and not isinstance(existing, bool):
+                props[target_prop] = existing + aura_delta
 
     # Pass 1: derive properties in topological order
     for pid in ruleset.topological_property_order():
@@ -493,6 +504,9 @@ def compute_entity_view(ruleset: RulesetSchema, entity: EntityState) -> Computed
 
     if form_def is None or not form_def.suppress_gear_auras:
         for target_prop, aura_delta in sorted(entity.aura_modifiers.items()):
+            target_def = ruleset.properties.get(target_prop)
+            if target_def is None or target_def.formula is None:
+                continue
             existing = props.get(target_prop, 0)
             if isinstance(existing, (int, float)) and not isinstance(existing, bool):
                 props[target_prop] = existing + aura_delta
@@ -1085,6 +1099,18 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
         )
         next_invs[from_id] = next_src
         next_invs[to_id] = next_dst
+        updated_entities = dict(state.entities)
+        slot_aliases = (
+            ruleset.inventory_config.slot_aliases if ruleset.inventory_config is not None else None
+        )
+        if from_id in updated_entities:
+            updated_entities[from_id] = sync_inventory_auras_to_entity(
+                updated_entities[from_id], next_src, slot_aliases=slot_aliases
+            )
+        if to_id in updated_entities:
+            updated_entities[to_id] = sync_inventory_auras_to_entity(
+                updated_entities[to_id], next_dst, slot_aliases=slot_aliases
+            )
 
         next_notices = list(state.pending_missing_notices)
         raw_notice = payload.get("notice")
@@ -1093,6 +1119,7 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
 
         return state.model_copy(
             update={
+                "entities": updated_entities,
                 "entity_inventories": next_invs,
                 "pending_missing_notices": tuple(next_notices),
                 "event_seq": next_seq,
@@ -2287,6 +2314,7 @@ def execute_action(
     *,
     target_id: str | None = None,
     manual_roll_mode: bool = False,
+    manual_roll_total: int | float | None = None,
     wager_bonus: int | float = 0,
     bypass_reactions: bool = False,
 ) -> ActionResolutionResult:
@@ -2424,6 +2452,7 @@ def execute_action(
             target_value=target_num,
             tiers=mech.tiers,
             wager_bonus=wager_bonus,
+            manual_roll_total=manual_roll_total,
         )
 
         if dice_stream.position != pos_before:

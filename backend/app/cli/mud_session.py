@@ -990,6 +990,7 @@ class MudSessionEngine:
         args: tuple[str, ...],
         *,
         force_auto_roll: bool = False,
+        manual_roll_total: int | None = None,
     ) -> MudTurnResult:
         act = self._pick_action(action_token)
         if act is None:
@@ -1063,7 +1064,7 @@ class MudSessionEngine:
 
         use_manual = (
             False
-            if force_auto_roll
+            if (force_auto_roll or manual_roll_total is not None)
             else (self.manual_roll_mode or self.disable_player_facing_rolls)
         )
         pc_before = dict(self.state.entities[self.active_entity_id].pools)
@@ -1080,6 +1081,7 @@ class MudSessionEngine:
                 act.action_id,
                 target_id=target_id,
                 manual_roll_mode=use_manual,
+                manual_roll_total=manual_roll_total,
                 bypass_reactions=not self.interactive_reactions_enabled,
             )
         except (ValueError, KeyError, PermissionError) as exc:
@@ -2038,7 +2040,13 @@ class MudSessionEngine:
         act_id = str(self.pending_manual_action["action_id"])
         tgt = self.pending_manual_action.get("target_id")
         args = (str(tgt),) if isinstance(tgt, str) and tgt else ()
-        res = self._run_vm_action(raw, act_id, args, force_auto_roll=True)
+        res = self._run_vm_action(
+            raw,
+            act_id,
+            args,
+            force_auto_roll=(total is None),
+            manual_roll_total=total,
+        )
         if total is not None and not res.error:
             return self._make_turn_result(
                 raw=raw,
@@ -2621,7 +2629,7 @@ class MudSessionEngine:
                 choice_raw = args[1].lower()
                 if choice_raw not in {"approve", "hold_act_first", "keep_exploring"}:
                     raise ValueError("Vote must be approve, hold_act_first, or keep_exploring.")
-                voter = args[2] if len(args) >= 3 else seat_id
+                voter = seat_id
                 res = vote_on_time_skip(
                     self.ruleset,
                     self.state,
@@ -2677,6 +2685,8 @@ class MudSessionEngine:
                 )
 
             if sub == "interrupt" and len(args) >= 2:
+                if seat_role not in {"host", "gm", "co_gm"}:
+                    raise PermissionError("Only Host/GM/Co-GM can interrupt a time skip.")
                 elapsed = int(args[1])
                 reason = " ".join(args[2:]) or "interrupted"
                 res = interrupt_time_skip(
@@ -3221,6 +3231,33 @@ class MudSessionEngine:
                 self.entity_rooms.get(self.active_entity_id, self.adventure.start_room_id)
             }
             self.revealed_items = set(self._initial_item_locations)
+        else:
+            # Re-derive defeated NPCs and missing entity rooms cleanly on partial rewind
+            still_defeated: set[str] = set()
+            for npc_id in list(self.defeated_npcs):
+                npc_spec = self._npc_specs.get(npc_id)
+                ent = self.state.entities.get(npc_id)
+                if npc_spec is None or ent is None:
+                    continue
+                dp = npc_spec.defeat_pool_id
+                if dp and dp in ent.pools and ent.pools[dp] <= 0:
+                    still_defeated.add(npc_id)
+            self.defeated_npcs = still_defeated
+            for eid in list(self.entity_rooms):
+                if eid not in self.state.entities and eid not in self._initial_entity_rooms:
+                    self.entity_rooms.pop(eid, None)
+            for eid, init_room in self._initial_entity_rooms.items():
+                if eid in self.state.entities and eid not in self.entity_rooms:
+                    self.entity_rooms[eid] = init_room
+            # Re-sync room item locations against replayed inventories
+            carried_ids: set[str] = set()
+            for inv in self.state.entity_inventories.values():
+                carried_ids.update(inv.items.keys())
+            for item_id, init_room in self._initial_item_locations.items():
+                if item_id in carried_ids:
+                    self.item_locations.pop(item_id, None)
+                elif item_id not in self.item_locations:
+                    self.item_locations[item_id] = init_room
         self.adventure_outcome = "active"
         self._evaluate_world_progress()
         return self.create_checkpoint(label=f"rewind_seq_{target_event_seq}")

@@ -240,9 +240,11 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
     if (snap.timepiece.pending_time_skip) {
       const ts = snap.timepiece.pending_time_skip;
       const mappedStatus: TimeSkipProposalState["status"] =
-        ts.status === "held" || ts.status === "exploring" || ts.status === "committed"
+        ts.status === "held" || ts.status === "committed"
           ? ts.status
-          : "pending";
+          : ts.status === "interrupted" || ts.status === "cancelled"
+            ? "exploring"
+            : "pending";
       const mappedVotes: Record<string, TimeSkipVote> = {};
       for (const [k, v] of Object.entries(ts.votes ?? {})) {
         if (v === "approve" || v === "hold_act_first" || v === "keep_exploring") {
@@ -251,6 +253,12 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           mappedVotes[k] = "keep_exploring";
         }
       }
+      const rawConcurrent = ts.concurrent_activities;
+      const concurrentList = Array.isArray(rawConcurrent)
+        ? rawConcurrent
+        : rawConcurrent && typeof rawConcurrent === "object"
+          ? Object.values(rawConcurrent)
+          : [];
       setTimeSkip({
         proposalId: ts.proposal_id,
         label: ts.label,
@@ -258,11 +266,13 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         proposer: ts.proposer_seat_id || "Host",
         status: mappedStatus,
         votes: mappedVotes,
-        concurrentActivities: (ts.concurrent_activities ?? []).map((act) => ({
-          actor: act.actor || act.seat_id || "Party",
-          activity: act.activity,
+        concurrentActivities: concurrentList.map((act) => ({
+          actor: act.actor || act.entity_id || act.seat_id || "Party",
+          activity: act.activity_label || act.activity || "",
         })),
       });
+    } else {
+      setTimeSkip(null);
     }
 
     if (appliedThemeCampaignRef.current !== snap.campaign.campaign_id) {
@@ -881,15 +891,28 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               liveQuests={session.snapshot?.quests}
               availableRulesets={session.rulesets}
               seatRole={session.seatRole}
-              isAdmin={session.isAdmin}
+              isAdmin={
+                session.isAdmin ||
+                session.seatRole === "gm" ||
+                session.seatRole === "co_gm" ||
+                session.seatRole === "host_player"
+              }
               isConnected={session.connectionState === "connected"}
               onStudioAction={
-                session.connectionState === "connected" && session.isAdmin
+                session.connectionState === "connected" &&
+                (session.isAdmin ||
+                  session.seatRole === "gm" ||
+                  session.seatRole === "co_gm" ||
+                  session.seatRole === "host_player")
                   ? session.callStudioAction
                   : undefined
               }
               onLibraryRpc={
-                session.connectionState === "connected" && session.isAdmin
+                session.connectionState === "connected" &&
+                (session.isAdmin ||
+                  session.seatRole === "gm" ||
+                  session.seatRole === "co_gm" ||
+                  session.seatRole === "host_player")
                   ? session.callRpc
                   : undefined
               }
@@ -1046,7 +1069,12 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         modules={session.snapshot?.modules?.modules}
         pendingOverrides={session.snapshot?.modules?.pending_overrides}
         canToggleCampaign={session.snapshot?.modules?.can_toggle_campaign_modules ?? true}
-        isAdmin={session.isAdmin}
+        isAdmin={
+          session.isAdmin ||
+          session.seatRole === "gm" ||
+          session.seatRole === "co_gm" ||
+          session.seatRole === "host_player"
+        }
         onModuleAction={
           session.connectionState === "connected" ? session.callModuleAction : undefined
         }
