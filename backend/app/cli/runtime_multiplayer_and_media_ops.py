@@ -104,7 +104,6 @@ def sync_split_party_rooms(rt: SessionRuntime) -> None:
         else:
             existing.location = loc
             existing.state = room_state
-            existing.room_log = list(rt.engine.state.log_messages[-30:])
 
     # Sync seat room_id bindings to their primary controlled entity's current room.
     for seat_id, seat in list(rt.lobby.seats.items()):
@@ -230,7 +229,13 @@ def bind_or_spawn_seat_entity(
     }
 
 
-def serialize_multiplayer_status(rt: SessionRuntime) -> dict[str, object]:
+def serialize_multiplayer_status(
+    rt: SessionRuntime,
+    *,
+    is_gm_view: bool = True,
+    viewer_room_id: str | None = None,
+    viewer_seat_id: str | None = None,
+) -> dict[str, object]:
     """Serialize live split-party room queues, seat bindings & disconnect handoffs."""
     sync_split_party_rooms(rt)
     seats_by_room: dict[str, list[str]] = {}
@@ -241,6 +246,14 @@ def serialize_multiplayer_status(rt: SessionRuntime) -> dict[str, object]:
             rm_id = rt.engine.entity_rooms.get(seat.controlled_entity_ids[0])
         if rm_id:
             seats_by_room.setdefault(rm_id, []).append(sid)
+        if (
+            not is_gm_view
+            and viewer_room_id
+            and rm_id
+            and rm_id != viewer_room_id
+            and sid != viewer_seat_id
+        ):
+            continue
         seat_bindings[sid] = {
             "seat_id": sid,
             "seat_role": seat.seat_role,
@@ -258,11 +271,20 @@ def serialize_multiplayer_status(rt: SessionRuntime) -> dict[str, object]:
             "log_count": len(queue.room_log),
         }
         for rm_id, queue in rt.split_party_engine.rooms.items()
+        if is_gm_view or (viewer_room_id is not None and rm_id == viewer_room_id)
     }
     return {
         "split_party_rooms": split_rooms,
         "seat_bindings": seat_bindings,
-        "handoffs": [h.model_dump(mode="json") for h in rt.split_party_engine.handoffs.values()],
+        "handoffs": (
+            [h.model_dump(mode="json") for h in rt.split_party_engine.handoffs.values()]
+            if is_gm_view
+            else [
+                h.model_dump(mode="json")
+                for h in rt.split_party_engine.handoffs.values()
+                if viewer_seat_id is not None and h.seat_id == viewer_seat_id
+            ]
+        ),
     }
 
 

@@ -131,24 +131,84 @@ def apply_custom_command_turn(
         mech = rt.engine.ruleset.resolutions.get(mech_id)
         if mech is None:
             return "success"
-        r_res, _ = resolve_randomizer(mech.randomizer, rng, {"@self": view.to_eval_context()})
-        raw_val = r_res.total if r_res.total is not None else 10
-        dc_val = 10
-        if mech.target_formula:
-            if mech.target_formula.strip().isdigit():
-                dc_val = int(mech.target_formula.strip())
-            else:
-                eval_dc = evaluate_formula(
-                    mech.target_formula,
-                    {"@self": view.to_eval_context()},
-                )
-                if isinstance(eval_dc, (int, float)):
-                    dc_val = int(eval_dc)
-        if raw_val >= dc_val:
-            return "success"
-        if raw_val >= dc_val - 3:
-            return "partial"
-        return "failure"
+        eval_ctx = {"@self": view.to_eval_context()}
+        if tgt_id is not None and tgt_id in rt.engine.state.entities:
+            tgt_view = compute_entity_view(rt.engine.ruleset, rt.engine.state.entities[tgt_id])
+            eval_ctx["@target"] = tgt_view.to_eval_context()
+        mod_num: float | int = 0
+        if mech.modifier_formula and mech.modifier_formula.strip():
+            eval_mod = evaluate_formula(mech.modifier_formula, eval_ctx)
+            if isinstance(eval_mod, (int, float)) and not isinstance(eval_mod, bool):
+                mod_num = eval_mod
+        target_num: float | int | None = None
+        if mech.target_formula and mech.target_formula.strip():
+            eval_dc = evaluate_formula(mech.target_formula, eval_ctx)
+            if isinstance(eval_dc, (int, float)) and not isinstance(eval_dc, bool):
+                target_num = eval_dc
+        r_res, _ = resolve_randomizer(
+            mech.randomizer,
+            rng,
+            eval_ctx,
+            deck_specs=rt.engine.ruleset.decks,
+            deck_states=rt.engine.state.decks,
+            modifier_value=mod_num,
+            target_value=target_num,
+            tiers=mech.tiers,
+        )
+        if r_res.tier_id:
+            matched_tier = next(
+                (t for t in mech.tiers if t.tier_id == r_res.tier_id),
+                None,
+            )
+            if matched_tier is not None:
+                if matched_tier.outcome_kind == "success":
+                    return "success"
+                if matched_tier.outcome_kind == "partial":
+                    return "partial"
+                if matched_tier.outcome_kind == "failure":
+                    return "failure"
+        tier_id = (r_res.tier_id or "").lower()
+        tier_label = (r_res.tier_label or "").lower()
+        if tier_id or tier_label:
+            token = f"{tier_id} {tier_label}"
+            if any(k in token for k in ("partial", "mixed", "weak", "complication", "cost")):
+                return "partial"
+            if any(k in token for k in ("crit", "strong", "success", "hit", "full", "triumph")):
+                return "success"
+            if any(k in token for k in ("fail", "miss", "fumble", "blunder")):
+                return "failure"
+        if mech.randomizer.kind == "dice_pool":
+            hit_count = r_res.hits if r_res.hits is not None else 0
+            needed = int(target_num) if target_num is not None else 1
+            if hit_count >= needed:
+                return "success"
+            if hit_count > 0:
+                return "partial"
+            return "failure"
+        if target_num is not None:
+            raw_val = float(r_res.total)
+            if mech.randomizer.kind == "card_draw":
+                return "success" if raw_val >= float(target_num) else "failure"
+            is_roll_under = any("<=" in t.condition or "<" in t.condition for t in mech.tiers)
+            if is_roll_under:
+                if raw_val <= float(target_num):
+                    return "success"
+                if raw_val <= float(target_num) + 3:
+                    return "partial"
+                return "failure"
+            if raw_val >= float(target_num):
+                return "success"
+            if raw_val >= float(target_num) - 3:
+                return "partial"
+            return "failure"
+        raw_total = float(r_res.total)
+        if mech.randomizer.kind == "dice_formula" and "2d6" in mech.randomizer.formula.lower():
+            if raw_total >= 10:
+                return "success"
+            if raw_total >= 7:
+                return "partial"
+            return "failure"
+        return "success" if raw_total > 0 else "failure"
 
     exec_res = execute_custom_command(
         rt.command_registry,
@@ -163,9 +223,16 @@ def apply_custom_command_turn(
     if exec_res.blocked_reason:
         out_lines.append(exec_res.blocked_reason)
     if exec_res.pending_confirmation is not None:
-        rt._pending_custom_confirmations[seat_id] = (
+        conf_target_id = exec_res.pending_confirmation.target_id
+        conf_seat_id = seat_id
+        for cand_sid, cand_seat in rt.lobby.seats.items():
+            if conf_target_id and conf_target_id in cand_seat.controlled_entity_ids:
+                conf_seat_id = cand_sid
+                break
+        rt._pending_custom_confirmations[conf_seat_id] = (
             verb,
-            exec_res.pending_confirmation.target_id,
+            conf_target_id,
+            seat_id,
         )
         out_lines.append(
             f"{exec_res.pending_confirmation.prompt_text} (Reply `confirm` or `cancel` to resolve.)"
@@ -378,7 +445,13 @@ def resolve_private_whisper_turn(
             continue
         listeners.append(WhisperEavesdropListener(entity_id=cand_eid, name=c_ent.name))
 
-    if "seat_host" not in {s.seat_id for s in rt.lobby.seats.values()}:
+    host_seat = rt.lobby.seats.get("seat_host")
+    host_is_gm_view = (
+        host_seat is None
+        or host_seat.seat_role in {"host", "gm", "co_gm"}
+        or (host_seat.seat_role == "host_player" and host_seat.spoiler_peek_enabled)
+    )
+    if host_is_gm_view:
         gm_ids.append("seat_host")
     deliveries = resolve_whisper_eavesdrop(
         actor_eid,
@@ -389,9 +462,13 @@ def resolve_private_whisper_turn(
         listeners,
         gm_ids=gm_ids,
     )
-    authorized_seats: set[str] = {sender_seat_id, "seat_host"}
+    authorized_seats: set[str] = {sender_seat_id}
+    if host_is_gm_view:
+        authorized_seats.add("seat_host")
     for seat in rt.lobby.seats.values():
-        if seat.seat_role in {"host", "gm", "co_gm"}:
+        if seat.seat_role in {"host", "gm", "co_gm"} or (
+            seat.seat_role == "host_player" and seat.spoiler_peek_enabled
+        ):
             authorized_seats.add(seat.seat_id)
         for d in deliveries:
             if d.leaked_speech is not None and d.recipient_id in seat.controlled_entity_ids:

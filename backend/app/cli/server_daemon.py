@@ -428,7 +428,7 @@ def dispatch_rpc_method(
         "ruleset.simulate_balance",
     }
     if method in gm_studio_methods:
-        if seat_role not in {"host", "gm", "co_gm"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
         if method == "ruleset.get":
             return store.studio_service.get_ruleset(str(args["ruleset_id"]))
@@ -546,7 +546,11 @@ def dispatch_rpc_method(
     if method == "lobby.ban_seat":
         return store.ban_lobby_seat(str(args["seat_id"]))
     if method == "lobby.update_seat":
-        if seat_role not in {"host", "gm", "co_gm"}:
+        m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+        is_host_admin = (
+            seat_role in {"host", "gm", "co_gm"} or m_seat.is_server_admin or seat_id == "seat_host"
+        )
+        if not is_host_admin:
             mutable_keys = {k for k in args if k != "seat_id"}
             if (
                 seat_role == "host_player"
@@ -562,14 +566,27 @@ def dispatch_rpc_method(
 
     if method == "multiplayer.status":
         rt = store.ensure_active_runtime()
-        return rt.multiplayer_status()
+        m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+        is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
+            m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
+        )
+        viewer_room = m_seat.room_id
+        if not viewer_room and m_seat.controlled_entity_ids:
+            viewer_room = rt.engine.entity_rooms.get(m_seat.controlled_entity_ids[0])
+        if not viewer_room:
+            viewer_room = rt.engine.entity_rooms.get(rt.engine.active_entity_id)
+        return rt.multiplayer_status(
+            is_gm_view=is_gm_view,
+            viewer_room_id=viewer_room,
+            viewer_seat_id=seat_id,
+        )
 
     if method in {
         "multiplayer.bind_seat_entity",
         "multiplayer.disconnect_seat",
         "multiplayer.reconnect_seat",
     }:
-        if seat_role not in {"host", "gm", "co_gm"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
         rt = store.ensure_active_runtime()
         target_seat = str(args["seat_id"])
@@ -636,13 +653,23 @@ def dispatch_rpc_method(
         return out
 
     if method == "handout.action":
+        action_name = str(args["action"])
+        read_only_handout_actions = {
+            "list",
+            "get_handout_media",
+            "search_chronicle",
+            "export_chronicle",
+            "list_bookmarks",
+        }
+        if seat_role == "spectator" and action_name not in read_only_handout_actions:
+            raise PermissionError("Spectator seats are read-only.")
         rt = store.ensure_active_runtime()
         m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
         is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
             m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
         )
         return rt.handle_handout_action(
-            str(args["action"]),
+            action_name,
             args,
             seat_id=seat_id,
             is_gm_view=is_gm_view,
@@ -755,6 +782,7 @@ class MeddahHeadlessServer:
         self._tcp_server: asyncio.AbstractServer | None = None
         self._unix_server: asyncio.AbstractServer | None = None
         self._ws_clients: dict[asyncio.StreamWriter, tuple[str, SeatRole]] = {}
+        self._rpc_lock = asyncio.Lock()
         self._shutdown_event = asyncio.Event()
         self.shutdown_checkpoint_written = False
 
@@ -830,6 +858,12 @@ class MeddahHeadlessServer:
                 loop.add_signal_handler(sig, lambda: asyncio.create_task(self.shutdown()))
         await self._shutdown_event.wait()
 
+    def _host_seat_role(self) -> SeatRole:
+        host_seat = self.store.lobby.seats.get("seat_host")
+        if host_seat is not None:
+            return host_seat.seat_role
+        return "gm"
+
     def _authenticate_tcp(
         self,
         headers: Mapping[str, str],
@@ -841,7 +875,7 @@ class MeddahHeadlessServer:
         bearer = auth_hdr[7:].strip() if auth_hdr.lower().startswith("bearer ") else None
         token = bearer or query_token
         if self.store.verify_admin_token(token):
-            return True, "seat_host", "gm"
+            return True, "seat_host", self._host_seat_role()
         if allow_seat and token:
             seat = self.store.authenticate_seat_token(token)
             if seat is not None:
@@ -944,7 +978,7 @@ class MeddahHeadlessServer:
 
         if method == "GET" and path == "/api/v1/ruleset/active.rpgrules":
             if is_unix:
-                authed, _sid, _srole = True, "seat_host", "gm"
+                authed, _sid, _srole = True, "seat_host", self._host_seat_role()
             else:
                 authed, _sid, _srole = self._authenticate_tcp(headers, q_token, allow_seat=True)
             if not authed:
@@ -977,7 +1011,7 @@ class MeddahHeadlessServer:
                 writer.close()
                 return
             if is_unix:
-                authed, seat_id, seat_role = True, "seat_host", "gm"
+                authed, seat_id, seat_role = True, "seat_host", self._host_seat_role()
             else:
                 authed, seat_id, seat_role = self._authenticate_tcp(
                     headers, q_token, allow_seat=True
@@ -1048,22 +1082,47 @@ class MeddahHeadlessServer:
             if rpc_method == "lobby.handshake":
                 authed, seat_id, seat_role = True, "guest_handshake", "player"
             elif is_unix:
-                authed, seat_id, seat_role = True, "seat_host", "gm"
+                authed, seat_id, seat_role = True, "seat_host", self._host_seat_role()
             else:
+                host_operational_prefixes = (
+                    "campaign.",
+                    "lobby.",
+                    "session.start",
+                    "session.switch",
+                    "session.end",
+                    "session.checkpoint",
+                    "ruleset.",
+                    "studio.action",
+                    "admin.rotate_token",
+                    "multiplayer.",
+                    "system.gpu_check",
+                )
                 authed, seat_id, seat_role = self._authenticate_tcp(
                     headers,
                     q_token,
                     allow_seat=(rpc_method in allow_seat_methods),
                 )
+                if not authed and any(
+                    rpc_method == p or rpc_method.startswith(p) for p in host_operational_prefixes
+                ):
+                    cand_ok, cand_sid, cand_role = self._authenticate_tcp(
+                        headers, q_token, allow_seat=True
+                    )
+                    if cand_ok:
+                        cand_m_seat = self.store.resolve_multiplayer_seat(cand_sid, cand_role)
+                        if cand_role == "host_player" or cand_m_seat.is_server_admin:
+                            authed, seat_id, seat_role = True, cand_sid, cand_role
             if not authed:
                 await self._send_http(writer, 401, "Unauthorized", b'{"error":"Unauthorized"}')
                 writer.close()
                 return
 
             rpc_params = rpc_req.get("params")
+            m_auth_seat = self.store.resolve_multiplayer_seat(seat_id, seat_role)
             if (
                 seat_id != "seat_host"
                 and seat_role not in {"host", "gm", "co_gm"}
+                and not (seat_role == "host_player" or m_auth_seat.is_server_admin)
                 and rpc_params is not None
             ):
                 forbidden = find_forbidden_guest_fields(rpc_params)
@@ -1078,13 +1137,15 @@ class MeddahHeadlessServer:
                     writer.close()
                     return
             try:
-                result = dispatch_rpc_method(
-                    self.store,
-                    rpc_method,
-                    rpc_params if isinstance(rpc_params, Mapping) else None,
-                    seat_id=seat_id,
-                    seat_role=seat_role,
-                )
+                async with self._rpc_lock:
+                    result = await asyncio.to_thread(
+                        dispatch_rpc_method,
+                        self.store,
+                        rpc_method,
+                        rpc_params if isinstance(rpc_params, Mapping) else None,
+                        seat_id=seat_id,
+                        seat_role=seat_role,
+                    )
                 out = json.dumps({"ok": True, "result": result}).encode("utf-8")
                 await self._send_http(writer, 200, "OK", out)
                 await self._maybe_broadcast_after_http_rpc(
@@ -1167,6 +1228,9 @@ class MeddahHeadlessServer:
         lang_raw = ws_meta.get("language_meta") if ws_meta else None
         lang_meta = lang_raw if isinstance(lang_raw, Mapping) else None
 
+        popup_hid_raw = ws_meta.get("handout_popup_id") if ws_meta else None
+        popup_hid = str(popup_hid_raw) if popup_hid_raw else None
+
         for ws_writer, (dst_seat_id, dst_role) in list(self._ws_clients.items()):
             if exclude_writer is not None and ws_writer is exclude_writer:
                 continue
@@ -1176,7 +1240,10 @@ class MeddahHeadlessServer:
                 and event_type in {"mud_turn", "snapshot_updated"}
             ):
                 continue
-            is_gm = dst_role in {"host", "gm", "co_gm"} or dst_seat_id == "seat_host"
+            dst_seat = self.store.resolve_multiplayer_seat(dst_seat_id, dst_role)
+            is_gm = dst_seat.seat_role in {"host", "gm", "co_gm"} or (
+                dst_seat.seat_role == "host_player" and dst_seat.spoiler_peek_enabled
+            )
             if priv_seats is not None and not is_gm and dst_seat_id not in priv_seats:
                 continue
             if room_id and not is_gm:
@@ -1184,7 +1251,24 @@ class MeddahHeadlessServer:
                 if dst_room and dst_room != room_id:
                     continue
             out_frame = frame
-            if (
+            if event_type == "handout_popup" and popup_hid is not None and rt is not None:
+                filtered_ho = rt.handout_store.get_handout_for_seat(
+                    popup_hid,
+                    seat_id=dst_seat_id,
+                    is_gm=is_gm,
+                    languages=rt.languages,
+                    reader_profile=rt._reader_language_profile(dst_seat_id),
+                )
+                if filtered_ho is None:
+                    continue
+                custom_popup = {
+                    **base_payload,
+                    "handout": filtered_ho.model_dump(mode="json"),
+                }
+                out_frame = _encode_ws_frame(
+                    json.dumps(custom_popup).encode("utf-8"), opcode=0x1, mask=False
+                )
+            elif (
                 lang_meta is not None
                 and not is_gm
                 and rt is not None
@@ -1253,19 +1337,23 @@ class MeddahHeadlessServer:
             and isinstance(result, Mapping)
             and bool(result.get("pop_up", False))
         ):
-            ws_meta_popup: dict[str, object] | None = None
+            ho_obj = result.get("handout")
+            ho_id = (
+                str(ho_obj["handout_id"])
+                if isinstance(ho_obj, Mapping) and ho_obj.get("handout_id")
+                else str(params.get("handout_id") or "")
+            )
+            ws_meta_popup: dict[str, object] = {"handout_popup_id": ho_id}
             if result.get("visibility_mode") == "selected_seats":
                 allowed = result.get("allowed_seat_ids")
-                ws_meta_popup = {
-                    "private_recipient_seats": list(allowed)
-                    if isinstance(allowed, (list, tuple, set))
-                    else []
-                }
+                ws_meta_popup["private_recipient_seats"] = (
+                    list(allowed) if isinstance(allowed, (list, tuple, set)) else []
+                )
             await self._broadcast_ws_event(
                 event_type="handout_popup",
                 source_seat_id=source_seat_id,
                 room_id=None,
-                payload={"handout": result.get("handout")},
+                payload={"handout_id": ho_id},
                 ws_meta=ws_meta_popup,
             )
             return
@@ -1283,11 +1371,16 @@ class MeddahHeadlessServer:
             "multiplayer.disconnect_seat",
             "multiplayer.reconnect_seat",
             "lobby.",
+            "timeline.",
+            "usage.",
             "session.start",
             "session.switch",
             "session.rewind",
             "session.wrap_up",
             "session.end",
+            "session.restore_backup",
+            "session.resume_interrupted",
+            "package.import_world",
             "ruleset.hot_reload_campaign",
         )
         if not any(method == p or method.startswith(p) for p in mutating_prefixes):
@@ -1318,6 +1411,13 @@ class MeddahHeadlessServer:
         seat_role: SeatRole,
     ) -> None:
         self._ws_clients[writer] = (seat_id, seat_role)
+        if (
+            seat_role in {"player", "host_player"}
+            and self.store.active_runtime is not None
+            and seat_id in self.store.lobby.seats
+        ):
+            with contextlib.suppress(KeyError):
+                self.store.active_runtime.multiplayer_gateway.reconnect_client(seat_id)
         try:
             while True:
                 frame = await _read_ws_frame_async(reader)
@@ -1362,7 +1462,12 @@ class MeddahHeadlessServer:
                     writer.write(_encode_ws_frame(ack, opcode=0x1, mask=False))
                     await writer.drain()
                     continue
-                if seat_id != "seat_host" and seat_role not in {"host", "gm", "co_gm"}:
+                m_ws_seat = self.store.resolve_multiplayer_seat(seat_id, seat_role)
+                if (
+                    seat_id != "seat_host"
+                    and seat_role not in {"host", "gm", "co_gm"}
+                    and not (seat_role == "host_player" or m_ws_seat.is_server_admin)
+                ):
                     forbidden = find_forbidden_guest_fields(msg)
                     if forbidden:
                         err = json.dumps(
@@ -1383,20 +1488,22 @@ class MeddahHeadlessServer:
                 res_room: str | None = None
                 turn_payload: object | None = None
                 try:
-                    res = dispatch_rpc_method(
-                        self.store,
-                        "mud.command",
-                        {
-                            "command": cmd_text,
-                            "campaign_id": cid,
-                            "channel": channel,
-                            "language": language,
-                            "expected_event_seq": expected_seq,
-                            "now_ms": now_ms_val,
-                        },
-                        seat_id=seat_id,
-                        seat_role=seat_role,
-                    )
+                    async with self._rpc_lock:
+                        res = await asyncio.to_thread(
+                            dispatch_rpc_method,
+                            self.store,
+                            "mud.command",
+                            {
+                                "command": cmd_text,
+                                "campaign_id": cid,
+                                "channel": channel,
+                                "language": language,
+                                "expected_event_seq": expected_seq,
+                                "now_ms": now_ms_val,
+                            },
+                            seat_id=seat_id,
+                            seat_role=seat_role,
+                        )
                     turn_payload = res
                     if isinstance(res, Mapping):
                         raw_rm = res.get("current_room_id")
@@ -1425,8 +1532,10 @@ class MeddahHeadlessServer:
             pass
         finally:
             self._ws_clients.pop(writer, None)
+            still_connected = any(s_id == seat_id for s_id, _ in self._ws_clients.values())
             if (
-                seat_role == "player"
+                not still_connected
+                and seat_role in {"player", "host_player"}
                 and self.store.active_runtime is not None
                 and seat_id in self.store.lobby.seats
             ):

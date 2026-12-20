@@ -72,6 +72,7 @@ from app.cli.runtime_world_and_lifecycle_ops import (
     advance_living_world_for_elapsed_time,
     apply_world_room_transition,
     begin_lifecycle_session,
+    build_ambient_world_pools,
     check_edge_traversal_before_move,
     dispatch_world_studio_action,
     end_lifecycle_session,
@@ -319,7 +320,6 @@ from app.vtt import (
     update_fow_memory,
 )
 from app.world_gen import (
-    AmbientEntrySpec,
     AmbientTickContext,
     AmbientTickerEngine,
     ExposureType,
@@ -376,10 +376,17 @@ class SessionRuntime:
         *,
         ai_provider: str = "none",
         lobby: LobbyManager | None = None,
+        config_dir: Path | None = None,
     ) -> None:
         self.engine = engine
         self.campaign_dir = Path(campaign_dir).resolve()
         self.campaign_dir.mkdir(parents=True, exist_ok=True)
+        inferred_cfg = self.campaign_dir.parent.parent / "config"
+        self.config_dir: Path | None = (
+            Path(config_dir).resolve()
+            if config_dir is not None
+            else (inferred_cfg if inferred_cfg.is_dir() else None)
+        )
         self.ai_provider = ai_provider
 
         # Layer 1 storage stores backed cleanly inside campaign_dir
@@ -428,7 +435,7 @@ class SessionRuntime:
         self.seat_aliases: dict[str, ClientCommandAliases] = {}
         self.seat_language_profiles: dict[str, ListenerLanguageProfile] = {}
         self._log_language_meta: dict[str, dict[str, object]] = {}
-        self._pending_custom_confirmations: dict[str, tuple[str, str | None]] = {}
+        self._pending_custom_confirmations: dict[str, tuple[str, str | None, str]] = {}
         self._pending_reaction_opened_ms: dict[str, int] = {}
         self.last_turn_ws_meta: dict[str, object] | None = None
         self.mediums: dict[str, CommunicationMediumBlock] = self._build_default_mediums()
@@ -460,9 +467,12 @@ class SessionRuntime:
             storage_path=self.campaign_dir / "custom_tables.json"
         )
         self.ollama_base_url = (
-            resolve_headless_secret("OLLAMA_BASE_URL") or "http://localhost:11434"
+            resolve_headless_secret("OLLAMA_BASE_URL", config_dir=self.config_dir)
+            or "http://localhost:11434"
         )
-        self.ollama_model = resolve_headless_secret("OLLAMA_MODEL") or "llama3.1:8b"
+        self.ollama_model = (
+            resolve_headless_secret("OLLAMA_MODEL", config_dir=self.config_dir) or "llama3.1:8b"
+        )
         self.llm_router = build_configured_llm_router(self, ai_provider=ai_provider)
         self.fallback_router = AiFallbackRouter(self.llm_router)
         self.llm_queue = LocalLlmQueue()
@@ -924,6 +934,17 @@ class SessionRuntime:
             },
         )
 
+    def _reader_language_profile(self, seat_id: str) -> ListenerLanguageProfile:
+        """Return the listener language profile for a seat with Common default fallback."""
+        return self.seat_language_profiles.get(
+            seat_id,
+            ListenerLanguageProfile(
+                seat_id=seat_id,
+                entity_id=seat_id,
+                fluent_languages=("common",),
+            ),
+        )
+
     def _effective_declared_primitives(self) -> tuple[str, ...]:
         rs = self.engine.ruleset
         prims = set(rs.declared_primitives)
@@ -1218,7 +1239,7 @@ class SessionRuntime:
                 "checkpoint_id": cp.checkpoint_id,
             }
 
-        if seat_role not in {"host", "gm", "co_gm"} and not is_admin:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"} and not is_admin:
             raise PermissionError(f"Module action '{action}' requires Host/GM permission.")
 
         if action == "flush_boundary":
@@ -1323,6 +1344,26 @@ class SessionRuntime:
         now_ms: int | None = None,
     ) -> MudTurnResult:
         """Execute a MUD turn scoped to the seat's controlled entity with aliases & comms."""
+        raw_stripped = raw_command.strip()
+        first_tok = raw_stripped.split()[0].lower().lstrip("/") if raw_stripped else ""
+        is_safety_cmd = raw_stripped.startswith("/") and first_tok in {"xcard", "veil"}
+        if (
+            self.active_xcard_pause is not None
+            and bool(self.active_xcard_pause.get("paused"))
+            and not is_safety_cmd
+        ):
+            cur_rm = self.engine.entity_rooms.get(
+                self.engine.active_entity_id, self.engine.adventure.start_room_id
+            )
+            return self.engine._make_turn_result(
+                raw=raw_stripped,
+                category="meta",
+                lines=(
+                    "Scene is paused due to an active X-Card. "
+                    "Wait for Host/GM to resolve or rewind before continuing.",
+                ),
+                error="xcard_paused",
+            ).model_copy(update={"current_room_id": cur_rm})
         if expected_event_seq is not None and expected_event_seq < self.engine.state.event_seq:
             cur_rm = self.engine.entity_rooms.get(
                 self.engine.active_entity_id, self.engine.adventure.start_room_id
@@ -1405,36 +1446,56 @@ class SessionRuntime:
                         category="meta",
                         lines=("X-Card triggered: scene paused cleanly for table review.",),
                     )
+                    return self.record_mud_turn(res, seat_id=seat_id, skip_tts_and_ambient=True)
                 else:
                     if excluded:
+                        existing_pref = self._seat_safety_prefs.get(seat_id)
+                        existing_lines = [
+                            e.label
+                            for e in (existing_pref.entries if existing_pref else ())
+                            if e.boundary == "line"
+                        ]
+                        existing_veils = [
+                            e.label
+                            for e in (existing_pref.entries if existing_pref else ())
+                            if e.boundary == "veil"
+                        ]
+                        if excluded.lower() not in {v.lower() for v in existing_veils}:
+                            existing_veils.append(excluded)
+                        update_payload: dict[str, object] = {
+                            "lines": existing_lines,
+                            "veils": existing_veils,
+                        }
+                        if existing_pref and existing_pref.rating_override is not None:
+                            update_payload["rating_axes"] = (
+                                existing_pref.rating_override.model_dump(mode="json")
+                            )
                         self.handle_safety_action(
                             "update_contract",
-                            {"veils": [excluded]},
+                            update_payload,
                             seat_id=seat_id,
                             seat_role=seat_role,
                         )
-                    res = self.handle_safety_action(
+                    self.handle_safety_action(
                         "trigger_xcard",
                         {
                             "mode": "fast_forward_veil",
                             "anonymous": True,
-                            "excluded_topic": excluded,
                         },
                         seat_id=seat_id,
                         seat_role=seat_role,
                     )
                     msg = (
-                        f"Veil invoked for '{excluded}': scene fast-forwards cleanly."
+                        "Veil added cleanly: scene fast-forwards onward."
                         if excluded
                         else "Veil invoked: scene fast-forwards cleanly."
                     )
-                    _ = res
                     res = self.engine._make_turn_result(
                         raw=raw,
                         category="meta",
                         lines=(msg,),
                     )
-                return self.record_mud_turn(res, seat_id=seat_id)
+                    return self.record_mud_turn(res, seat_id=seat_id, skip_tts_and_ambient=True)
             if head in {"alias", "aliases"}:
                 if len(tokens) == 1:
                     items = [f"{k} => {v}" for k, v in sorted(aliases.aliases.items())]
@@ -1483,7 +1544,7 @@ class SessionRuntime:
             "cancel",
             "no",
         }:
-            pending_verb, pending_tgt = self._pending_custom_confirmations.pop(seat_id)
+            pending_verb, pending_tgt, sender_sid = self._pending_custom_confirmations.pop(seat_id)
             if exp_head in {"cancel", "no"}:
                 res = self.engine._make_turn_result(
                     raw=expanded,
@@ -1491,15 +1552,31 @@ class SessionRuntime:
                     lines=(f"Cancelled '{pending_verb}'.",),
                 )
                 return self.record_mud_turn(res, seat_id=seat_id)
-            exec_res, out_lines = apply_custom_command_turn(
-                self,
-                pending_verb,
-                [pending_verb],
-                seat_id=seat_id,
-                seat_role=seat_role,
-                target_accepted=True,
-                explicit_target_id=pending_tgt,
+            sender_seat = self.lobby.seats.get(sender_sid)
+            sender_role: SeatRole = sender_seat.seat_role if sender_seat is not None else seat_role
+            prev_active = self.engine.active_entity_id
+            sender_eid = resolve_seat_actor_entity_id(self, sender_sid, sender_role)
+            swap_for_sender = (
+                sender_sid != seat_id
+                and sender_eid in self.engine.state.entities
+                and sender_eid != prev_active
             )
+            if swap_for_sender:
+                self.engine.active_entity_id = sender_eid
+            try:
+                exec_res, out_lines = apply_custom_command_turn(
+                    self,
+                    pending_verb,
+                    [pending_verb],
+                    seat_id=sender_sid,
+                    seat_role=sender_role,
+                    target_accepted=True,
+                    explicit_target_id=pending_tgt,
+                )
+                act_name = self.engine.state.entities[self.engine.active_entity_id].name
+            finally:
+                if swap_for_sender:
+                    self.engine.active_entity_id = prev_active
             res = self.engine._make_turn_result(
                 raw=expanded,
                 category="custom_command",
@@ -1507,8 +1584,7 @@ class SessionRuntime:
                 or (f"Confirmed custom command '{pending_verb}' ({exec_res.status}).",),
                 error=exec_res.blocked_reason,
             )
-            act_name = self.engine.state.entities[self.engine.active_entity_id].name
-            return self.record_mud_turn(res, seat_id=seat_id, speaker_name=act_name)
+            return self.record_mud_turn(res, seat_id=sender_sid, speaker_name=act_name)
 
         _module_gated: dict[str, str] = {
             "inv": "loot",
@@ -2258,6 +2334,7 @@ class SessionRuntime:
         speaker_name: str = "Narrator",
         language_meta: Mapping[str, object] | None = None,
         visible_to_seats: tuple[str, ...] = (),
+        skip_tts_and_ambient: bool = False,
     ) -> MudTurnResult:
         """Index one MUD turn into Chronicle FTS5, Deed Ledger, skill ticks & VTT sync."""
         self._log_counter += 1
@@ -2276,10 +2353,18 @@ class SessionRuntime:
             channel = "comms_whispers"
         else:
             channel = "ic_narrative"
+        active_sid = (
+            self.active_session_record.session_id
+            if self.active_session_record is not None
+            else "default"
+        )
+        active_bid = self.event_store.get_pins().active_branch_id
         self.chronicle_store.append_log(
             ChronicleLogEntry(
                 log_id=log_id,
                 campaign_id=self.engine.campaign.campaign_id,
+                session_id=active_sid,
+                branch_id=active_bid,
                 event_seq=turn.event_seq,
                 channel=channel,
                 speaker_name=speaker_name,
@@ -2295,7 +2380,7 @@ class SessionRuntime:
             DeedFact(
                 deed_id=f"deed_{self._log_counter:06d}_{turn.event_seq}",
                 campaign_id=self.engine.campaign.campaign_id,
-                session_id="default",
+                session_id=active_sid,
                 scene_id=turn.current_room_id,
                 event_seq=turn.event_seq,
                 actor_id=self.engine.active_entity_id,
@@ -2306,14 +2391,15 @@ class SessionRuntime:
             )
         )
         self._record_skill_tick_from_turn(turn)
-        self.ambient_ticker.record_player_activity(turn.current_room_id)
-        maybe_tick_ambient_on_turn(self, turn.current_room_id)
-        synthesize_turn_tts_and_mood(
-            self,
-            safety_res.output_text,
-            speaker_name=speaker_name,
-            turn_category=turn.category,
-        )
+        if not skip_tts_and_ambient:
+            self.ambient_ticker.record_player_activity(turn.current_room_id)
+            maybe_tick_ambient_on_turn(self, turn.current_room_id)
+            synthesize_turn_tts_and_mood(
+                self,
+                safety_res.output_text,
+                speaker_name=speaker_name,
+                turn_category=turn.category,
+            )
         self.sync_event_store()
         self._sync_room_maps_with_engine(room_id=turn.current_room_id)
         sync_split_party_rooms(self)
@@ -2338,9 +2424,20 @@ class SessionRuntime:
         """Dispatch progressive image, TTS & AudioDirector actions."""
         return dispatch_media_action(self, action, params, seat_role=seat_role)
 
-    def multiplayer_status(self) -> dict[str, object]:
+    def multiplayer_status(
+        self,
+        *,
+        is_gm_view: bool = True,
+        viewer_room_id: str | None = None,
+        viewer_seat_id: str | None = None,
+    ) -> dict[str, object]:
         """Return live SplitPartyEngine room queues, seat bindings & handoffs."""
-        return serialize_multiplayer_status(self)
+        return serialize_multiplayer_status(
+            self,
+            is_gm_view=is_gm_view,
+            viewer_room_id=viewer_room_id,
+            viewer_seat_id=viewer_seat_id,
+        )
 
     def bind_seat_entity(
         self,
@@ -2519,6 +2616,8 @@ class SessionRuntime:
         handouts = self.handout_store.list_handouts_for_seat(
             seat_id=seat.seat_id,
             is_gm=is_gm_view,
+            languages=self.languages,
+            reader_profile=seat_lang_profile,
         )
         journals = self.handout_store.list_journal_entries(
             seat_id=seat.seat_id,
@@ -2615,7 +2714,7 @@ class SessionRuntime:
                         "stage_id": stage.stage_id,
                         "title": stage.title,
                         "objective": stage.objective,
-                        "hint": stage.hint,
+                        "hint": "",
                         "completion_narrative": stage.completion_narrative if is_done else "",
                     }
                 )
@@ -2688,6 +2787,55 @@ class SessionRuntime:
             "pending_abandonments": phase4_sections["pending_abandonments"],
         }
 
+        if is_gm_view:
+            current_room_payload: dict[str, object] = cur_room.model_dump(mode="json")
+        else:
+            current_room_payload = {
+                "room_id": cur_room.room_id,
+                "name": cur_room.name,
+                "description": cur_room.description,
+                "floor_index": cur_room.floor_index,
+                "exits": dict(cur_room.exits),
+                "ambient_entry_text": cur_room.ambient_entry_text,
+                "exposure_type": cur_room.exposure_type,
+                "z_stratum": cur_room.z_stratum,
+                "props": [
+                    {
+                        "prop_id": p.prop_id,
+                        "name": p.name,
+                        "aliases": list(p.aliases),
+                        "short_description": p.short_description,
+                        "examine_text": p.examine_text,
+                    }
+                    for p in cur_room.props
+                ],
+            }
+
+        pending_reaction_obj = self.engine.state.pending_reaction
+        if spectator_buffering:
+            pending_reaction_payload: dict[str, object] | None = None
+        elif pending_reaction_obj is None:
+            pending_reaction_payload = None
+        elif is_gm_view:
+            pending_reaction_payload = pending_reaction_obj.model_dump(mode="json")
+        else:
+            seat_eids = set(seat.controlled_entity_ids) | {focus_eid}
+            is_involved = (
+                pending_reaction_obj.target_id in seat_eids
+                or pending_reaction_obj.actor_id in seat_eids
+            )
+            pending_reaction_payload = (
+                pending_reaction_obj.model_dump(mode="json") if is_involved else None
+            )
+
+        seat_pref = self._seat_safety_prefs.get(seat.seat_id)
+        seat_lines = [
+            e.label for e in (seat_pref.entries if seat_pref else ()) if e.boundary == "line"
+        ]
+        seat_veils = [
+            e.label for e in (seat_pref.entries if seat_pref else ()) if e.boundary == "veil"
+        ]
+
         return {
             "campaign": {
                 **self.engine.campaign.model_dump(mode="json"),
@@ -2705,7 +2853,7 @@ class SessionRuntime:
             },
             "mud": {
                 "logs": [entry.model_dump(mode="json") for entry in chronicle_logs],
-                "current_room": cur_room.model_dump(mode="json"),
+                "current_room": current_room_payload,
                 "custom_commands": [
                     c.model_dump(mode="json") for c in self.command_registry.commands.values()
                 ],
@@ -2722,11 +2870,7 @@ class SessionRuntime:
                 ],
                 "last_ambient_cue": self.last_ambient_cue,
                 "interactive_reactions_enabled": self.engine.interactive_reactions_enabled,
-                "pending_reaction": (
-                    self.engine.state.pending_reaction.model_dump(mode="json")
-                    if self.engine.state.pending_reaction is not None
-                    else None
-                ),
+                "pending_reaction": pending_reaction_payload,
                 "manual_roll_mode": self.engine.manual_roll_mode,
                 "pending_manual_roll": (
                     dict(self.engine.pending_manual_action)
@@ -2746,7 +2890,11 @@ class SessionRuntime:
             },
             "vtt": {
                 "scene_map": vtt_scene_map,
-                "fow_states": fow_grid,
+                "fow_states": (
+                    []
+                    if (not is_gm_view and (spectator_buffering or spectator_delayed_view is None))
+                    else fow_grid
+                ),
                 "annotations": [a.model_dump(mode="json") for a in filtered_annotations],
                 "aoe_preview": self._aoe_results,
                 "flow_state": self.engine.state.flow.model_dump(mode="json"),
@@ -2814,6 +2962,8 @@ class SessionRuntime:
                 "merged_seat_count": self.safety_contract.merged_seat_count,
                 "lines": [entry.label for entry in self.safety_contract.lines],
                 "veils": [entry.label for entry in self.safety_contract.veils],
+                "seat_lines": seat_lines,
+                "seat_veils": seat_veils,
                 "active_xcard_pause": self.active_xcard_pause,
                 "accessibility": self.accessibility.model_dump(mode="json"),
             },
@@ -2837,7 +2987,12 @@ class SessionRuntime:
                 },
             },
             "multiplayer": {
-                **serialize_multiplayer_status(self),
+                **serialize_multiplayer_status(
+                    self,
+                    is_gm_view=is_gm_view,
+                    viewer_room_id=cur_room_id,
+                    viewer_seat_id=seat.seat_id,
+                ),
                 "seat_entity_id": focus_eid,
                 "spectator_buffering": spectator_buffering,
                 "spectator_delay_seconds": (
@@ -2884,7 +3039,16 @@ class SessionRuntime:
             "filtered_seat_view": (
                 spectator_delayed_view.model_dump(mode="json")
                 if spectator_delayed_view is not None
-                else filtered_view.model_dump(mode="json")
+                else (
+                    {
+                        "seat_id": seat.seat_id,
+                        "buffering": True,
+                        "entities": [],
+                        "annotations": [],
+                    }
+                    if spectator_buffering
+                    else filtered_view.model_dump(mode="json")
+                )
             ),
         }
 
@@ -2897,6 +3061,12 @@ class SessionRuntime:
         is_gm_view: bool,
     ) -> dict[str, object]:
         """Execute a 2.5D VTT spatial action delegating directly to app.vtt.spatial_engine."""
+        if (
+            self.active_xcard_pause is not None
+            and bool(self.active_xcard_pause.get("paused"))
+            and not is_gm_view
+        ):
+            raise PermissionError("VTT actions are paused while an X-Card safety pause is active.")
         cur_room_id = self.engine.entity_rooms.get(
             self.engine.active_entity_id,
             self.engine.adventure.start_room_id,
@@ -3891,12 +4061,15 @@ class SessionRuntime:
     ) -> dict[str, object]:
         """Manage handouts, journals, Lore Codex discovery & SQLite Chronicle search/export."""
         if action == "list":
+            reader_prof = self._reader_language_profile(seat_id)
             return {
                 "handouts": [
                     h.model_dump(mode="json")
                     for h in self.handout_store.list_handouts_for_seat(
                         seat_id=seat_id,
                         is_gm=is_gm_view,
+                        languages=self.languages,
+                        reader_profile=reader_prof,
                     )
                 ],
                 "journals": [
@@ -3916,6 +4089,10 @@ class SessionRuntime:
             }
 
         if action == "create_handout":
+            if not is_gm_view:
+                raise PermissionError(
+                    "Handout action 'create_handout' requires Host/GM permission."
+                )
             hid = str(params.get("handout_id", f"ho_{len(params) + 1}"))
             body_val = (
                 params["markdown_body"] if "markdown_body" in params else params.get("body", "")
@@ -3931,7 +4108,14 @@ class SessionRuntime:
             raw_b64 = params.get("media_base64")
             if isinstance(raw_b64, str) and raw_b64.strip():
                 raw_bytes = base64.b64decode(raw_b64.strip())
-                media_sha = self.event_store.store_media_bytes(raw_bytes)
+                media_filename = str(
+                    params.get("filename") or params.get("media_filename") or f"{hid}.bin"
+                )
+                media_sha, sniffed_mime = self.handout_store.import_handout_media(
+                    raw_bytes,
+                    media_filename,
+                )
+                media_mime = sniffed_mime
             raw_allowed = params.get("allowed_seat_ids", ())
             allowed_seats = (
                 tuple(str(s) for s in raw_allowed)
@@ -3944,6 +4128,7 @@ class SessionRuntime:
                     title=str(params.get("title", hid)),
                     kind=cast(HandoutKind, str(params.get("kind", "document"))),
                     markdown_body=str(body_val),
+                    gm_notes=str(params.get("gm_notes") or ""),
                     media_sha256=media_sha,
                     media_mime=media_mime,
                     language_id=str(lang_raw) if lang_raw else None,
@@ -3970,6 +4155,10 @@ class SessionRuntime:
             }
 
         if action == "reveal_handout":
+            if not is_gm_view:
+                raise PermissionError(
+                    "Handout action 'reveal_handout' requires Host/GM permission."
+                )
             updated_ho, _ev = self.handout_store.set_visibility(
                 str(params["handout_id"]),
                 "all_party",
@@ -4015,7 +4204,10 @@ class SessionRuntime:
                 (
                     h
                     for h in self.handout_store.list_handouts_for_seat(
-                        seat_id=seat_id, is_gm=is_gm_view
+                        seat_id=seat_id,
+                        is_gm=is_gm_view,
+                        languages=self.languages,
+                        reader_profile=self._reader_language_profile(seat_id),
                     )
                     if h.handout_id == hid
                 ),
@@ -4025,7 +4217,12 @@ class SessionRuntime:
                 raise PermissionError(f"Handout '{hid}' is not visible to seat '{seat_id}'.")
             if not visible_ho.media_sha256:
                 return {"handout_id": hid, "media_mime": "", "media_base64": ""}
-            raw_bytes = self.event_store.read_media_bytes(visible_ho.media_sha256)
+            try:
+                raw_bytes = self.handout_store.read_handout_media_bytes(
+                    hid, seat_id=seat_id, is_gm=is_gm_view
+                )
+            except FileNotFoundError:
+                raw_bytes = self.event_store.read_media_bytes(visible_ho.media_sha256)
             return {
                 "handout_id": hid,
                 "media_mime": visible_ho.media_mime,
@@ -4043,6 +4240,10 @@ class SessionRuntime:
             }
             tier_raw = str(params.get("tier") or params.get("visibility") or "shared_party")
             tier: JournalTier = tier_map.get(tier_raw, "shared_party")
+            if tier == "gm_only" and not is_gm_view:
+                raise PermissionError(
+                    "Creating a 'gm_only' journal entry requires Host/GM permission."
+                )
             j_body = (
                 params["markdown_body"] if "markdown_body" in params else params.get("body", "")
             )
@@ -4056,6 +4257,8 @@ class SessionRuntime:
             return {"journal": entry.model_dump(mode="json")}
 
         if action == "reveal_codex":
+            if not is_gm_view:
+                raise PermissionError("Handout action 'reveal_codex' requires Host/GM permission.")
             updated = self.handout_store.unlock_bestiary_traits(
                 str(params["entry_id"]),
                 (),
@@ -4305,22 +4508,14 @@ class SessionRuntime:
             )
             world_now = self.world_overlay.materialize_world()
             chron = evaluate_chronology(world_now, self.engine.state.elapsed_world_seconds)
+            world_pools = build_ambient_world_pools(self, world_now, cur_room_id)
             tick_res = self.ambient_ticker.tick(
                 AmbientTickContext(
                     room=world_now.nodes[cur_room_id],
                     chronology=chron,
                     seconds_since_user_typing=10.0,
                 ),
-                world_pools={
-                    "room_micro": (
-                        AmbientEntrySpec(
-                            entry_id=f"amb_{cur_room_id}",
-                            pool="room_micro",
-                            text=self.engine.rooms[cur_room_id].ambient_entry_text
-                            or f"Air shifts quietly through {self.engine.rooms[cur_room_id].name}.",
-                        ),
-                    )
-                },
+                world_pools=world_pools,
             )
             return tick_res.model_dump(mode="json")
 
@@ -4345,7 +4540,7 @@ class SessionRuntime:
         seat_role: SeatRole,
     ) -> dict[str, object]:
         """Execute Visual Ruleset, Command, CoW World & Ingestion Studio operations."""
-        if seat_role not in {"host", "gm", "co_gm"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError("Studio mutations require Host/GM/Co-GM permission.")
 
         if action == "register_custom_command":
@@ -5107,7 +5302,10 @@ class SessionRuntime:
                 else "pause_and_rewrite"
             )
             rewind_beats = max(1, _int_val(params.get("rewind_beats"), 1))
-            if mode == "rewind_beat":
+            do_rewind = (
+                mode in {"rewind_beat", "pause_and_rewrite"} and len(self.engine.event_log) > 0
+            )
+            if do_rewind:
                 self.sync_event_store()
             rec = self.safety_pipeline.trigger_xcard(
                 mode=mode,
@@ -5116,8 +5314,8 @@ class SessionRuntime:
                 excluded_topic=str(params["excluded_topic"])
                 if params.get("excluded_topic")
                 else None,
-                event_store=self.event_store if mode == "rewind_beat" else None,
-                ruleset=self.engine.ruleset if mode == "rewind_beat" else None,
+                event_store=self.event_store if do_rewind else None,
+                ruleset=self.engine.ruleset if do_rewind else None,
                 rewind_beats=rewind_beats,
             )
             if rec.rewound_to_seq is not None:
@@ -5130,16 +5328,40 @@ class SessionRuntime:
                 self._sync_room_maps_with_engine()
                 sync_split_party_rooms(self)
             self.safety_contract = self.safety_pipeline.contract
+            scrubbed_state, substituted = scrub_scene_entities_for_lines(
+                self.engine.state,
+                self.safety_contract,
+            )
+            if substituted:
+                for sub_eid in substituted:
+                    scrubbed_ent = scrubbed_state.entities.get(sub_eid)
+                    if scrubbed_ent is not None:
+                        self.engine._apply_new_event(
+                            VmEvent(
+                                event_id=self.engine._next_event_id(),
+                                event_type="ENTITY_SPAWNED",
+                                actor_id="system",
+                                payload={"entity": scrubbed_ent.model_dump(mode="json")},
+                            )
+                        )
+                self.sync_event_store()
             self._media_spec_records.clear()
+            if mode == "fast_forward_veil":
+                return {
+                    **rec.model_dump(mode="json"),
+                    "paused": False,
+                    "substituted_entities": list(substituted),
+                }
             self.last_audio_cue = self.audio_director.dramatic_cut_to_silence()
             self.active_xcard_pause = {
                 **rec.model_dump(mode="json"),
                 "paused": True,
+                "substituted_entities": list(substituted),
             }
             return dict(self.active_xcard_pause)
 
         if action == "resolve_xcard":
-            if seat_role not in {"host", "gm", "co_gm"} and seat_id != "seat_host":
+            if seat_role not in {"host", "gm", "co_gm", "host_player"} and seat_id != "seat_host":
                 raise PermissionError("Resolving an X-Card pause requires Host/GM permission.")
             if bool(params.get("rewind", False)):
                 self.sync_event_store()

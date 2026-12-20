@@ -16,7 +16,8 @@ export function XCardPauseModal({
   const pause = safety?.active_xcard_pause;
   if (!pause?.paused) return null;
 
-  const isGm = seatRole === "host" || seatRole === "gm" || seatRole === "co_gm";
+  const isGm =
+    seatRole === "host" || seatRole === "gm" || seatRole === "co_gm" || seatRole === "host_player";
 
   async function resolvePause(rewind: boolean) {
     if (!onSafetyAction) return;

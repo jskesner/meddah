@@ -985,15 +985,45 @@ class RulesetStudioService:
 
         next_state = report.migrated_state
         raw_defaults = params.get("default_overrides")
+        clean_overrides: dict[str, int | float | bool | str] = {}
         if isinstance(raw_defaults, Mapping) and raw_defaults:
-            updated_entities = {}
-            for eid, ent in next_state.entities.items():
-                props = dict(ent.base_properties)
-                for k, v in raw_defaults.items():
-                    if str(k) in new_rs.properties and isinstance(v, (int, float, bool, str)):
-                        props[str(k)] = v
-                updated_entities[eid] = ent.model_copy(update={"base_properties": props})
-            next_state = next_state.model_copy(update={"entities": updated_entities})
+            for k, v in raw_defaults.items():
+                if str(k) in new_rs.properties and isinstance(v, (int, float, bool, str)):
+                    clean_overrides[str(k)] = v
+        prop_defaults: dict[str, int | float | bool | str] = {
+            pid: prop.default_value
+            for pid, prop in new_rs.properties.items()
+            if prop.formula is None and isinstance(prop.default_value, (int, float, bool, str))
+        }
+        pool_defaults: dict[str, int] = {
+            pid: (
+                pool.default_current
+                if isinstance(pool.default_current, int)
+                and not isinstance(pool.default_current, bool)
+                else 0
+            )
+            for pid, pool in new_rs.resource_pools.items()
+        }
+        ent_prop_updates: dict[str, dict[str, int | float | bool | str]] = {}
+        ent_pool_updates: dict[str, dict[str, int]] = {}
+        for eid, mig_ent in next_state.entities.items():
+            orig_ent = rt.engine.state.entities.get(eid)
+            p_diff: dict[str, int | float | bool | str] = {}
+            pool_diff: dict[str, int] = {}
+            for k, v in mig_ent.base_properties.items():
+                if (orig_ent is None or orig_ent.base_properties.get(k) != v) and isinstance(
+                    v, (int, float, bool, str)
+                ):
+                    p_diff[k] = v
+            for k, v in clean_overrides.items():
+                p_diff[k] = v
+            for k, v in mig_ent.pools.items():
+                if orig_ent is None or orig_ent.pools.get(k) != v:
+                    pool_diff[k] = v
+            if p_diff:
+                ent_prop_updates[eid] = p_diff
+            if pool_diff:
+                ent_pool_updates[eid] = pool_diff
 
         mig_evt = VmEvent(
             event_id=f"evt_mig_{len(rt.engine.event_log) + 1:06d}",
@@ -1003,9 +1033,14 @@ class RulesetStudioService:
                 "package_id": new_rs.manifest.package_id,
                 "old_hash": old_hash,
                 "new_hash": new_rs.content_hash(),
+                "property_defaults": prop_defaults,
+                "pool_defaults": pool_defaults,
+                "default_overrides": clean_overrides,
+                "entity_property_updates": ent_prop_updates,
+                "entity_pool_updates": ent_pool_updates,
             },
         )
-        next_state = apply_event(new_rs, next_state, mig_evt)
+        next_state = apply_event(new_rs, rt.engine.state, mig_evt)
         rt.engine.ruleset = new_rs
         rt.engine.state = next_state
         rt.engine.event_log.append(mig_evt)

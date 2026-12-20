@@ -32,8 +32,8 @@ export function SafetyContractDrawer({
     romance_intimacy: Number(initialRating.romance_intimacy ?? 1),
     bleak_themes: Number(initialRating.bleak_themes ?? 1),
   });
-  const [linesInput, setLinesInput] = useState<string>((safety?.lines ?? []).join(", "));
-  const [veilsInput, setVeilsInput] = useState<string>((safety?.veils ?? []).join(", "));
+  const [linesInput, setLinesInput] = useState<string>((safety?.seat_lines ?? []).join(", "));
+  const [veilsInput, setVeilsInput] = useState<string>((safety?.seat_veils ?? []).join(", "));
   const [xcardMode, setXcardMode] = useState<string>("pause_and_rewrite");
   const [xcardTopic, setXcardTopic] = useState<string>("");
   const [statusMessage, setStatusMessage] = useState<string>("");
@@ -60,8 +60,8 @@ export function SafetyContractDrawer({
       romance_intimacy: Number(r.romance_intimacy ?? 1),
       bleak_themes: Number(r.bleak_themes ?? 1),
     });
-    if (safety.lines) setLinesInput(safety.lines.join(", "));
-    if (safety.veils) setVeilsInput(safety.veils.join(", "));
+    if (Array.isArray(safety.seat_lines)) setLinesInput(safety.seat_lines.join(", "));
+    if (Array.isArray(safety.seat_veils)) setVeilsInput(safety.seat_veils.join(", "));
   }, [safety]);
 
   if (!open) return null;
@@ -252,6 +252,21 @@ export function SafetyContractDrawer({
           <span className="status-pill">Active Lines: {safety?.lines?.length ?? safety?.line_count ?? 0}</span>
           <span className="status-pill">Active Veils: {safety?.veils?.length ?? safety?.veil_count ?? 0}</span>
         </div>
+
+        {((safety?.lines?.length ?? 0) > 0 || (safety?.veils?.length ?? 0) > 0) && (
+          <div className="vtt-badge-row" aria-label="Merged Anonymous Table Boundaries">
+            {(safety?.lines ?? []).map((line) => (
+              <span key={`tbl_line_${line}`} className="status-pill">
+                Table Line: {line}
+              </span>
+            ))}
+            {(safety?.veils ?? []).map((veil) => (
+              <span key={`tbl_veil_${veil}`} className="status-pill">
+                Table Veil: {veil}
+              </span>
+            ))}
+          </div>
+        )}
 
         <hr />
         <h3>Instant Anonymous X-Card</h3>

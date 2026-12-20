@@ -662,6 +662,8 @@ export interface SessionSnapshot {
     merged_seat_count?: number;
     lines?: string[];
     veils?: string[];
+    seat_lines?: string[];
+    seat_veils?: string[];
     active_xcard_pause?: {
       xcard_id: string;
       mode: string;

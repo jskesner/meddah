@@ -35,6 +35,7 @@ from app.world_gen import (
     WorldNode,
     WorldOverlayEngine,
     WorldScale,
+    WorldTemplate,
     advance_campaign_chronology,
     advance_faction_clocks_for_elapsed_time,
     evaluate_chronology,
@@ -347,10 +348,16 @@ def _append_chronicle_note(rt: SessionRuntime, text: str) -> None:
         rt.engine.active_entity_id,
         rt.engine.adventure.start_room_id,
     )
+    active_sid = (
+        rt.active_session_record.session_id if rt.active_session_record is not None else "default"
+    )
+    active_bid = rt.event_store.get_pins().active_branch_id
     rt.chronicle_store.append_log(
         ChronicleLogEntry(
             log_id=f"log_{rt._log_counter:06d}_{rt.engine.state.event_seq}",
             campaign_id=rt.engine.campaign.campaign_id,
+            session_id=active_sid,
+            branch_id=active_bid,
             event_seq=rt.engine.state.event_seq,
             channel="ooc_system",
             speaker_name="World",
@@ -626,6 +633,48 @@ def apply_world_room_transition(
     return notes
 
 
+def build_ambient_world_pools(
+    rt: SessionRuntime,
+    world_now: WorldTemplate,
+    room_id: str,
+) -> dict[str, tuple[AmbientEntrySpec, ...]]:
+    """Build AmbientTickerEngine world_pools keyed by room.node_id and '__global__'."""
+    pools: dict[str, list[AmbientEntrySpec]] = {
+        k: list(v) for k, v in world_now.ambient_pools.items()
+    }
+    node = world_now.nodes.get(room_id)
+    room = rt.engine.rooms.get(room_id)
+    room_bucket = pools.setdefault(room_id, [])
+    if room is not None and room.ambient_entry_text:
+        room_bucket.append(
+            AmbientEntrySpec(
+                entry_id=f"amb_{room_id}_entry",
+                pool="room_micro",
+                text=room.ambient_entry_text,
+            )
+        )
+    if room is not None:
+        for idx, cue in enumerate(room.ambient_cues):
+            if cue.strip():
+                room_bucket.append(
+                    AmbientEntrySpec(
+                        entry_id=f"amb_{room_id}_cue_{idx}",
+                        pool="room_micro",
+                        text=cue.strip(),
+                    )
+                )
+    if not room_bucket and node is not None:
+        room_bucket.append(
+            AmbientEntrySpec(
+                entry_id=f"amb_{room_id}",
+                pool="room_micro",
+                text=f"Quiet ambient motion stirs across {node.name}.",
+            )
+        )
+    pools.setdefault("__global__", [])
+    return {k: tuple(v) for k, v in pools.items()}
+
+
 def maybe_tick_ambient_on_turn(rt: SessionRuntime, room_id: str) -> None:
     """Run non-blocking AmbientTickerEngine check after a completed turn."""
     world_now = rt.world_overlay.materialize_world()
@@ -633,25 +682,14 @@ def maybe_tick_ambient_on_turn(rt: SessionRuntime, room_id: str) -> None:
     if node is None:
         return
     chron = evaluate_chronology(world_now, rt.engine.state.elapsed_world_seconds)
-    room = rt.engine.rooms.get(room_id)
-    pool_text = (
-        room.ambient_entry_text if room is not None else ""
-    ) or f"Quiet ambient motion stirs across {node.name}."
+    world_pools = build_ambient_world_pools(rt, world_now, room_id)
     tick_res = rt.ambient_ticker.tick(
         AmbientTickContext(
             room=node,
             chronology=chron,
             seconds_since_user_typing=10.0,
         ),
-        world_pools={
-            "room_micro": (
-                AmbientEntrySpec(
-                    entry_id=f"amb_{room_id}",
-                    pool="room_micro",
-                    text=pool_text,
-                ),
-            )
-        },
+        world_pools=world_pools,
     )
     if tick_res.emitted and tick_res.rendered_text:
         rt.last_ambient_cue = tick_res.rendered_text
