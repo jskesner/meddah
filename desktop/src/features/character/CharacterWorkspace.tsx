@@ -42,6 +42,8 @@ export function CharacterWorkspace({
   const showLoot = isModActive("loot");
   const showAdvancement = isModActive("advancement_studio");
   const showBuilder = isModActive("character_builder");
+  const showForms = isModActive("polymorph_and_forms") && (!liveCharacter || liveCharacter.available_forms.length > 0);
+  const showDisguise = isModActive("covert_ops");
   const visibleSubTabs = SHEET_SUB_TABS.filter((t) => t.id !== "inventory" || showLoot);
   const isGm = seatRole === "host" || seatRole === "gm" || seatRole === "co_gm";
   const isSpectator = seatRole === "spectator";
@@ -177,12 +179,27 @@ export function CharacterWorkspace({
                 : "action_feat";
         const activeSet = new Set(liveCharacter.active_stances ?? []);
         const sustainedSet = new Set(liveCharacter.sustained_capabilities ?? []);
+        const rawCosts = (c as { resource_costs?: unknown }).resource_costs;
+        const firstCost = Array.isArray(rawCosts)
+          ? (rawCosts[0] as { pool_id?: string; amount?: number } | undefined)
+          : undefined;
+        const usesPoolId = firstCost?.pool_id;
+        const liveUsesRem =
+          usesPoolId && typeof liveCharacter.pools[usesPoolId] === "number"
+            ? liveCharacter.pools[usesPoolId]
+            : undefined;
+        const liveUsesMax =
+          usesPoolId && typeof liveCharacter.pool_maxes[usesPoolId] === "number"
+            ? liveCharacter.pool_maxes[usesPoolId]
+            : liveUsesRem;
         return {
           id: c.action_id,
           name: c.label || c.name || c.action_id,
           category: cat,
           actionCost: "1 Action",
           resourceCost: c.unlocked === false ? `Locked: ${c.lock_reason ?? "locked"}` : "VM",
+          usesRemaining: liveUsesRem,
+          usesMax: liveUsesMax,
           formulaNote: c.description || c.action_id,
           command: c.action_id,
           active: activeSet.has(c.action_id),
@@ -214,14 +231,24 @@ export function CharacterWorkspace({
               ? ("cloak_accessories" as const)
               : null;
           const rawProv = String(raw.provenance_state ?? "starter");
-          const mappedProv: "starter" | "looted" | "crafted" | "stolen" =
+          const mappedProv:
+            | "starter"
+            | "looted"
+            | "crafted"
+            | "stolen"
+            | "planted"
+            | "contraband" =
             rawProv === "looted"
               ? "looted"
               : rawProv === "crafted"
                 ? "crafted"
                 : rawProv === "stolen"
                   ? "stolen"
-                  : "starter";
+                  : rawProv === "planted"
+                    ? "planted"
+                    : rawProv === "contraband"
+                      ? "contraband"
+                      : "starter";
           return {
             itemId,
             name: String(raw.name ?? itemId),
@@ -268,6 +295,11 @@ export function CharacterWorkspace({
         archetype: liveArchetype,
         faction: liveFaction,
         level: liveLevel,
+        xp:
+          typeof (liveCharacter.advancement as unknown as { xp?: unknown } | null | undefined)
+            ?.xp === "number"
+            ? Number((liveCharacter.advancement as unknown as { xp: number }).xp)
+            : prev.xp,
         baseDefense: liveDefense,
         disablePlayerFacingRolls: liveCharacter.disable_player_facing_rolls,
         reactionAvailable: liveCharacter.reaction_available,
@@ -578,57 +610,61 @@ export function CharacterWorkspace({
 
       {/* Form Switcher Pill + Disguise Wardrobe Preset Switcher */}
       <div className="vtt-controls-row">
-        <div role="group" aria-label="Form Switcher Pill" className="vtt-toolbar-group">
-          {sheet.forms.map((form) => (
-            <button
-              key={form.formId}
-              type="button"
-              className="btn btn-secondary"
-              aria-pressed={sheet.activeFormId === form.formId}
-              onClick={() => {
-                setSheet((prev) => ({ ...prev, activeFormId: form.formId }));
-                announce(`Transformed into ${form.label}`);
+        {showForms && (
+          <div role="group" aria-label="Form Switcher Pill" className="vtt-toolbar-group">
+            {sheet.forms.map((form) => (
+              <button
+                key={form.formId}
+                type="button"
+                className="btn btn-secondary"
+                aria-pressed={sheet.activeFormId === form.formId}
+                onClick={() => {
+                  setSheet((prev) => ({ ...prev, activeFormId: form.formId }));
+                  announce(`Transformed into ${form.label}`);
+                  if (onSheetAction) {
+                    void onSheetAction(
+                      form.formId === "base" ? "revert_form" : "shift_form",
+                      { form_id: form.formId },
+                    );
+                  }
+                }}
+              >
+                {form.label}
+              </button>
+            ))}
+          </div>
+        )}
+
+        {showDisguise && (
+          <div className="control-inline">
+            <label htmlFor={disguiseSelectId}>Disguise Wardrobe</label>
+            <select
+              id={disguiseSelectId}
+              value={sheet.activeDisguiseId}
+              onChange={(e) => {
+                const presetId = e.target.value;
+                setSheet((prev) => ({ ...prev, activeDisguiseId: presetId }));
                 if (onSheetAction) {
-                  void onSheetAction(
-                    form.formId === "base" ? "revert_form" : "shift_form",
-                    { form_id: form.formId },
-                  );
+                  if (presetId === "none") {
+                    void onSheetAction("blow_disguise", {});
+                  } else {
+                    const chosen = sheet.disguises.find((d) => d.presetId === presetId);
+                    void onSheetAction("don_disguise", {
+                      preset_id: presetId,
+                      apparent_name: chosen?.perceivedName ?? presetId,
+                    });
+                  }
                 }
               }}
             >
-              {form.label}
-            </button>
-          ))}
-        </div>
-
-        <div className="control-inline">
-          <label htmlFor={disguiseSelectId}>Disguise Wardrobe</label>
-          <select
-            id={disguiseSelectId}
-            value={sheet.activeDisguiseId}
-            onChange={(e) => {
-              const presetId = e.target.value;
-              setSheet((prev) => ({ ...prev, activeDisguiseId: presetId }));
-              if (onSheetAction) {
-                if (presetId === "none") {
-                  void onSheetAction("blow_disguise", {});
-                } else {
-                  const chosen = sheet.disguises.find((d) => d.presetId === presetId);
-                  void onSheetAction("don_disguise", {
-                    preset_id: presetId,
-                    apparent_name: chosen?.perceivedName ?? presetId,
-                  });
-                }
-              }
-            }}
-          >
-            {sheet.disguises.map((preset) => (
-              <option key={preset.presetId} value={preset.presetId}>
-                {preset.label}
-              </option>
-            ))}
-          </select>
-        </div>
+              {sheet.disguises.map((preset) => (
+                <option key={preset.presetId} value={preset.presetId}>
+                  {preset.label}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
 
         <button
           type="button"
@@ -820,11 +856,26 @@ export function CharacterWorkspace({
             const presets = liveCharacter?.inventory?.outfit_presets
               ? Object.values(liveCharacter.inventory.outfit_presets)
               : [];
+            const rawInvMeta = liveCharacter?.inventory as
+              | { root_capacity?: { mode?: string }; body_locations?: string[] }
+              | undefined;
+            const capMode = rawInvMeta?.root_capacity?.mode;
+            const weightUnit =
+              capMode === "slot_count"
+                ? "slots"
+                : capMode === "bulk_points"
+                  ? "bulk"
+                  : "lb";
+            const bodyLocations = Array.isArray(rawInvMeta?.body_locations)
+              ? rawInvMeta.body_locations.map(String)
+              : [];
             return (
               <InventoryApparelPanel
                 inventory={sheet.inventory}
                 containers={sheet.containers}
                 outfitPresets={presets}
+                weightUnit={weightUnit}
+                bodyLocations={bodyLocations}
                 cosmeticTransmogEnabled={Boolean(
                   liveCharacter?.inventory?.cosmetic_transmog_enabled,
                 )}
@@ -1086,6 +1137,17 @@ export function CharacterWorkspace({
                   string,
                   unknown
                 >) ?? {}
+            : undefined
+        }
+        onRollPool={
+          onSheetAction
+            ? async (stepId, diceFormula, count, inOrder) =>
+                ((await onSheetAction("roll_creation_pool", {
+                  step_id: stepId,
+                  dice_formula: diceFormula,
+                  count,
+                  in_order: inOrder,
+                })) as { rolled_values?: number[]; in_order?: boolean }) ?? {}
             : undefined
         }
         onApplyBuild={handleApplyBuilder}

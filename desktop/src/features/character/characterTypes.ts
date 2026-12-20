@@ -16,15 +16,22 @@ export function normalizeApparelLayer(raw: string | null | undefined): ApparelLa
     case "outer_armor_coat":
     case "cloak_accessories":
       return raw;
+    case "base_undergarment":
     case "under_layer":
       return "underlayer";
+    case "inner_clothing":
+      return "base_clothing";
     case "mid_layer":
       return "mid_layer_vest";
+    case "protective_armor":
     case "outer_layer":
       return "outer_armor_coat";
+    case "outer_garment":
     case "cloak_mantle":
     case "accessory":
       return "cloak_accessories";
+    case "accessory_and_cosmetic":
+      return "skin_tattoo";
     default:
       return "outer_armor_coat";
   }
@@ -73,7 +80,7 @@ export interface InventoryItemNode {
   quantity: number;
   equippedLayer: ApparelLayerSlot | null;
   containerId: string | null;
-  provenance: "starter" | "looted" | "crafted" | "stolen";
+  provenance: "starter" | "looted" | "crafted" | "stolen" | "planted" | "contraband";
   tags: readonly string[];
 }
 

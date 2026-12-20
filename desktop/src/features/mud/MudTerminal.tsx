@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
 import { exportChronicle, filterMudEntries, parseHypertextSegments } from "./hypertextParser.ts";
 import type {
@@ -138,6 +138,13 @@ export function MudTerminal({
   const [oracleQueryInput, setOracleQueryInput] = useState("");
   const [directorFeedback, setDirectorFeedback] = useState("");
   const [serverHitsCount, setServerHitsCount] = useState<number | null>(null);
+  const [serverHits, setServerHits] = useState<Array<{
+    log_id?: string;
+    speaker?: string;
+    text?: string;
+    channel?: string;
+    timestamp?: string;
+  }> | null>(null);
   const [localSavedIds, setLocalSavedIds] = useState<Record<string, boolean>>({});
   const [history, setHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
@@ -203,7 +210,26 @@ export function MudTerminal({
     }
   }
 
-  const filtered = filterMudEntries(entries, channelFilter, searchQuery);
+  useEffect(() => {
+    function handleCycleChannel() {
+      if (activeChannels.length <= 1) return;
+      const idx = activeChannels.findIndex((ch) => ch.id === commsChannel);
+      const next = activeChannels[(idx + 1) % activeChannels.length];
+      setCommsChannel(next.id);
+      announce(`Switched channel to ${next.label}`);
+    }
+    window.addEventListener("meddah:cycle-mud-channel", handleCycleChannel);
+    return () => window.removeEventListener("meddah:cycle-mud-channel", handleCycleChannel);
+  }, [activeChannels, announce, commsChannel]);
+
+  const effectiveEntries = entries.map((entry) => ({
+    ...entry,
+    bookmarked:
+      entry.bookmarked ||
+      Boolean(localSavedIds[entry.id]) ||
+      Boolean(serverBookmarks?.some((b) => b.log_id === entry.id)),
+  }));
+  const filtered = filterMudEntries(effectiveEntries, channelFilter, searchQuery);
 
   function dispatchCommand(raw: string) {
     const trimmed = raw.trim();
@@ -235,11 +261,13 @@ export function MudTerminal({
           <label htmlFor={searchId}>Search Log</label>
           <input
             id={searchId}
+            data-mud-search="true"
             type="search"
             value={searchQuery}
             onChange={(e) => {
               setSearchQuery(e.target.value);
               setServerHitsCount(null);
+              setServerHits(null);
             }}
             placeholder="speaker, room, keyword..."
           />
@@ -251,10 +279,21 @@ export function MudTerminal({
                 try {
                   const res = (await onHandoutAction("search_chronicle", {
                     query: searchQuery.trim(),
-                  })) as { entries?: Array<Record<string, unknown>> };
-                  setServerHitsCount((res.entries ?? []).length);
+                  })) as {
+                    entries?: Array<{
+                      log_id?: string;
+                      speaker?: string;
+                      text?: string;
+                      channel?: string;
+                      timestamp?: string;
+                    }>;
+                  };
+                  const hitList = res.entries ?? [];
+                  setServerHitsCount(hitList.length);
+                  setServerHits(hitList);
                 } catch {
                   setServerHitsCount(null);
+                  setServerHits(null);
                 }
               }}
             >
@@ -302,7 +341,21 @@ export function MudTerminal({
           className="btn btn-secondary"
           onClick={async () => {
             if (chronicleFormat === "pdf") {
-              setChroniclePreview(exportChronicle(entries, "pdf", chronicleMode));
+              let previewContent: string | null = null;
+              if (onHandoutAction) {
+                try {
+                  const res = (await onHandoutAction("export_chronicle", {
+                    format: "pdf",
+                    style: chronicleMode === "full_transcript" ? "transcript" : "narrative",
+                  })) as { content?: string };
+                  if (typeof res.content === "string" && res.content.length > 0) {
+                    previewContent = res.content;
+                  }
+                } catch {
+                  // fallback cleanly to local chronicle formatter
+                }
+              }
+              setChroniclePreview(previewContent ?? exportChronicle(entries, "pdf", chronicleMode));
               if (window.meddahDesktop?.printToPDF) {
                 void window.meddahDesktop.printToPDF({ defaultFilename: "meddah-chronicle.pdf" });
               } else if (typeof window.print === "function") {
@@ -790,6 +843,38 @@ export function MudTerminal({
           </div>
         )}
 
+      {serverHits && serverHits.length > 0 && (
+        <div className="drawer-section" role="region" aria-label="Server Chronicle Hits">
+          <div className="timeskip-header">
+            <strong>Server FTS5 Results ({serverHits.length})</strong>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => {
+                setServerHits(null);
+                setServerHitsCount(null);
+              }}
+            >
+              Clear Results
+            </button>
+          </div>
+          <ul className="mud-stream" aria-label="Server Chronicle Search Results">
+            {serverHits.map((hit, idx) => (
+              <li key={hit.log_id ?? `fts-${idx}`} className="mud-log-row mud-entry-system">
+                <div className="mud-log-content">
+                  <span className="mud-meta">
+                    {hit.timestamp ? `[${hit.timestamp}] ` : ""}
+                    {hit.speaker ?? "Chronicle"}
+                    {hit.channel ? ` (${hit.channel})` : ""}:
+                  </span>{" "}
+                  <span>{hit.text ?? ""}</span>
+                </div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+
       <ul className="mud-stream" aria-label="MUD Log Stream">
         {filtered.map((entry) => {
           const segments = parseHypertextSegments(entry.text);
@@ -952,6 +1037,7 @@ export function MudTerminal({
           <label htmlFor={commsId}>Channel</label>
           <select
             id={commsId}
+            data-mud-channel-select="true"
             value={commsChannel}
             onChange={(e) => setCommsChannel(e.target.value as CommsChannelId)}
           >

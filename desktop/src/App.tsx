@@ -304,12 +304,13 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
     const found = moduleList.find((m) => m.module_id === modId);
     return !found || found.state === "active";
   };
+  const vttVisible = isModVisible("tactical_vtt");
 
   useEffect(() => {
-    if (activeTab === "vtt_stage" && !isModVisible("tactical_vtt")) {
+    if (activeTab === "vtt_stage" && !vttVisible) {
       setActiveTab("play_table");
     }
-  });
+  }, [activeTab, vttVisible]);
 
   function handleSubmitCommand(command: string, channel: CommsChannelId, language: string) {
     if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
@@ -448,6 +449,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
     ]);
   }
 
+  const submitCommandRef = useRef(handleSubmitCommand);
+  submitCommandRef.current = handleSubmitCommand;
+
   useEffect(() => {
     function handleGlobalKeyDown(e: KeyboardEvent) {
       const target = e.target as HTMLElement | null;
@@ -493,18 +497,45 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         if (matched.actionId === "open_search") {
           e.preventDefault();
           setActiveTab("play_table");
+          const immediateSearch = document.querySelector<HTMLInputElement>('[data-mud-search="true"]');
+          if (immediateSearch) {
+            immediateSearch.focus();
+          } else {
+            setTimeout(() => {
+              document.querySelector<HTMLInputElement>('[data-mud-search="true"]')?.focus();
+            }, 0);
+          }
+          return;
+        }
+        if (matched.actionId === "cycle_channel") {
+          e.preventDefault();
+          setActiveTab("play_table");
+          window.dispatchEvent(new CustomEvent("meddah:cycle-mud-channel"));
+          setTimeout(() => {
+            document.querySelector<HTMLSelectElement>('[data-mud-channel-select="true"]')?.focus();
+          }, 0);
           return;
         }
         if (matched.actionId === "focus_mud") {
           e.preventDefault();
           setActiveTab("play_table");
-          const cmdInput = document.querySelector<HTMLInputElement>('input[type="text"]');
-          cmdInput?.focus();
+          const cmdInput = document.querySelector<HTMLInputElement>(
+            'form.mud-command-bar input[type="text"]',
+          );
+          if (cmdInput) {
+            cmdInput.focus();
+          } else {
+            setTimeout(() => {
+              document
+                .querySelector<HTMLInputElement>('form.mud-command-bar input[type="text"]')
+                ?.focus();
+            }, 0);
+          }
           return;
         }
         if (matched.actionId === "hotbar_1" && hotbarSlots[0]) {
           e.preventDefault();
-          handleSubmitCommand(hotbarSlots[0].command, "say", "Common");
+          submitCommandRef.current(hotbarSlots[0].command, "say", "Common");
           return;
         }
       }
@@ -514,7 +545,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         const slot = hotbarSlots.find((s) => s.slotNumber === Number(numMatch[0]));
         if (slot) {
           e.preventDefault();
-          handleSubmitCommand(slot.command, "say", "Common");
+          submitCommandRef.current(slot.command, "say", "Common");
         }
         return;
       }
@@ -524,14 +555,14 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         const slot = hotbarSlots.find((s) => s.slotNumber === Number(fnMatch[1]));
         if (slot) {
           e.preventDefault();
-          handleSubmitCommand(slot.command, "say", "Common");
+          submitCommandRef.current(slot.command, "say", "Common");
         }
       }
     }
 
     window.addEventListener("keydown", handleGlobalKeyDown);
     return () => window.removeEventListener("keydown", handleGlobalKeyDown);
-  });
+  }, [hotbarSlots, isConnectedNonGm, keybindings, session.callSafetyAction, session.connectionState]);
 
   function handlePinCapabilityToHotbar(cap: CapabilityEntry) {
     setHotbarSlots((prev) => {
@@ -1072,8 +1103,28 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       <CampaignSetupWizard
         open={wizardOpen}
         availableRulesets={session.rulesets}
+        worldStarters={[
+          { id: "blank_sandbox", label: "Blank Sandbox" },
+          ...session.rulesets
+            .filter((r) => r.package_id !== "blank_sandbox")
+            .map((r) => ({ id: r.package_id, label: `${r.name} Sandbox` })),
+        ]}
         gpuInfo={session.gpuInfo}
         onRunGpuCheck={session.connectionState === "connected" ? session.runGpuCheck : undefined}
+        onTestProvider={async (tier) => {
+          if (session.connectionState !== "connected") {
+            return `Offline preview: ${tier} will be verified once connected to a Meddah server.`;
+          }
+          const check = (await session.callRpc<{
+            allocation_plan?: { hardware_tier?: string };
+          }>("system.gpu_check")) as { allocation_plan?: { hardware_tier?: string } };
+          const activeProvider = session.health?.ai_provider ?? "none";
+          return `Server ready (${activeProvider}) · detected ${check.allocation_plan?.hardware_tier ?? tier}.`;
+        }}
+        onOpenCharacterBuilder={() => {
+          setWizardOpen(false);
+          setActiveTab("character_sheet");
+        }}
         hasSidecarBridge={session.hasSidecarBridge}
         isConnected={session.connectionState === "connected"}
         onComplete={handleOnboardingComplete}

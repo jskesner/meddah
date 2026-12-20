@@ -2,7 +2,7 @@ import React, { useEffect, useId, useMemo, useRef, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
 import type { SeatRoleId, SessionSnapshot } from "../../services/types.ts";
 import type { TimeOfDaySlot } from "../../themes/types.ts";
-import { PixiCanvasOverlay } from "./PixiCanvasOverlay.tsx";
+import { PixiCanvasOverlay, VTT_CELL_PX } from "./PixiCanvasOverlay.tsx";
 import { TurnOrderStrip } from "./TurnOrderStrip.tsx";
 import {
   calibrateScaleFromCaliper,
@@ -977,6 +977,34 @@ export function TacticalVttStage({
           <button
             type="button"
             className="btn btn-secondary"
+            onClick={() => setPanX((p) => p + VTT_CELL_PX)}
+          >
+            Pan Left
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setPanX((p) => p - VTT_CELL_PX)}
+          >
+            Pan Right
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setPanY((p) => p + VTT_CELL_PX)}
+          >
+            Pan Up
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setPanY((p) => p - VTT_CELL_PX)}
+          >
+            Pan Down
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
             onClick={() => {
               setZoom(1);
               setPanX(0);
@@ -1441,45 +1469,63 @@ export function TacticalVttStage({
         data-lut-slot={lutClamped ? "neutral_clamped" : timeOfDay}
         data-lut-clamped={lutClamped ? "true" : "false"}
       >
-        <PixiCanvasOverlay
-          scene={scene}
-          fogStates={fogInfo.gridStates}
-          affectedCells={aoeEval.affectedCells}
-          stencil={activeStencil}
-          strokes={strokes}
-          pathCells={pathCells}
-          rulerLine={
-            pathCells.length >= 2
-              ? {
-                  x1: pathCells[0].x,
-                  y1: pathCells[0].y,
-                  x2: pathCells[pathCells.length - 1].x,
-                  y2: pathCells[pathCells.length - 1].y,
-                }
-              : null
-          }
-          zoom={zoom}
-          panX={panX}
-          panY={panY}
-          lutTintColor={lutTintColor}
-          highContrast={highContrast}
-          activeFloorId={scene.activeFloorId}
-        />
         <div
-          className="vtt-lut-overlay"
-          aria-hidden="true"
-          style={{ backgroundColor: lutClamped ? "transparent" : lutTintColor }}
-        />
-
-        <div
-          id={gridId}
-          role="grid"
-          aria-label="2.5D Tactical Map Grid"
-          className="vtt-grid"
-          onKeyDown={handleGridKeyDown}
+          className="vtt-stage-transform"
+          style={{
+            position: "relative",
+            width: `${scene.scale.widthCells * VTT_CELL_PX}px`,
+            height: `${scene.scale.heightCells * VTT_CELL_PX}px`,
+            transform: `translate(${panX}px, ${panY}px) scale(${zoom})`,
+            transformOrigin: "top left",
+          }}
         >
-          {Array.from({ length: scene.scale.heightCells }, (_, cy) => (
-            <div key={cy} role="row" className="vtt-row">
+          <PixiCanvasOverlay
+            scene={scene}
+            fogStates={fogInfo.gridStates}
+            affectedCells={aoeEval.affectedCells}
+            stencil={activeStencil}
+            strokes={strokes}
+            pathCells={pathCells}
+            rulerLine={
+              pathCells.length >= 2
+                ? {
+                    x1: pathCells[0].x,
+                    y1: pathCells[0].y,
+                    x2: pathCells[pathCells.length - 1].x,
+                    y2: pathCells[pathCells.length - 1].y,
+                  }
+                : null
+            }
+            zoom={1}
+            panX={0}
+            panY={0}
+            lutTintColor={lutClamped ? "transparent" : lutTintColor}
+            highContrast={highContrast}
+            activeFloorId={scene.activeFloorId}
+            isGmView={perspective === "gm"}
+          />
+
+          <div
+            id={gridId}
+            role="grid"
+            aria-label="2.5D Tactical Map Grid"
+            className="vtt-grid"
+            style={{
+              gridTemplateRows: `repeat(${scene.scale.heightCells}, ${VTT_CELL_PX}px)`,
+              gap: 0,
+            }}
+            onKeyDown={handleGridKeyDown}
+          >
+            {Array.from({ length: scene.scale.heightCells }, (_, cy) => (
+              <div
+                key={cy}
+                role="row"
+                className="vtt-row"
+                style={{
+                  gridTemplateColumns: `repeat(${scene.scale.widthCells}, ${VTT_CELL_PX}px)`,
+                  gap: 0,
+                }}
+              >
               {Array.from({ length: scene.scale.widthCells }, (_, cx) => {
                 const key = `${cx},${cy}`;
                 const fow = getCellVisibility(cx, cy);
@@ -1590,6 +1636,7 @@ export function TacticalVttStage({
               })}
             </div>
           ))}
+        </div>
         </div>
       </div>
 

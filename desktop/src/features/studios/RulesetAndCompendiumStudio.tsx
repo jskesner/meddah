@@ -1393,10 +1393,14 @@ export function RulesetAndCompendiumStudio({
                       value={wizParadigm}
                       onChange={(e) => setWizParadigm(e.target.value)}
                     >
+                      <option value="roll_over">Roll Over (d20 + Mod)</option>
+                      <option value="roll_under">Roll Under (Percentile)</option>
                       <option value="tiered_2d6">Tiered 2d6</option>
-                      <option value="d20_modifier">d20 + Modifier</option>
-                      <option value="percentile_under">Percentile Roll-Under</option>
-                      <option value="dice_pool_hits">Dice Pool Hits</option>
+                      <option value="dice_pool">Dice Pool Hits</option>
+                      <option value="step_dice">Step Dice</option>
+                      <option value="card_draw">Card Draw</option>
+                      <option value="coin_flip">Coin Flip</option>
+                      <option value="diceless">Diceless / Resource Spend</option>
                     </select>
                   </div>
                   <div className="control-inline">
@@ -1901,8 +1905,10 @@ export function RulesetAndCompendiumStudio({
                     onChange={(e) => setCmdScope(e.target.value)}
                   >
                     <option value="room_or_poi_only">Room / POI Only</option>
+                    <option value="region_or_hub_only">Region / Hub Only</option>
                     <option value="campaign_overlay">Campaign Overlay</option>
                     <option value="guild_server_global">Guild Server Global</option>
+                    <option value="package_bundled">Package Bundled</option>
                   </select>
                 </div>
                 <button
@@ -1918,6 +1924,17 @@ export function RulesetAndCompendiumStudio({
                           verb,
                           requires: cmdPrecond,
                           description: cmdEffect,
+                          resolution_id: cmdCheck.trim() || undefined,
+                          scope: cmdScope,
+                          effects: cmdEffect.trim()
+                            ? [
+                                {
+                                  kind: "mud_text",
+                                  target_scope: "room",
+                                  room_text: cmdEffect.trim(),
+                                },
+                              ]
+                            : [],
                         });
                       } catch (err) {
                         setStudioError(err instanceof Error ? err.message : String(err));

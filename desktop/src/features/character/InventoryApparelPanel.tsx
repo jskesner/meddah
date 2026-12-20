@@ -29,6 +29,8 @@ export function InventoryApparelPanel({
   onApplyOutfitPreset,
   onToggleTransmog,
   onSetTransmogOverride,
+  weightUnit = "lb",
+  bodyLocations = [],
 }: {
   inventory: readonly InventoryItemNode[];
   containers: readonly ContainerNode[];
@@ -48,6 +50,8 @@ export function InventoryApparelPanel({
   onApplyOutfitPreset?: (presetId: string) => void;
   onToggleTransmog?: (enabled: boolean) => void;
   onSetTransmogOverride?: (location: string, itemId: string | null) => void;
+  weightUnit?: string;
+  bodyLocations?: readonly string[];
 }) {
   const [presetName, setPresetName] = useState("");
   const [transmogLoc, setTransmogLoc] = useState("torso");
@@ -62,8 +66,13 @@ export function InventoryApparelPanel({
     <section className="drawer-section" aria-label="Layered Inventory and Apparel">
       <div className="mud-toolbar-row">
         <span className="status-pill" data-testid="inventory-weight-readout">
-          Encumbrance: {totalWeight} / {totalCapacity} lb
+          Encumbrance: {totalWeight} / {totalCapacity} {weightUnit}
         </span>
+        {bodyLocations.length > 0 && (
+          <span className="status-pill" data-testid="inventory-body-locations">
+            Locations: {bodyLocations.join(", ")}
+          </span>
+        )}
         {appearanceSummary && appearanceSummary.active_appearance_tags.length > 0 && (
           <span className="status-pill">
             Tags: {appearanceSummary.active_appearance_tags.join(", ")}
@@ -189,7 +198,7 @@ export function InventoryApparelPanel({
               {item ? (
                 <>
                   <span>
-                    {item.name} ({item.weight} lb · {item.provenance})
+                    {item.name} ({item.weight} {weightUnit} · {item.provenance})
                   </span>
                   <button
                     type="button"
@@ -220,13 +229,13 @@ export function InventoryApparelPanel({
           return (
             <div key={container.containerId} className="vtt-inspector-card">
               <strong>
-                {container.name} ({containerWeight} / {container.capacityWeight} lb)
+                {container.name} ({containerWeight} / {container.capacityWeight} {weightUnit})
               </strong>
               <ul className="drawer-list">
                 {items.map((item) => (
                   <li key={item.itemId} className="mud-log-row">
                     <span>
-                      {item.name} ×{item.quantity} ({item.weight * item.quantity} lb ·{" "}
+                      {item.name} ×{item.quantity} ({item.weight * item.quantity} {weightUnit} ·{" "}
                       <code>{item.provenance}</code>)
                     </span>
                     <div className="vtt-badge-row">

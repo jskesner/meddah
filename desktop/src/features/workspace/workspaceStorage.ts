@@ -5,6 +5,7 @@ export const STORAGE_KEYS = {
   themeId: "meddah.themeId.v1",
   customTheme: "meddah.customTheme.v1",
   guestSession: "meddah.guestSession.v1",
+  cachedRulesetHashes: "meddah.cachedRulesetHashes.v1",
 } as const;
 
 export function loadStoredJson<T>(key: string, fallback: T): T {

@@ -69,10 +69,8 @@ export function QuestAndCampaignPlannerPanel({
             }
             onChange={(e) =>
               void runAction(
-                "episode_upsert",
+                "set_campaign_paradigm",
                 {
-                  episode_id: episodes[0]?.episode_id ?? "ep_01",
-                  title: episodes[0]?.title ?? "Episode 1",
                   structure_mode: e.target.value,
                 },
                 `Updated campaign structure to ${e.target.value}`,

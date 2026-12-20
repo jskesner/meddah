@@ -683,6 +683,10 @@ def run_deterministic_probes(
                 if " " in kw:
                     continue
                 for hit in idx.search(kw, limit=2):
+                    haystack = f"{hit.entry.title} {hit.entry.body}".lower()
+                    min_prefix = kw[:3].lower() if len(kw) >= 4 else kw.lower()
+                    if min_prefix not in haystack:
+                        continue
                     fts_hits += 1
                     if kw not in matched_keywords:
                         matched_keywords.append(kw)

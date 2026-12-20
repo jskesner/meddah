@@ -91,10 +91,16 @@ function safeRemoveDir(dirPath) {
   }
 }
 
-async function waitForHttp(url, timeoutMs = 15000) {
+async function waitForHttp(url, timeoutMs = 15000, isAborted = null) {
   const deadline = Date.now() + timeoutMs;
   let lastErr = null;
   while (Date.now() < deadline) {
+    if (isAborted) {
+      const abortReason = isAborted();
+      if (abortReason) {
+        throw new Error(`Aborted waiting for ${url}: ${abortReason}`);
+      }
+    }
     try {
       const resp = await fetch(url);
       if (resp.ok) return resp;
@@ -103,7 +109,8 @@ async function waitForHttp(url, timeoutMs = 15000) {
     }
     await new Promise((r) => setTimeout(r, 150));
   }
-  throw new Error(`Timed out waiting for ${url}: ${String(lastErr ?? "not ready")}`);
+  const causeMsg = lastErr?.cause ? ` (cause: ${String(lastErr.cause)})` : "";
+  throw new Error(`Timed out waiting for ${url}: ${String(lastErr ?? "not ready")}${causeMsg}`);
 }
 
 async function rpcCall(baseUrl, token, method, params = {}) {
@@ -236,34 +243,69 @@ async function waitForCondition(cdp, predicateExpr, label, timeoutMs = 10000) {
   throw new Error(`Timed out waiting for browser condition: ${label}`);
 }
 
+async function launchChromiumCdp(chromiumBin, maxAttempts = 2) {
+  let lastErr = null;
+  for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
+    const cdpPort = await findFreePort();
+    const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "meddah-chromium-"));
+    const stderrChunks = [];
+    const browserProc = spawn(
+      chromiumBin,
+      [
+        "--headless=new",
+        "--disable-gpu",
+        "--no-sandbox",
+        "--disable-dev-shm-usage",
+        "--disable-setuid-sandbox",
+        "--remote-debugging-address=127.0.0.1",
+        `--remote-debugging-port=${cdpPort}`,
+        `--user-data-dir=${profileDir}`,
+        "--no-first-run",
+        "--no-default-browser-check",
+        "--disable-extensions",
+        "--disable-background-networking",
+        "--disable-component-update",
+        "--disable-sync",
+        "--metrics-recording-only",
+        "about:blank",
+      ],
+      { stdio: ["ignore", "pipe", "pipe"] },
+    );
+    browserProc.stderr.on("data", (d) => stderrChunks.push(String(d)));
+    try {
+      await waitForHttp(`http://127.0.0.1:${cdpPort}/json/list`, 30000, () => {
+        if (browserProc.exitCode !== null || browserProc.signalCode !== null) {
+          return `Chromium exited early (code=${browserProc.exitCode}, signal=${browserProc.signalCode})`;
+        }
+        return null;
+      });
+      return { browserProc, cdpPort, profileDir, stderrChunks };
+    } catch (err) {
+      lastErr = err;
+      console.error(
+        `Chromium CDP startup attempt ${attempt}/${maxAttempts} failed (${chromiumBin}, exitCode=${browserProc.exitCode}, signal=${browserProc.signalCode}): ${String(err)}`,
+      );
+      if (stderrChunks.length > 0) {
+        console.error(`Chromium stderr:\n${stderrChunks.join("")}`);
+      }
+      await stopProcessAndWait(browserProc);
+      safeRemoveDir(profileDir);
+    }
+  }
+  throw lastErr ?? new Error("Failed to launch Chromium CDP.");
+}
+
 async function runBrowserFlow(baseUrl, adminToken) {
   const chromiumBin = resolveChromiumBin();
   if (!chromiumBin) {
     throw new Error("Chromium binary not found; cannot run live Web Client E2E.");
   }
 
-  const cdpPort = await findFreePort();
-  const profileDir = fs.mkdtempSync(path.join(os.tmpdir(), "meddah-chromium-"));
-  const stderrChunks = [];
-  const browserProc = spawn(
-    chromiumBin,
-    [
-      "--headless=new",
-      "--disable-gpu",
-      "--no-sandbox",
-      "--disable-dev-shm-usage",
-      "--disable-setuid-sandbox",
-      `--remote-debugging-port=${cdpPort}`,
-      `--user-data-dir=${profileDir}`,
-      "about:blank",
-    ],
-    { stdio: ["ignore", "pipe", "pipe"] },
-  );
-  browserProc.stderr.on("data", (d) => stderrChunks.push(String(d)));
+  const { browserProc, cdpPort, profileDir, stderrChunks } = await launchChromiumCdp(chromiumBin);
 
   let cdp = null;
+  let failed = false;
   try {
-    await waitForHttp(`http://127.0.0.1:${cdpPort}/json/list`, 12000);
     const listResp = await fetch(`http://127.0.0.1:${cdpPort}/json/list`);
     const targets = await listResp.json();
     const pageTarget = targets.find((t) => t.type === "page") ?? targets[0];
@@ -424,12 +466,18 @@ async function runBrowserFlow(baseUrl, adminToken) {
       [],
       `Expected 0 WCAG 2.2 AA violations in live browser, got: ${JSON.stringify(violations)}`,
     );
+  } catch (err) {
+    failed = true;
+    console.error(
+      `Browser flow failed (${chromiumBin}, exitCode=${browserProc.exitCode}, signal=${browserProc.signalCode}).`,
+    );
+    throw err;
   } finally {
     if (cdp) cdp.close();
     await stopProcessAndWait(browserProc);
     safeRemoveDir(profileDir);
-    if (stderrChunks.length > 0 && process.env.MEDDAH_E2E_VERBOSE) {
-      console.error(stderrChunks.join(""));
+    if (stderrChunks.length > 0 && (failed || process.env.MEDDAH_E2E_VERBOSE)) {
+      console.error(`Chromium stderr:\n${stderrChunks.join("")}`);
     }
   }
 }

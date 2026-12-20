@@ -527,6 +527,7 @@ class SessionRuntime:
         self.tts_preferred_backend: TtsBackendKind | None = None
         self.tts_silent_subtitles: bool = False
         self.last_tts_result: TtsSynthesisResult | None = None
+        self._seat_media_prefs: dict[str, dict[str, object]] = {}
         self.tts_service = TTSService(
             self.gpu_coordinator,
             profiles={
@@ -2419,10 +2420,11 @@ class SessionRuntime:
         action: str,
         params: Mapping[str, object],
         *,
+        seat_id: str = "seat_host",
         seat_role: SeatRole = "player",
     ) -> dict[str, object]:
         """Dispatch progressive image, TTS & AudioDirector actions."""
-        return dispatch_media_action(self, action, params, seat_role=seat_role)
+        return dispatch_media_action(self, action, params, seat_id=seat_id, seat_role=seat_role)
 
     def multiplayer_status(
         self,
@@ -2555,10 +2557,28 @@ class SessionRuntime:
         )
         heraldry_svgs = render_cached_heraldry_svgs(self)
         world_now = self.world_overlay.materialize_world()
+        cur_node = world_now.nodes.get(cur_room_id)
+        raw_exp = cur_room.exposure_type or (cur_node.exposure_type if cur_node else "outdoor")
+        if raw_exp == "indoor_windowed":
+            raw_exp = "windowed_indoor"
+        room_exposure: ExposureType = (
+            cast(ExposureType, raw_exp)
+            if raw_exp in {"outdoor", "semi_sheltered", "windowed_indoor", "deep_indoor"}
+            else "outdoor"
+        )
+        room_biome = cur_node.biome if cur_node is not None and cur_node.biome else "temperate"
+        room_z = cur_room.z_stratum or (cur_node.world_z_stratum if cur_node else "z0_surface")
+        room_dim = (
+            cur_node.dimension_id if cur_node is not None and cur_node.dimension_id else "prime"
+        )
         chronology = evaluate_chronology(
             world_now,
             self.engine.state.elapsed_world_seconds,
+            biome=room_biome,
+            exposure_type=room_exposure,
             high_contrast_mode=self.accessibility.high_contrast,
+            z_stratum=room_z,
+            dimension_id=room_dim,
         )
         raw_logs = self.chronicle_store.search_logs(
             seat_id=seat.seat_id,
@@ -3324,6 +3344,28 @@ class SessionRuntime:
                 return True
             seat_rec = self.lobby.seats.get(seat_id)
             return bool(seat_rec is not None and seat_rec.can_direct_edit_sheet)
+
+        if action == "roll_creation_pool":
+            step_id = str(params.get("step_id") or "stats")
+            formula = str(params.get("dice_formula") or "3d6").strip() or "3d6"
+            raw_count = params.get("count")
+            count = max(1, min(16, _int_val(raw_count, 6)))
+            in_order = bool(params.get("in_order", False))
+            rng = DeterministicRngStream(
+                seed=f"{self.engine.campaign.scene_seed}:creation:{seat_id}:{step_id}:{self.engine.state.event_seq}",
+                stream_name="creation_pool",
+            )
+            spec = RandomizerSpec(kind="dice_formula", formula=formula)
+            rolled_values: list[int] = []
+            for _ in range(count):
+                r_res, _ = resolve_randomizer(spec, rng, {})
+                rolled_values.append(int(r_res.total))
+            return {
+                "step_id": step_id,
+                "dice_formula": formula,
+                "rolled_values": rolled_values,
+                "in_order": in_order,
+            }
 
         if action == "sheet_override":
             if not _can_direct_edit():

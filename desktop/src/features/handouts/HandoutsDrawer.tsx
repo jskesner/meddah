@@ -589,7 +589,7 @@ export function HandoutsDrawer({
                     ? `${item.category}: ${item.summary}`
                     : "Explore further or pass a Lore check to reveal this Codex entry."}
                 </p>
-                {!item.discovered && (
+                {seatRole === "gm" && !item.discovered && (
                   <button
                     type="button"
                     className="btn btn-secondary"

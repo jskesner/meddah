@@ -706,6 +706,7 @@ def dispatch_rpc_method(
         return rt.handle_media_action(
             str(args["action"]),
             args,
+            seat_id=seat_id,
             seat_role=seat_role,
         )
 
