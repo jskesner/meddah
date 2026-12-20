@@ -16,6 +16,7 @@ from app.cli.studio_phase2_helpers import (
     rename_ruleset_property,
 )
 from app.ingestion import (
+    BlockCategory,
     CompendiumEntry,
     FormulaClause,
     IngestionStagingJob,
@@ -224,7 +225,7 @@ class RulesetStudioService:
         save_to_library = bool(payload.pop("save_to_library", True))
         payload.pop("action", None)
         cfg = SystemWizardConfig.model_validate(payload)
-        ruleset, creation_graph = run_deterministic_system_wizard(cfg)
+        ruleset, staging_job = run_deterministic_system_wizard(cfg)
         lint_report = lint_ruleset_schema(ruleset)
 
         dest_str: str | None = None
@@ -241,7 +242,8 @@ class RulesetStudioService:
             "ruleset_hash": ruleset.content_hash(),
             "path": dest_str,
             "ruleset": ruleset.model_dump(mode="json"),
-            "creation_graph": creation_graph.model_dump(mode="json"),
+            "staging_job": staging_job.model_dump(mode="json"),
+            "creation_graph": None,
             "lint_report": lint_report.model_dump(mode="json"),
         }
 
@@ -840,8 +842,53 @@ class RulesetStudioService:
             ("resolution", incoming_rs.resolutions, existing_rs.resolutions if existing_rs else {}),
             ("condition", incoming_rs.conditions, existing_rs.conditions if existing_rs else {}),
             ("action", incoming_rs.actions, existing_rs.actions if existing_rs else {}),
+            ("event_hook", incoming_rs.event_hooks, existing_rs.event_hooks if existing_rs else {}),
+            ("deck", incoming_rs.decks, existing_rs.decks if existing_rs else {}),
             ("form", incoming_rs.forms, existing_rs.forms if existing_rs else {}),
         ]
+        # Stage top-level singletons (declared_primitives, flow_config, covert_ops).
+        singleton_items: list[tuple[str, str, dict[str, object], dict[str, object] | None]] = []
+        if incoming_rs.declared_primitives:
+            singleton_items.append(
+                (
+                    "manifest",
+                    "declared_primitives",
+                    {"declared_primitives": list(incoming_rs.declared_primitives)},
+                    {"declared_primitives": list(existing_rs.declared_primitives)}
+                    if existing_rs is not None
+                    else None,
+                )
+            )
+        inc_flow = incoming_rs.flow_config.model_dump(mode="json")
+        ex_flow = existing_rs.flow_config.model_dump(mode="json") if existing_rs else None
+        if ex_flow is None or inc_flow != ex_flow:
+            singleton_items.append(("flow_config", "flow_config", inc_flow, ex_flow))
+        if incoming_rs.covert_ops is not None:
+            inc_cov = incoming_rs.covert_ops.model_dump(mode="json")
+            ex_cov = (
+                existing_rs.covert_ops.model_dump(mode="json")
+                if existing_rs and existing_rs.covert_ops is not None
+                else None
+            )
+            singleton_items.append(("covert_ops", "covert_ops", inc_cov, ex_cov))
+        for cat, key, prop_payload, ex_payload in singleton_items:
+            diff_status_s: Literal["NEW", "MODIFIED", "UNCHANGED"] = (
+                "NEW"
+                if ex_payload is None
+                else ("UNCHANGED" if ex_payload == prop_payload else "MODIFIED")
+            )
+            proposals.append(
+                StagingBlockProposal(
+                    proposal_id=f"stage_{cat}_{key}_{len(proposals) + 1:04d}",
+                    block_category=cast(BlockCategory, cat),
+                    block_key=f"{cat}:{key}",
+                    proposed_payload=prop_payload,
+                    confidence_score=1.0,
+                    source_citation=citation,
+                    diff_status=diff_status_s,
+                    decision="pending",
+                )
+            )
         for cat, inc_map, ex_map in categories:
             for key in sorted(inc_map):
                 inc_dump = cast(object, inc_map[key])

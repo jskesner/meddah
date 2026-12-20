@@ -1889,7 +1889,7 @@ def dispatch_phase4_director_action(
         return {"prompt_id": pid, "reset": rt.prompt_library.reset_user_override(pid)}
 
     if action == "set_campaign_paradigm":
-        if seat_role not in {"host", "gm", "co_gm"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError("Setting campaign paradigm requires Host/GM permission.")
         raw_p = str(params.get("paradigm") or params.get("structure_mode") or "serialized_acts")
         mapping: dict[str, CampaignStructureMode] = {

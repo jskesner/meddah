@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
 import { useMeddahSession } from "../../services/MeddahSessionContext.tsx";
@@ -28,6 +28,24 @@ export function LibraryAndServerHub() {
 
   const [remoteUrl, setRemoteUrl] = useState("http://127.0.0.1:8765");
   const [remoteToken, setRemoteToken] = useState("");
+  const [rememberTokenInKeychain, setRememberTokenInKeychain] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.meddahDesktop?.secrets) return;
+    let active = true;
+    void window.meddahDesktop.secrets
+      .get("remote_auth_token")
+      .then((saved) => {
+        if (active && saved) {
+          setRemoteToken((prev) => prev || saved);
+          setRememberTokenInKeychain(true);
+        }
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
   const [inviteCode, setInviteCode] = useState(session.prefillInviteCode || "");
   const [guestName, setGuestName] = useState("Guest Player");
   const [rememberDevice, setRememberDevice] = useState(true);
@@ -327,6 +345,27 @@ export function LibraryAndServerHub() {
                         placeholder="mdh_adm_... or mdh_seat_..."
                       />
                     </div>
+                    {typeof window !== "undefined" && Boolean(window.meddahDesktop?.secrets) && (
+                      <div className="field-check">
+                        <input
+                          id={`${remoteTokenId}-keychain`}
+                          type="checkbox"
+                          checked={rememberTokenInKeychain}
+                          onChange={(e) => {
+                            const checked = e.target.checked;
+                            setRememberTokenInKeychain(checked);
+                            if (!checked && window.meddahDesktop?.secrets) {
+                              void window.meddahDesktop.secrets
+                                .delete("remote_auth_token")
+                                .catch(() => undefined);
+                            }
+                          }}
+                        />
+                        <label htmlFor={`${remoteTokenId}-keychain`}>
+                          Remember token in OS keychain (safeStorage)
+                        </label>
+                      </div>
+                    )}
                     <div className="hub-actions-row">
                       <button
                         type="button"
@@ -334,7 +373,23 @@ export function LibraryAndServerHub() {
                         onClick={() =>
                           void session
                             .connectRemote(remoteUrl, remoteToken, "remote_server")
-                            .then(() => notify("Connected to remote server."))
+                            .then(async () => {
+                              if (
+                                rememberTokenInKeychain &&
+                                remoteToken.trim() &&
+                                window.meddahDesktop?.secrets
+                              ) {
+                                try {
+                                  await window.meddahDesktop.secrets.set(
+                                    "remote_auth_token",
+                                    remoteToken.trim(),
+                                  );
+                                } catch {
+                                  // OS keychain unavailable
+                                }
+                              }
+                              notify("Connected to remote server.");
+                            })
                             .catch((err) => notify(String(err)))
                         }
                       >

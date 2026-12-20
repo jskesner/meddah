@@ -5,13 +5,14 @@ Meddah enforces a strict 5-layer dependency hierarchy verified on every pull req
 ```text
 Layer 4: app.api, app.cli             (HTTP/WS daemon, CLI, Studio service, secrets vault)
    |
-Layer 3: app.multiplayer, app.vtt     (RBAC/Lobby, FoW filter, Split-Party queues, 2.5D spatial engine)
+Layer 3: app.multiplayer, app.vtt,    (RBAC/Lobby, FoW filter, Split-Party queues, 2.5D spatial engine,
+         app.media, app.safety         GPU/Media coordinator, Safety pipeline)
    |
-Layer 2: app.agents, app.ingestion,   (LLM Router, AI GM validator, Quest/Dialogue/Mercy directors,
-         app.safety, app.media         14-domain probes, Safety pipeline, GPU/Media coordinator)
+Layer 2: app.agents                   (LLM Router, AI GM validator, Quest/Dialogue/Mercy directors)
    |
-Layer 1: app.storage, app.world_gen   (SQLite WAL Event Store, Handouts, Chronicle FTS5, Packages,
-   |                                   Multi-Scale Cosmology, Multi-Floor Dungeons, Chronology)
+Layer 1: app.storage, app.world_gen,  (SQLite WAL Event Store, Handouts, Chronicle FTS5, Packages,
+         app.systems, app.ingestion    Multi-Scale Cosmology, Chronology, Gameplay Systems, 14-domain Probes)
+   |
 Layer 0: app.ruleset_vm,              (Zero-assumption AST VM, RNG streams, Flow/Reactions, Forms,
          app.mud_parser                Covert Ops, Time Skips, Module Registry, MUD Lexer/DSL)
 ```

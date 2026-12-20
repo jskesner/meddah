@@ -73,6 +73,7 @@ export function CharacterBuilderModal({
   initialArchetype,
   creationGraph,
   onMatchConcept,
+  onRollPool,
   onApplyBuild,
   onClose,
 }: {
@@ -82,6 +83,12 @@ export function CharacterBuilderModal({
   initialArchetype: string;
   creationGraph?: Record<string, unknown> | null;
   onMatchConcept?: (concept: string) => Promise<Record<string, unknown>>;
+  onRollPool?: (
+    stepId: string,
+    diceFormula: string,
+    count: number,
+    inOrder: boolean,
+  ) => Promise<{ rolled_values?: number[]; in_order?: boolean }>;
   onApplyBuild: (payload: BuilderApplyPayload) => void;
   onClose: () => void;
 }) {
@@ -476,24 +483,47 @@ export function CharacterBuilderModal({
               if (st.kind === "random_roll_assign" && (st.target_properties?.length ?? 0) > 0) {
                 const curMap =
                   (stepSelections[st.step_id] as Record<string, number> | undefined) ?? {};
+                const inOrder = Boolean((st as { in_order?: boolean }).in_order);
                 return (
                   <div key={st.step_id} className="vtt-tool-subpanel" role="group" aria-label={st.label}>
                     <div className="vtt-controls-row">
                       <strong>
                         {st.label} ({st.dice_formula ?? "3d6"})
+                        {inOrder ? " — In Order" : ""}
                       </strong>
                       <button
                         type="button"
                         className="btn btn-secondary"
                         onClick={() => {
-                          const generated: Record<string, number> = {};
-                          st.target_properties!.forEach((pid, i) => {
-                            generated[pid] = 10 + ((i * 3 + name.length) % 7);
-                          });
-                          setStepSelections((prev) => ({
-                            ...prev,
-                            [st.step_id]: generated,
-                          }));
+                          const targetProps = st.target_properties!;
+                          const diceFormula = st.dice_formula ?? "3d6";
+                          if (onRollPool) {
+                            void onRollPool(st.step_id, diceFormula, targetProps.length, inOrder).then(
+                              (res) => {
+                                const vals = Array.isArray(res.rolled_values)
+                                  ? res.rolled_values
+                                  : [];
+                                const generated: Record<string, number> = {};
+                                targetProps.forEach((pid, i) => {
+                                  generated[pid] =
+                                    vals[i] ?? 10 + ((i * 3 + name.length) % 7);
+                                });
+                                setStepSelections((prev) => ({
+                                  ...prev,
+                                  [st.step_id]: generated,
+                                }));
+                              },
+                            );
+                          } else {
+                            const generated: Record<string, number> = {};
+                            targetProps.forEach((pid, i) => {
+                              generated[pid] = 10 + ((i * 3 + name.length) % 7);
+                            });
+                            setStepSelections((prev) => ({
+                              ...prev,
+                              [st.step_id]: generated,
+                            }));
+                          }
                         }}
                       >
                         Roll Values ({st.step_id})
@@ -505,6 +535,7 @@ export function CharacterBuilderModal({
                         <input
                           id={`roll-${st.step_id}-${pid}`}
                           type="number"
+                          readOnly={inOrder}
                           value={curMap[pid] ?? st.base_value ?? 10}
                           onChange={(e) =>
                             setStepSelections((prev) => ({

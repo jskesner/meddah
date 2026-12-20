@@ -5,8 +5,10 @@ const path = require("node:path");
 const { app, BrowserWindow, dialog, ipcMain, safeStorage, session } = require("electron");
 const { SidecarManager } = require("./sidecarManager.cjs");
 
-const repoRoot = path.resolve(__dirname, "..", "..");
-const sidecar = new SidecarManager(repoRoot);
+const runtimeRoot = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, "..", "..");
+const sidecar = new SidecarManager(runtimeRoot);
+let mainWindow = null;
+let isQuitting = false;
 
 const CSP_HEADER = [
   "default-src 'self'",
@@ -48,6 +50,44 @@ function requireSafeStorage() {
   }
 }
 
+function isBlockedSsrfHost(rawHostname) {
+  const host = String(rawHostname || "")
+    .trim()
+    .toLowerCase()
+    .replace(/^\[|\]$/g, "");
+  if (!host) return true;
+  if (
+    host === "localhost" ||
+    host.endsWith(".localhost") ||
+    host.endsWith(".local") ||
+    host === "0.0.0.0" ||
+    host === "::" ||
+    host === "::1" ||
+    host.startsWith("fe80:") ||
+    host.startsWith("fc") ||
+    host.startsWith("fd") ||
+    /^0x[0-9a-f]+$/i.test(host) ||
+    /^\d+$/.test(host)
+  ) {
+    return true;
+  }
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const [a, b] = [Number(v4[1]), Number(v4[2])];
+    if (
+      a === 0 ||
+      a === 10 ||
+      a === 127 ||
+      (a === 169 && b === 254) ||
+      (a === 172 && b >= 16 && b <= 31) ||
+      (a === 192 && b === 168)
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function createMainWindow() {
   const win = new BrowserWindow({
     width: 1440,
@@ -62,6 +102,12 @@ function createMainWindow() {
       sandbox: true,
     },
   });
+  mainWindow = win;
+  win.on("closed", () => {
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+  });
 
   const devUrl = process.env.MEDDAH_DESKTOP_DEV_URL;
   if (devUrl) {
@@ -74,6 +120,12 @@ function createMainWindow() {
 
 app.whenReady().then(() => {
   session.defaultSession.webRequest.onHeadersReceived((details, callback) => {
+    const isMainWin =
+      mainWindow && !mainWindow.isDestroyed() && details.webContentsId === mainWindow.webContents.id;
+    if (!isMainWin) {
+      callback({ responseHeaders: details.responseHeaders });
+      return;
+    }
     const headers = { ...(details.responseHeaders || {}) };
     headers["Content-Security-Policy"] = [CSP_HEADER];
     callback({ responseHeaders: headers });
@@ -175,30 +227,52 @@ app.whenReady().then(() => {
     if (parsed.protocol !== "https:") {
       throw new Error("Verification window only permits https:// URLs.");
     }
+    if (isBlockedSsrfHost(parsed.hostname)) {
+      throw new Error("Verification window blocks loopback, private, and link-local hosts.");
+    }
 
     return new Promise((resolve) => {
       let lastHtml = "";
       let lastUrl = parsed.toString();
+      let closingCaptured = false;
       const child = new BrowserWindow({
         width: 1024,
         height: 760,
         title: "Verify Page & Close Window When Ready",
         webPreferences: {
+          partition: "temp:meddah-captcha",
           contextIsolation: true,
           nodeIntegration: false,
           sandbox: true,
         },
       });
-      child.webContents.on("did-finish-load", () => {
+      const capturePage = async () => {
+        if (child.isDestroyed()) return;
         lastUrl = child.webContents.getURL() || lastUrl;
-        void child.webContents
-          .executeJavaScript("document.documentElement.outerHTML", true)
-          .then((html) => {
-            if (typeof html === "string") {
-              lastHtml = html;
-            }
-          })
-          .catch(() => undefined);
+        try {
+          const html = await Promise.race([
+            child.webContents.executeJavaScript("document.documentElement.outerHTML", true),
+            new Promise((r) => setTimeout(() => r(null), 1500)),
+          ]);
+          if (typeof html === "string") {
+            lastHtml = html;
+          }
+        } catch {
+          // Ignore transient script capture failures during navigation or close.
+        }
+      };
+      child.webContents.on("did-finish-load", () => {
+        void capturePage();
+      });
+      child.on("close", (event) => {
+        if (closingCaptured) return;
+        closingCaptured = true;
+        event.preventDefault();
+        void capturePage().finally(() => {
+          if (!child.isDestroyed()) {
+            child.destroy();
+          }
+        });
       });
       child.on("closed", () => {
         resolve({ html: lastHtml, url: lastUrl });
@@ -215,8 +289,16 @@ app.whenReady().then(() => {
   });
 });
 
-app.on("before-quit", () => {
-  void sidecar.stop();
+app.on("before-quit", (event) => {
+  if (isQuitting) return;
+  event.preventDefault();
+  isQuitting = true;
+  void sidecar
+    .stop()
+    .catch(() => undefined)
+    .finally(() => {
+      app.quit();
+    });
 });
 
 app.on("window-all-closed", () => {

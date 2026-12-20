@@ -410,17 +410,20 @@ def handle_media_action(
     action: str,
     params: Mapping[str, object],
     *,
-    seat_role: SeatRole,
+    seat_id: str = "seat_host",
+    seat_role: SeatRole = "player",
 ) -> dict[str, object]:
-    """Dispatch progressive image, TTS & AudioDirector controls cleanly."""
+    """Dispatch progressive image, TTS & AudioDirector controls cleanly (per-seat prefs)."""
     is_gm = seat_role in {"host", "gm", "co_gm"}
+    seat_prefs = rt._seat_media_prefs.setdefault(seat_id, {})
 
     if action == "status":
         return {
             "gpu_inventory": rt.gpu_inventory.model_dump(mode="json"),
             "audio_cue": rt.last_audio_cue.model_dump(mode="json"),
-            "tts_backend": rt.tts_preferred_backend,
-            "silent_subtitles": rt.tts_silent_subtitles,
+            "tts_backend": seat_prefs.get("tts_backend", rt.tts_preferred_backend),
+            "silent_subtitles": bool(seat_prefs.get("silent_subtitles", rt.tts_silent_subtitles)),
+            "bus_prefs": dict(cast(Mapping[str, object], seat_prefs.get("bus_prefs", {}))),
             "last_tts": rt.last_tts_result.model_dump(mode="json") if rt.last_tts_result else None,
             "cache_asset_count": len(rt.media_cache.records),
             "cache_bytes_written": rt.media_cache.bytes_written,
@@ -430,26 +433,43 @@ def handle_media_action(
         text = str(params.get("text") or "").strip()
         if not text:
             raise ValueError("synthesize_tts requires non-empty 'text'.")
+        pref_backend = seat_prefs.get("tts_backend", rt.tts_preferred_backend)
+        eff_backend = (
+            cast(TtsBackendKind, pref_backend)
+            if isinstance(pref_backend, str) and pref_backend in _VALID_TTS_BACKENDS
+            else None
+        )
+        eff_silent = bool(
+            params.get(
+                "silent_subtitles",
+                seat_prefs.get("silent_subtitles", rt.tts_silent_subtitles),
+            )
+        )
         res = rt.tts_service.synthesize_utterance(
             text,
             default_speaker_id=str(params.get("speaker_id") or "narrator"),
-            preferred_backend=rt.tts_preferred_backend,
-            silent_subtitles=bool(params.get("silent_subtitles", rt.tts_silent_subtitles)),
+            preferred_backend=eff_backend,
+            silent_subtitles=eff_silent,
         )
         rt.last_tts_result = res
         return {"tts": res.model_dump(mode="json")}
 
     if action == "set_tts_mode":
         backend_raw = params.get("backend")
+        chosen_backend: TtsBackendKind | None = None
         if isinstance(backend_raw, str) and backend_raw in _VALID_TTS_BACKENDS:
-            rt.tts_preferred_backend = cast(TtsBackendKind, backend_raw)
-        elif backend_raw is None:
-            rt.tts_preferred_backend = None
+            chosen_backend = cast(TtsBackendKind, backend_raw)
+        seat_prefs["tts_backend"] = chosen_backend
         if "silent_subtitles" in params:
-            rt.tts_silent_subtitles = bool(params["silent_subtitles"])
+            seat_prefs["silent_subtitles"] = bool(params["silent_subtitles"])
+        if is_gm:
+            rt.tts_preferred_backend = chosen_backend
+            if "silent_subtitles" in params:
+                rt.tts_silent_subtitles = bool(params["silent_subtitles"])
         return {
-            "tts_backend": rt.tts_preferred_backend,
-            "silent_subtitles": rt.tts_silent_subtitles,
+            "seat_id": seat_id,
+            "tts_backend": seat_prefs.get("tts_backend"),
+            "silent_subtitles": bool(seat_prefs.get("silent_subtitles", rt.tts_silent_subtitles)),
         }
 
     if action == "set_audio_bus":
@@ -457,16 +477,36 @@ def handle_media_action(
         if bus_raw not in _VALID_AUDIO_BUSES:
             raise ValueError(f"Unknown audio bus '{bus_raw}'.")
         bus = cast(AudioBusKind, bus_raw)
-        if "volume_db" in params and params["volume_db"] is not None:
-            rt.audio_director.set_bus_volume(bus, float(str(params["volume_db"])))
-        if "muted" in params:
-            rt.audio_director.set_bus_muted(bus, bool(params["muted"]))
-        rt.last_audio_cue = rt.audio_director.transition_mood(
-            rt.audio_director.current_mood,
-            crossfade_ms=0,
-            force=True,
+        raw_buses = seat_prefs.get("bus_prefs")
+        bus_prefs = (
+            dict(cast(Mapping[str, dict[str, object]], raw_buses))
+            if isinstance(raw_buses, Mapping)
+            else {}
         )
-        return {"audio_cue": rt.last_audio_cue.model_dump(mode="json")}
+        entry = dict(bus_prefs.get(bus, {}))
+        if "volume_db" in params and params["volume_db"] is not None:
+            vol = float(str(params["volume_db"]))
+            entry["volume_db"] = vol
+            if is_gm:
+                rt.audio_director.set_bus_volume(bus, vol)
+        if "muted" in params:
+            muted_val = bool(params["muted"])
+            entry["muted"] = muted_val
+            if is_gm:
+                rt.audio_director.set_bus_muted(bus, muted_val)
+        bus_prefs[bus] = entry
+        seat_prefs["bus_prefs"] = bus_prefs
+        if is_gm:
+            rt.last_audio_cue = rt.audio_director.transition_mood(
+                rt.audio_director.current_mood,
+                crossfade_ms=0,
+                force=True,
+            )
+        return {
+            "seat_id": seat_id,
+            "bus_prefs": bus_prefs,
+            "audio_cue": rt.last_audio_cue.model_dump(mode="json"),
+        }
 
     if action == "transition_mood":
         if not is_gm:

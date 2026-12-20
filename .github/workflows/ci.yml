@@ -71,6 +71,9 @@ jobs:
       - name: Verify Modularity & RAW Defaults (Golden Rule #4)
         run: uv run --directory backend python ../tools/lint_modularity.py
 
+      - name: Verify RPC & Studio UI Contracts
+        run: uv run --directory backend python ../tools/lint_rpc_contracts.py
+
       - name: Enforce layer boundary contracts (import-linter)
         run: uv run --directory backend lint-imports
 

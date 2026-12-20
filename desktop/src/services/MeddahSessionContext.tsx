@@ -225,8 +225,13 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   );
 
   const attachSocket = useCallback(
-    (client: MeddahApiClient, rulesetHash?: string | null) => {
+    (client: MeddahApiClient, cacheKey: string) => {
       closeSocket();
+      const cachedHashes = loadStoredJson<Record<string, string>>(
+        STORAGE_KEYS.cachedRulesetHashes,
+        {},
+      );
+      const clientCachedHash = cachedHashes[cacheKey] ?? null;
       const ws = client.openMudSocket(
         {
           onOpen: () => setWsConnected(true),
@@ -240,15 +245,38 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
             void refreshSnapshotWithClient(client, "active");
           },
           onHandshakeAck: (msg) => {
+            const serverHash = typeof msg.ruleset_hash === "string" ? msg.ruleset_hash : null;
             const sync: RulesetSyncStatus = {
               compatible: msg.compatible !== false,
               ruleset_mismatch: Boolean(msg.ruleset_mismatch),
-              ruleset_hash: typeof msg.ruleset_hash === "string" ? msg.ruleset_hash : null,
+              ruleset_hash: serverHash,
               reason: typeof msg.reason === "string" ? msg.reason : undefined,
             };
             setRulesetSyncStatus(sync);
+            const persistHash = (hash: string | null) => {
+              if (!hash) return;
+              const current = loadStoredJson<Record<string, string>>(
+                STORAGE_KEYS.cachedRulesetHashes,
+                {},
+              );
+              saveStoredJson(STORAGE_KEYS.cachedRulesetHashes, {
+                ...current,
+                [cacheKey]: hash,
+              });
+            };
             if (sync.ruleset_mismatch) {
-              void client.downloadActiveRulesetArchive().catch(() => undefined);
+              void client
+                .downloadActiveRulesetArchive()
+                .then(() => {
+                  persistHash(serverHash);
+                  setRulesetSyncStatus({
+                    ...sync,
+                    ruleset_mismatch: false,
+                  });
+                })
+                .catch(() => undefined);
+            } else if (serverHash) {
+              persistHash(serverHash);
             }
           },
           onHandoutPopup: (raw) => {
@@ -268,7 +296,7 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
           onError: (msg) => setErrorMessage(msg),
           onClose: () => setWsConnected(false),
         },
-        { protocol_version: "1.0", ruleset_hash: rulesetHash ?? null },
+        { protocol_version: "1.0", ruleset_hash: clientCachedHash },
       );
       wsRef.current = ws;
     },
@@ -305,7 +333,8 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         setToken(authToken.trim());
         setLaunchMode(mode);
         setConnectionState("connected");
-        attachSocket(client, synced.sessionStatus.ruleset_hash);
+        const cacheKey = `${url.trim()}::${synced.sessionStatus.active_campaign_id ?? "default"}`;
+        attachSocket(client, cacheKey);
       } catch (err) {
         setConnectionState("error");
         setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -338,7 +367,8 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         setToken(started.adminToken);
         setLaunchMode(options.launchMode);
         setConnectionState("connected");
-        attachSocket(client, synced.sessionStatus.ruleset_hash);
+        const cacheKey = `${started.url}::${synced.sessionStatus.active_campaign_id ?? "default"}`;
+        attachSocket(client, cacheKey);
       } catch (err) {
         setConnectionState("error");
         setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -410,7 +440,22 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
             inviteCode: inviteCode.trim(),
             savedAtIso: new Date().toISOString(),
           };
-          saveStoredJson(STORAGE_KEYS.guestSession, saved);
+          if (typeof window !== "undefined" && window.meddahDesktop?.secrets) {
+            try {
+              await window.meddahDesktop.secrets.set("guest_device_token", hs.device_token);
+              saveStoredJson(STORAGE_KEYS.guestSession, {
+                serverUrl: saved.serverUrl,
+                displayName: saved.displayName,
+                inviteCode: saved.inviteCode,
+                savedAtIso: saved.savedAtIso,
+                deviceToken: "",
+              });
+            } catch {
+              saveStoredJson(STORAGE_KEYS.guestSession, saved);
+            }
+          } else {
+            saveStoredJson(STORAGE_KEYS.guestSession, saved);
+          }
           setSavedGuestSession(saved);
         }
         setServerUrl(url.trim());
@@ -424,7 +469,8 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
             setSeatRole("player");
           }
           setConnectionState("connected");
-          attachSocket(seatClient, synced.sessionStatus.ruleset_hash);
+          const cacheKey = `${url.trim()}::${synced.sessionStatus.active_campaign_id ?? "default"}`;
+          attachSocket(seatClient, cacheKey);
           return;
         }
         setWaitingRequestId(hs.handshake.waiting_request_id ?? null);
@@ -444,16 +490,27 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     if (!savedGuestSession) {
       throw new Error("No saved guest device session found.");
     }
+    let resolvedToken = savedGuestSession.deviceToken;
+    if (!resolvedToken && typeof window !== "undefined" && window.meddahDesktop?.secrets) {
+      try {
+        resolvedToken = (await window.meddahDesktop.secrets.get("guest_device_token")) ?? "";
+      } catch {
+        resolvedToken = "";
+      }
+    }
     await joinViaInvite(
       savedGuestSession.serverUrl,
       savedGuestSession.inviteCode ?? "",
       savedGuestSession.displayName,
-      { rememberDevice: true, deviceToken: savedGuestSession.deviceToken },
+      { rememberDevice: true, deviceToken: resolvedToken },
     );
   }, [joinViaInvite, savedGuestSession]);
 
   const clearSavedGuest = useCallback(() => {
     saveStoredJson(STORAGE_KEYS.guestSession, null);
+    if (typeof window !== "undefined" && window.meddahDesktop?.secrets) {
+      void window.meddahDesktop.secrets.delete("guest_device_token").catch(() => undefined);
+    }
     setSavedGuestSession(null);
   }, []);
 
@@ -472,6 +529,24 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     setSnapshot(null);
     setErrorMessage(null);
   }, [closeSocket]);
+
+  // Hydrate OS keychain guest device token when running in Electron.
+  useEffect(() => {
+    if (typeof window === "undefined" || !window.meddahDesktop?.secrets) return;
+    let active = true;
+    void window.meddahDesktop.secrets
+      .get("guest_device_token")
+      .then((secretToken) => {
+        if (!active || !secretToken) return;
+        setSavedGuestSession((prev) =>
+          prev && !prev.deviceToken ? { ...prev, deviceToken: secretToken } : prev,
+        );
+      })
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, []);
 
   // Same-origin detection when served via `meddah serve --serve-web-client` (skipped in Vitest).
   useEffect(() => {
@@ -684,8 +759,8 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     const nextClient = new MeddahApiClient(client.baseUrl, res.admin_token);
     clientRef.current = nextClient;
     setToken(res.admin_token);
-    await syncWithClient(nextClient, true);
-    attachSocket(nextClient);
+    const synced = await syncWithClient(nextClient, true);
+    attachSocket(nextClient, `${client.baseUrl}::${synced.sessionStatus.active_campaign_id ?? "default"}`);
     return res.admin_token;
   }, [attachSocket, syncWithClient]);
 

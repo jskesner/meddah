@@ -38,10 +38,15 @@ export function TimepieceWidget({
   const calTitleId = useId();
   const deepIndoor = timeOfDay === "deep_indoor";
   const timepieceMasked = Boolean(chronology?.timepiece_masked);
-  const formatted = formatWorldClock(elapsedWorldSeconds);
+  const chronHour = typeof chronology?.hour === "number" ? chronology.hour : null;
+  const chronMinute = typeof chronology?.minute === "number" ? chronology.minute : null;
+  const dayOfMonth = typeof chronology?.day_of_month === "number" ? chronology.day_of_month : null;
+  const formatted =
+    chronHour !== null && chronMinute !== null
+      ? `Day ${dayOfMonth ?? Math.floor(elapsedWorldSeconds / 86400) + 1} · ${String(chronHour).padStart(2, "0")}:${String(chronMinute).padStart(2, "0")}`
+      : formatWorldClock(elapsedWorldSeconds);
 
   const monthName = typeof chronology?.month_name === "string" ? chronology.month_name : null;
-  const dayOfMonth = typeof chronology?.day_of_month === "number" ? chronology.day_of_month : null;
   const year = typeof chronology?.year === "number" ? chronology.year : null;
   const seasonName = typeof chronology?.season_name === "string" ? chronology.season_name : null;
   const weatherState =

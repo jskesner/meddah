@@ -8,7 +8,6 @@ This project uses the following major open-source libraries and public reference
 
 - **Pydantic** (`MIT`): schema validation and JSON Schema generation.
 - **PyYAML** (`MIT`): YAML front-matter and configuration parsing.
-- **Click** (`BSD-3-Clause`): CLI utilities.
 - **pytest** (`MIT`), **pytest-cov** (`MIT`), **Hypothesis** (`MPL-2.0`): unit, coverage, property, and fuzz testing.
 - **Ruff** (`MIT`), **Pyright** (`MIT`), **import-linter** (`BSD-2-Clause`): formatting, linting, static type checking, and layer boundary enforcement.
 
