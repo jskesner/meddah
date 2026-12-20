@@ -12,6 +12,7 @@ import secrets
 import signal
 import socket
 import struct
+import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -22,11 +23,16 @@ from typing import cast
 from app.cli.campaign_store import HeadlessLibraryStore
 from app.cli.models import MudTurnResult
 from app.cli.runtime_multiplayer_and_media_ops import build_live_gpu_inventory
+from app.cli.runtime_world_and_lifecycle_ops import (
+    build_sanitized_diagnostics_bundle,
+    set_usage_price,
+)
 from app.media import GpuInventorySpec, plan_gpu_allocation
 from app.mud_parser import ListenerLanguageProfile, filter_message_for_listener
-from app.multiplayer import find_forbidden_guest_fields
+from app.multiplayer import check_protocol_compatibility, find_forbidden_guest_fields
 from app.ruleset_vm import SeatRole
 from app.safety import AccessibilityProfile
+from app.storage import export_ruleset_package
 
 _DEFAULT_WEB_DIST_DIR: Path = Path(__file__).resolve().parents[3] / "desktop" / "dist"
 _WEB_CONTENT_TYPES: dict[str, str] = {
@@ -218,6 +224,8 @@ def dispatch_rpc_method(
     if method == "session.switch":
         return store.switch_session(str(args["campaign_id"])).model_dump(mode="json")
     if method == "session.wrap_up":
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
+            raise PermissionError("RPC 'session.wrap_up' requires Host/GM/Co-GM permission.")
         snap = store.wrap_up_session().model_dump(mode="json")
         rt = store.ensure_active_runtime()
         rec_dump = (
@@ -229,11 +237,22 @@ def dispatch_rpc_method(
     if method == "session.end":
         return store.end_session().model_dump(mode="json")
     if method == "session.list_reports":
-        if seat_role not in {"host", "gm", "co_gm"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError("RPC 'session.list_reports' requires Host/GM/Co-GM permission.")
         return store.ensure_active_runtime().list_session_reports()
+    if method == "session.list_backups":
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
+            raise PermissionError("RPC 'session.list_backups' requires Host/GM permission.")
+        return {"backups": store.list_rolling_backups()}
+    if method == "session.restore_backup":
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
+            raise PermissionError("RPC 'session.restore_backup' requires Host/GM permission.")
+        raw_path = str(args.get("backup_path") or "").strip()
+        if not raw_path:
+            raise ValueError("Missing 'backup_path'.")
+        return store.restore_session_backup(Path(raw_path))
     if method == "session.resume_interrupted":
-        if seat_role not in {"host", "gm", "co_gm"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError(
                 "RPC 'session.resume_interrupted' requires Host/GM/Co-GM permission."
             )
@@ -249,6 +268,8 @@ def dispatch_rpc_method(
     if method == "session.checkpoint":
         return store.checkpoint_session(str(args.get("label", "manual"))).model_dump(mode="json")
     if method == "session.rewind":
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
+            raise PermissionError("RPC 'session.rewind' requires Host/GM/Co-GM permission.")
         return store.rewind_session(int(str(args["event_seq"]))).model_dump(mode="json")
     if method == "session.backup":
         cid = str(args["campaign_id"]) if args.get("campaign_id") else None
@@ -257,7 +278,7 @@ def dispatch_rpc_method(
         return {"backup_path": str(path)}
 
     if method in {"timeline.list", "timeline.fork", "timeline.switch", "timeline.verify_recovery"}:
-        if seat_role not in {"host", "gm", "co_gm"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
         rt = store.ensure_active_runtime()
         if method == "timeline.list":
@@ -277,14 +298,22 @@ def dispatch_rpc_method(
             return out
         return rt.verify_crash_recovery()
 
-    if method in {"usage.summary", "usage.set_budget"}:
-        if seat_role not in {"host", "gm", "co_gm"}:
+    if method in {"usage.summary", "usage.set_budget", "usage.set_price"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
         rt = store.ensure_active_runtime()
         if method == "usage.summary":
             sid = str(args["session_id"]) if args.get("session_id") else None
             return rt.get_usage_summary(session_id=sid)
+        if method == "usage.set_price":
+            return set_usage_price(rt, args)
         return rt.set_usage_budget(args)
+
+    if method == "system.diagnostics":
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
+            raise PermissionError("RPC 'system.diagnostics' requires Host/GM permission.")
+        rt = store.ensure_active_runtime()
+        return build_sanitized_diagnostics_bundle(rt, server_mode=store.server_mode)
 
     if method in {
         "package.export_campaign",
@@ -293,8 +322,9 @@ def dispatch_rpc_method(
         "package.import_world",
         "package.export_ruleset",
         "package.import_ruleset",
+        "package.stage_import_ruleset",
     }:
-        if seat_role not in {"host", "gm", "co_gm"}:
+        if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
         if method == "package.export_campaign":
             cid = str(
@@ -334,6 +364,12 @@ def dispatch_rpc_method(
                 rs_id,
                 Path(str(args["output_path"])) if args.get("output_path") else default_out,
                 redacted_compendium=bool(args.get("redacted_compendium", True)),
+            )
+        if method == "package.stage_import_ruleset":
+            target_id = str(args["target_ruleset_id"]) if args.get("target_ruleset_id") else None
+            return store.studio_service.stage_ruleset_archive_import(
+                Path(str(args["archive_path"])),
+                target_ruleset_id=target_id,
             )
         return store.import_ruleset_archive(Path(str(args["archive_path"])))
 
@@ -438,7 +474,8 @@ def dispatch_rpc_method(
         if method == "ruleset.inject_pattern":
             return store.studio_service.inject_pattern(args)
         if method == "ruleset.ai_architect":
-            return store.studio_service.run_ai_architect(args)
+            router = store.active_runtime.llm_router if store.active_runtime is not None else None
+            return store.studio_service.run_ai_architect(args, llm_router=router)
         if method == "ruleset.build_formula":
             return store.studio_service.build_formula(args)
         if method == "ruleset.run_monte_carlo":
@@ -509,6 +546,18 @@ def dispatch_rpc_method(
     if method == "lobby.ban_seat":
         return store.ban_lobby_seat(str(args["seat_id"]))
     if method == "lobby.update_seat":
+        if seat_role not in {"host", "gm", "co_gm"}:
+            mutable_keys = {k for k in args if k != "seat_id"}
+            if (
+                seat_role == "host_player"
+                and str(args.get("seat_id", "")) == seat_id
+                and mutable_keys == {"spoiler_peek_enabled"}
+            ):
+                return store.update_lobby_seat(seat_id, args)
+            raise PermissionError(
+                "RPC 'lobby.update_seat' requires Host/GM/Co-GM permission "
+                "(or host_player toggling own spoiler_peek_enabled)."
+            )
         return store.update_lobby_seat(str(args["seat_id"]), args)
 
     if method == "multiplayer.status":
@@ -662,12 +711,20 @@ def dispatch_rpc_method(
         rt = store.ensure_active_runtime()
         channel = str(args["channel"]) if args.get("channel") else None
         language = str(args["language"]) if args.get("language") else None
+        expected_seq = (
+            int(str(args["expected_event_seq"]))
+            if args.get("expected_event_seq") is not None
+            else None
+        )
+        now_ms = int(str(args["now_ms"])) if args.get("now_ms") is not None else None
         res = rt.execute_mud_command(
             str(args.get("command", "look")),
             seat_id=seat_id,
             seat_role=seat_role,
             channel=channel,
             language=language,
+            expected_event_seq=expected_seq,
+            now_ms=now_ms,
         )
         store._persist_active_engine()
         return res.model_dump(mode="json")
@@ -885,6 +942,34 @@ class MeddahHeadlessServer:
             writer.close()
             return
 
+        if method == "GET" and path == "/api/v1/ruleset/active.rpgrules":
+            if is_unix:
+                authed, _sid, _srole = True, "seat_host", "gm"
+            else:
+                authed, _sid, _srole = self._authenticate_tcp(headers, q_token, allow_seat=True)
+            if not authed:
+                await self._send_http(writer, 401, "Unauthorized", b'{"error":"Unauthorized"}')
+                writer.close()
+                return
+            eng = self.store.active_engine
+            if eng is None:
+                await self._send_http(writer, 404, "Not Found", b'{"error":"No active ruleset"}')
+                writer.close()
+                return
+            with tempfile.TemporaryDirectory() as tmp_d:
+                zip_path = Path(tmp_d) / f"{eng.ruleset.manifest.package_id}.rpgrules"
+                export_ruleset_package(eng.ruleset, zip_path, redacted_compendium=True)
+                zip_bytes = zip_path.read_bytes()
+            await self._send_http(
+                writer,
+                200,
+                "OK",
+                zip_bytes,
+                content_type="application/zip",
+            )
+            writer.close()
+            return
+
         if method == "GET" and path == "/ws/mud":
             ws_key = headers.get("sec-websocket-key")
             if not ws_key or headers.get("upgrade", "").lower() != "websocket":
@@ -929,6 +1014,28 @@ class MeddahHeadlessServer:
                 "mud.command",
                 "mud.attach_info",
                 "session.snapshot",
+                "session.list_reports",
+                "session.list_backups",
+                "session.restore_backup",
+                "session.resume_interrupted",
+                "session.rewind",
+                "session.wrap_up",
+                "timeline.fork",
+                "timeline.switch",
+                "timeline.list",
+                "timeline.verify_recovery",
+                "usage.summary",
+                "usage.set_budget",
+                "usage.set_price",
+                "system.diagnostics",
+                "package.export_campaign",
+                "package.import_campaign",
+                "package.export_world",
+                "package.import_world",
+                "package.export_ruleset",
+                "package.import_ruleset",
+                "package.stage_import_ruleset",
+                "lobby.update_seat",
                 "module.action",
                 "vtt.action",
                 "sheet.action",
@@ -1140,6 +1247,28 @@ class MeddahHeadlessServer:
                 payload={"xcard": result},
             )
             return
+        if (
+            method == "handout.action"
+            and params.get("action") in {"show_handout", "whisper_handout"}
+            and isinstance(result, Mapping)
+            and bool(result.get("pop_up", False))
+        ):
+            ws_meta_popup: dict[str, object] | None = None
+            if result.get("visibility_mode") == "selected_seats":
+                allowed = result.get("allowed_seat_ids")
+                ws_meta_popup = {
+                    "private_recipient_seats": list(allowed)
+                    if isinstance(allowed, (list, tuple, set))
+                    else []
+                }
+            await self._broadcast_ws_event(
+                event_type="handout_popup",
+                source_seat_id=source_seat_id,
+                room_id=None,
+                payload={"handout": result.get("handout")},
+                ws_meta=ws_meta_popup,
+            )
+            return
         mutating_prefixes = (
             "mud.command",
             "vtt.action",
@@ -1207,6 +1336,32 @@ class MeddahHeadlessServer:
                     continue
 
                 msg = json.loads(payload.decode("utf-8"))
+                if msg.get("type") == "handshake":
+                    client_ver = str(msg.get("protocol_version", "1.0"))
+                    compat_ok, _minor_drift, compat_reason = check_protocol_compatibility(
+                        client_ver, "1.0"
+                    )
+                    active_hash = (
+                        self.store.active_engine.ruleset.content_hash()
+                        if self.store.active_engine is not None
+                        else None
+                    )
+                    client_hash = str(msg["ruleset_hash"]) if msg.get("ruleset_hash") else None
+                    mismatch = bool(active_hash and client_hash and client_hash != active_hash)
+                    ack = json.dumps(
+                        {
+                            "type": "handshake_ack",
+                            "compatible": compat_ok,
+                            "reason": compat_reason,
+                            "server_protocol_version": "1.0",
+                            "ruleset_hash": active_hash,
+                            "ruleset_mismatch": mismatch,
+                            "ruleset_download_url": "/api/v1/ruleset/active.rpgrules",
+                        }
+                    ).encode("utf-8")
+                    writer.write(_encode_ws_frame(ack, opcode=0x1, mask=False))
+                    await writer.drain()
+                    continue
                 if seat_id != "seat_host" and seat_role not in {"host", "gm", "co_gm"}:
                     forbidden = find_forbidden_guest_fields(msg)
                     if forbidden:
@@ -1223,6 +1378,8 @@ class MeddahHeadlessServer:
                 cid = str(msg["campaign_id"]) if msg.get("campaign_id") else None
                 channel = str(msg["channel"]) if msg.get("channel") else None
                 language = str(msg["language"]) if msg.get("language") else None
+                expected_seq = msg.get("expected_event_seq")
+                now_ms_val = msg.get("now_ms")
                 res_room: str | None = None
                 turn_payload: object | None = None
                 try:
@@ -1234,6 +1391,8 @@ class MeddahHeadlessServer:
                             "campaign_id": cid,
                             "channel": channel,
                             "language": language,
+                            "expected_event_seq": expected_seq,
+                            "now_ms": now_ms_val,
                         },
                         seat_id=seat_id,
                         seat_role=seat_role,

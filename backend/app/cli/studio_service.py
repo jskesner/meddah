@@ -9,6 +9,7 @@ from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 from typing import TYPE_CHECKING, Literal, cast
 
+from app.agents import LlmRequest, LlmRouter
 from app.cli.studio_phase2_helpers import (
     analyze_ruleset_dependencies,
     list_paradigm_example_templates,
@@ -26,7 +27,9 @@ from app.ingestion import (
     ProbeCheckpointState,
     ProposalDecision,
     RulesetPatchSpec,
+    SourceCitation,
     SourceKind,
+    StagingBlockProposal,
     SubpageDiscoveryCandidate,
     SystemWizardConfig,
     TierBMicroProbeRequest,
@@ -68,6 +71,7 @@ from app.ruleset_vm import (
     explain_ast_deterministically,
     resolve_randomizer,
 )
+from app.storage import import_ruleset_package
 
 if TYPE_CHECKING:
     from app.cli.campaign_store import HeadlessLibraryStore
@@ -752,7 +756,12 @@ class RulesetStudioService:
             "proposed_ruleset": res.proposed_ruleset.model_dump(mode="json"),
         }
 
-    def run_ai_architect(self, params: Mapping[str, object]) -> dict[str, object]:
+    def run_ai_architect(
+        self,
+        params: Mapping[str, object],
+        *,
+        llm_router: LlmRouter | None = None,
+    ) -> dict[str, object]:
         """Run scoped AI Ruleset Co-Designer patch synthesis & stage diff proposals."""
         rs = self._resolve_target_or_active_ruleset(params)
         user_req = str(
@@ -760,9 +769,23 @@ class RulesetStudioService:
         ).strip()
         raw_patch = params.get("patch_override")
 
-        def _patch_fn(_scoped: object) -> RulesetPatchSpec:
+        def _patch_fn(scoped: object) -> RulesetPatchSpec:
             if isinstance(raw_patch, Mapping):
                 return RulesetPatchSpec.model_validate(dict(cast(Mapping[str, object], raw_patch)))
+            if llm_router is not None and llm_router.config.tier != "tier_a_none":
+                prompt_text = str(getattr(scoped, "prompt_text", user_req))
+                resp = llm_router.complete(
+                    LlmRequest(
+                        task_id="ruleset_co_designer",
+                        prompt_text=prompt_text,
+                        json_schema=RulesetPatchSpec.model_json_schema(),
+                    )
+                )
+                if resp.parsed_json is not None:
+                    try:
+                        return RulesetPatchSpec.model_validate(resp.parsed_json)
+                    except Exception:
+                        pass
             first_pool = next(iter(sorted(rs.resource_pools)), "vitality")
             return inject_subsystem_pattern(
                 rs,
@@ -783,6 +806,104 @@ class RulesetStudioService:
             "impacted_keys": list(res.impacted_keys),
             "validation_errors": list(res.validation_errors),
             "proposed_ruleset": res.proposed_ruleset.model_dump(mode="json"),
+        }
+
+    def stage_ruleset_archive_import(
+        self,
+        archive_path: Path,
+        *,
+        target_ruleset_id: str | None = None,
+    ) -> dict[str, object]:
+        """Unpack a `.rpgrules` archive and stage its blocks in the Diff Workbench."""
+        incoming_rs, manifest = import_ruleset_package(Path(archive_path))
+        existing_rs: RulesetSchema | None = None
+        if target_ruleset_id:
+            try:
+                existing_rs, _ = self.store.load_ruleset(target_ruleset_id)
+            except KeyError:
+                existing_rs = None
+        elif self.store.active_engine is not None:
+            existing_rs = self.store.active_engine.ruleset
+
+        proposals: list[StagingBlockProposal] = []
+        citation = SourceCitation(
+            source_name=Path(archive_path).name,
+            source_kind="rpgrules",
+        )
+        categories: list[tuple[str, Mapping[str, object], Mapping[str, object]]] = [
+            ("property", incoming_rs.properties, existing_rs.properties if existing_rs else {}),
+            (
+                "resource_pool",
+                incoming_rs.resource_pools,
+                existing_rs.resource_pools if existing_rs else {},
+            ),
+            ("resolution", incoming_rs.resolutions, existing_rs.resolutions if existing_rs else {}),
+            ("condition", incoming_rs.conditions, existing_rs.conditions if existing_rs else {}),
+            ("action", incoming_rs.actions, existing_rs.actions if existing_rs else {}),
+            ("form", incoming_rs.forms, existing_rs.forms if existing_rs else {}),
+        ]
+        for cat, inc_map, ex_map in categories:
+            for key in sorted(inc_map):
+                inc_dump = cast(object, inc_map[key])
+                prop_payload = (
+                    inc_dump.model_dump(mode="json")  # type: ignore[union-attr]
+                    if hasattr(inc_dump, "model_dump")
+                    else {}
+                )
+                ex_dump = cast(object | None, ex_map.get(key))
+                ex_payload = (
+                    ex_dump.model_dump(mode="json")  # type: ignore[union-attr]
+                    if ex_dump is not None and hasattr(ex_dump, "model_dump")
+                    else None
+                )
+                diff_status: Literal["NEW", "MODIFIED", "UNCHANGED"] = (
+                    "NEW"
+                    if ex_payload is None
+                    else ("UNCHANGED" if ex_payload == prop_payload else "MODIFIED")
+                )
+                proposals.append(
+                    StagingBlockProposal(
+                        proposal_id=f"rpgrules_{cat}_{key}",
+                        block_category=cast(
+                            Literal[
+                                "property",
+                                "resource_pool",
+                                "resolution",
+                                "condition",
+                                "action",
+                                "form",
+                            ],
+                            cat,
+                        ),
+                        block_key=key,
+                        proposed_payload=prop_payload,
+                        existing_payload=ex_payload,
+                        diff_status=diff_status,
+                        confidence_score=1.0,
+                        source_citation=citation,
+                    )
+                )
+
+        job_id = f"job_rpgrules_{incoming_rs.manifest.package_id}_{len(self._staging_jobs) + 1}"
+        job = IngestionStagingJob(
+            job_id=job_id,
+            source_name=Path(archive_path).name,
+            source_kind="rpgrules",
+            proposals=tuple(proposals),
+        )
+        self._staging_jobs[job_id] = job
+        self._job_meta[job_id] = {
+            "target_ruleset_id": (
+                existing_rs.manifest.package_id
+                if existing_rs is not None
+                else incoming_rs.manifest.package_id
+            ),
+            "package_id": incoming_rs.manifest.package_id,
+            "name": incoming_rs.manifest.name,
+        }
+        return {
+            "job": job.model_dump(mode="json"),
+            "manifest": manifest.model_dump(mode="json"),
         }
 
     def build_formula(self, params: Mapping[str, object]) -> dict[str, object]:

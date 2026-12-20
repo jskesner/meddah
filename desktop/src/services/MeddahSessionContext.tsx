@@ -1,16 +1,20 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { loadStoredJson, saveStoredJson, STORAGE_KEYS } from "../features/workspace/workspaceStorage.ts";
 import { MeddahApiClient } from "./meddahClient.ts";
 import type {
   CampaignSummary,
   ConnectionState,
   GpuCheckResult,
+  HandoutPopupPayload,
   HealthResponse,
   LaunchMode,
   LobbyInvite,
   LobbyStatus,
   MudTurnResult,
   RulesetSummary,
+  RulesetSyncStatus,
   RulesetValidationResult,
+  SavedGuestSession,
   SeatRoleId,
   SessionSnapshot,
   SessionStatus,
@@ -41,12 +45,23 @@ export interface MeddahSessionContextValue {
   latestApprovedSeatToken: string | null;
   waitingRequestId: string | null;
   prefillInviteCode: string;
+  activePopupHandout: HandoutPopupPayload | null;
+  savedGuestSession: SavedGuestSession | null;
+  rulesetSyncStatus: RulesetSyncStatus | null;
   errorMessage: string | null;
   busy: boolean;
   startLocalSidecar: (options: SidecarStartOptions) => Promise<void>;
   stopLocalSidecar: () => Promise<void>;
   connectRemote: (url: string, authToken: string, mode?: LaunchMode) => Promise<void>;
-  joinViaInvite: (url: string, inviteCode: string, displayName: string) => Promise<void>;
+  joinViaInvite: (
+    url: string,
+    inviteCode: string,
+    displayName: string,
+    opts?: { rememberDevice?: boolean; deviceToken?: string },
+  ) => Promise<void>;
+  reconnectSavedGuest: () => Promise<void>;
+  clearSavedGuest: () => void;
+  dismissPopupHandout: () => void;
   disconnect: () => void;
   refreshAll: () => Promise<void>;
   refreshSnapshot: () => Promise<void>;
@@ -132,6 +147,11 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   const [latestApprovedSeatToken, setLatestApprovedSeatToken] = useState<string | null>(null);
   const [waitingRequestId, setWaitingRequestId] = useState<string | null>(null);
   const [prefillInviteCode] = useState<string>(() => extractInviteCodeFromLocation());
+  const [activePopupHandout, setActivePopupHandout] = useState<HandoutPopupPayload | null>(null);
+  const [savedGuestSession, setSavedGuestSession] = useState<SavedGuestSession | null>(() =>
+    loadStoredJson<SavedGuestSession | null>(STORAGE_KEYS.guestSession, null),
+  );
+  const [rulesetSyncStatus, setRulesetSyncStatus] = useState<RulesetSyncStatus | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
 
@@ -205,22 +225,51 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   );
 
   const attachSocket = useCallback(
-    (client: MeddahApiClient) => {
+    (client: MeddahApiClient, rulesetHash?: string | null) => {
       closeSocket();
-      const ws = client.openMudSocket({
-        onOpen: () => setWsConnected(true),
-        onTurn: () => {
-          void refreshSnapshotWithClient(client, "active");
+      const ws = client.openMudSocket(
+        {
+          onOpen: () => setWsConnected(true),
+          onTurn: () => {
+            void refreshSnapshotWithClient(client, "active");
+          },
+          onSnapshotUpdated: () => {
+            void refreshSnapshotWithClient(client, "active");
+          },
+          onSafetyAlert: () => {
+            void refreshSnapshotWithClient(client, "active");
+          },
+          onHandshakeAck: (msg) => {
+            const sync: RulesetSyncStatus = {
+              compatible: msg.compatible !== false,
+              ruleset_mismatch: Boolean(msg.ruleset_mismatch),
+              ruleset_hash: typeof msg.ruleset_hash === "string" ? msg.ruleset_hash : null,
+              reason: typeof msg.reason === "string" ? msg.reason : undefined,
+            };
+            setRulesetSyncStatus(sync);
+            if (sync.ruleset_mismatch) {
+              void client.downloadActiveRulesetArchive().catch(() => undefined);
+            }
+          },
+          onHandoutPopup: (raw) => {
+            if (raw && typeof raw.title === "string") {
+              setActivePopupHandout({
+                handout_id: typeof raw.handout_id === "string" ? raw.handout_id : "popup",
+                title: raw.title,
+                markdown_body: typeof raw.markdown_body === "string" ? raw.markdown_body : undefined,
+                body: typeof raw.body === "string" ? raw.body : undefined,
+                language_id: typeof raw.language_id === "string" ? raw.language_id : null,
+                media_sha256: typeof raw.media_sha256 === "string" ? raw.media_sha256 : undefined,
+                media_mime: typeof raw.media_mime === "string" ? raw.media_mime : undefined,
+              });
+            }
+            void refreshSnapshotWithClient(client, "active");
+          },
+          onError: (msg) => setErrorMessage(msg),
+          onClose: () => setWsConnected(false),
         },
-        onSnapshotUpdated: () => {
-          void refreshSnapshotWithClient(client, "active");
-        },
-        onSafetyAlert: () => {
-          void refreshSnapshotWithClient(client, "active");
-        },
-        onError: (msg) => setErrorMessage(msg),
-        onClose: () => setWsConnected(false),
-      });
+        { protocol_version: "1.0", ruleset_hash: rulesetHash ?? null },
+      );
       wsRef.current = ws;
     },
     [closeSocket, refreshSnapshotWithClient],
@@ -250,13 +299,13 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
       try {
         const client = new MeddahApiClient(url, authToken);
         const preferAdmin = !authToken.trim().startsWith("mdh_seat_");
-        await syncWithClient(client, preferAdmin);
+        const synced = await syncWithClient(client, preferAdmin);
         clientRef.current = client;
         setServerUrl(url.trim());
         setToken(authToken.trim());
         setLaunchMode(mode);
         setConnectionState("connected");
-        attachSocket(client);
+        attachSocket(client, synced.sessionStatus.ruleset_hash);
       } catch (err) {
         setConnectionState("error");
         setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -283,13 +332,13 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
           throw new Error("Sidecar started without a valid URL or admin token.");
         }
         const client = new MeddahApiClient(started.url, started.adminToken);
-        await syncWithClient(client, true);
+        const synced = await syncWithClient(client, true);
         clientRef.current = client;
         setServerUrl(started.url);
         setToken(started.adminToken);
         setLaunchMode(options.launchMode);
         setConnectionState("connected");
-        attachSocket(client);
+        attachSocket(client, synced.sessionStatus.ruleset_hash);
       } catch (err) {
         setConnectionState("error");
         setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -329,7 +378,12 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   }, [closeSocket]);
 
   const joinViaInvite = useCallback(
-    async (url: string, inviteCode: string, displayName: string) => {
+    async (
+      url: string,
+      inviteCode: string,
+      displayName: string,
+      opts?: { rememberDevice?: boolean; deviceToken?: string },
+    ) => {
       setBusy(true);
       setErrorMessage(null);
       setConnectionState("connecting");
@@ -340,21 +394,37 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         const hs = await anonClient.rpc<{
           handshake: { status: string; waiting_request_id?: string | null; reason?: string };
           seat_token?: string;
+          device_token?: string | null;
         }>("lobby.handshake", {
           invite_code: inviteCode.trim(),
           display_name: displayName.trim() || "Guest Player",
           client_kind: isElectron ? "desktop" : "web",
+          remember_device: Boolean(opts?.rememberDevice),
+          ...(opts?.deviceToken ? { device_token: opts.deviceToken } : {}),
         });
+        if (opts?.rememberDevice && hs.device_token) {
+          const saved: SavedGuestSession = {
+            serverUrl: url.trim(),
+            deviceToken: hs.device_token,
+            displayName: displayName.trim() || "Guest Player",
+            inviteCode: inviteCode.trim(),
+            savedAtIso: new Date().toISOString(),
+          };
+          saveStoredJson(STORAGE_KEYS.guestSession, saved);
+          setSavedGuestSession(saved);
+        }
         setServerUrl(url.trim());
         setLaunchMode("invite_guest");
         if (hs.seat_token) {
           const seatClient = new MeddahApiClient(url, hs.seat_token);
-          await syncWithClient(seatClient, false);
+          const synced = await syncWithClient(seatClient, false);
           clientRef.current = seatClient;
           setToken(hs.seat_token);
-          setSeatRole("player");
+          if (!synced.sessionStatus.active_campaign_id) {
+            setSeatRole("player");
+          }
           setConnectionState("connected");
-          attachSocket(seatClient);
+          attachSocket(seatClient, synced.sessionStatus.ruleset_hash);
           return;
         }
         setWaitingRequestId(hs.handshake.waiting_request_id ?? null);
@@ -369,6 +439,27 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     },
     [attachSocket, isElectron, syncWithClient],
   );
+
+  const reconnectSavedGuest = useCallback(async () => {
+    if (!savedGuestSession) {
+      throw new Error("No saved guest device session found.");
+    }
+    await joinViaInvite(
+      savedGuestSession.serverUrl,
+      savedGuestSession.inviteCode ?? "",
+      savedGuestSession.displayName,
+      { rememberDevice: true, deviceToken: savedGuestSession.deviceToken },
+    );
+  }, [joinViaInvite, savedGuestSession]);
+
+  const clearSavedGuest = useCallback(() => {
+    saveStoredJson(STORAGE_KEYS.guestSession, null);
+    setSavedGuestSession(null);
+  }, []);
+
+  const dismissPopupHandout = useCallback(() => {
+    setActivePopupHandout(null);
+  }, []);
 
   const disconnect = useCallback(() => {
     closeSocket();
@@ -710,12 +801,18 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         latestApprovedSeatToken,
         waitingRequestId,
         prefillInviteCode,
+        activePopupHandout,
+        savedGuestSession,
+        rulesetSyncStatus,
         errorMessage,
         busy,
         startLocalSidecar,
         stopLocalSidecar,
         connectRemote,
         joinViaInvite,
+        reconnectSavedGuest,
+        clearSavedGuest,
+        dismissPopupHandout,
         disconnect,
         refreshAll,
         refreshSnapshot,

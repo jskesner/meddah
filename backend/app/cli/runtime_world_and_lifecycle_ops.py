@@ -19,6 +19,8 @@ from app.storage import (
     BudgetConfig,
     CampaignPins,
     ChronicleLogEntry,
+    PriceTableEntry,
+    ProviderCategory,
     SessionRecord,
     SessionReportBundle,
 )
@@ -142,10 +144,64 @@ def set_usage_budget(rt: SessionRuntime, params: Mapping[str, object]) -> dict[s
             if k in {"llm", "image", "tts"} and v is not None
         }
     rt.budget_config = cur.model_copy(update=updates)
+    rt.llm_router.set_budget_config(rt.budget_config)
     (rt.campaign_dir / "budget.json").write_text(
         rt.budget_config.model_dump_json(indent=2) + "\n", encoding="utf-8"
     )
     return get_usage_summary_payload(rt)
+
+
+def set_usage_price(rt: SessionRuntime, params: Mapping[str, object]) -> dict[str, object]:
+    """Add or update an editable provider/model unit price entry in UsageLedgerStore."""
+    provider = str(params.get("provider", "custom")).strip() or "custom"
+    model = str(params.get("model", "default")).strip() or "default"
+    cat_raw = str(params.get("category", "llm"))
+    category: ProviderCategory = (
+        cast(ProviderCategory, cat_raw) if cat_raw in {"llm", "image", "tts"} else "llm"
+    )
+    entry = PriceTableEntry(
+        provider=provider,
+        model=model,
+        category=category,
+        input_usd_per_1m_tokens=max(0.0, float(str(params.get("input_usd_per_1m_tokens", 0.0)))),
+        output_usd_per_1m_tokens=max(0.0, float(str(params.get("output_usd_per_1m_tokens", 0.0)))),
+        cached_usd_per_1m_tokens=max(0.0, float(str(params.get("cached_usd_per_1m_tokens", 0.0)))),
+        per_image_usd=max(0.0, float(str(params.get("per_image_usd", 0.0)))),
+        usd_per_1k_chars=max(0.0, float(str(params.get("usd_per_1k_chars", 0.0)))),
+        is_local=bool(params.get("is_local", False)),
+    )
+    rt.usage_ledger.set_price_entry(entry)
+    return get_usage_summary_payload(rt)
+
+
+def build_sanitized_diagnostics_bundle(
+    rt: SessionRuntime,
+    *,
+    server_mode: str,
+) -> dict[str, object]:
+    """Return a sanitized support diagnostics bundle with zero tokens or API keys."""
+    summary = rt.usage_ledger.summarize()
+    return {
+        "protocol_version": "1.0",
+        "server_mode": server_mode,
+        "ai_provider": rt.ai_provider,
+        "campaign_id": rt.engine.campaign.campaign_id,
+        "ruleset_id": rt.engine.ruleset.manifest.package_id,
+        "ruleset_hash": rt.engine.ruleset.content_hash(),
+        "event_count": len(rt.engine.event_log),
+        "event_seq": rt.engine.state.event_seq,
+        "active_branch_id": rt.event_store.get_pins().active_branch_id,
+        "recovery_report": (
+            rt.recovery_report.model_dump(mode="json") if rt.recovery_report else None
+        ),
+        "interrupted_session_count": len(rt.interrupted_sessions),
+        "usage_summary": summary.model_dump(mode="json"),
+        "lobby_seat_count": len(rt.lobby.seats),
+        "pending_waiting_room_count": sum(
+            1 for r in rt.lobby.waiting_room.values() if r.status == "pending"
+        ),
+        "gpu_inventory": rt.gpu_inventory.model_dump(mode="json"),
+    }
 
 
 def begin_lifecycle_session(rt: SessionRuntime) -> SessionRecord:

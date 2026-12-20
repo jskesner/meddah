@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 import re
 import urllib.error
 import urllib.request
+from collections.abc import AsyncIterator
 from typing import Literal, Protocol
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -416,3 +418,19 @@ class LlmRouter:
             completion_tokens=c_tok,
             prompt_hash=request.prompt_hash,
         )
+
+    async def acomplete(self, request: LlmRequest) -> LlmResponse:
+        """Execute completion off the asyncio event loop so async callers stay non-blocking."""
+        return await asyncio.to_thread(self.complete, request)
+
+    async def astream(self, request: LlmRequest) -> AsyncIterator[str]:
+        """Stream completion chunks asynchronously while honoring Tier A & budget gating."""
+        resp = await self.acomplete(request)
+        if resp.used_zero_ai_short_circuit or resp.budget_blocked:
+            return
+        text = resp.narration_text or resp.raw_text
+        if not text:
+            return
+        tokens = text.split(" ")
+        for idx, tok in enumerate(tokens):
+            yield tok if idx == 0 else f" {tok}"

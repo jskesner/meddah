@@ -168,6 +168,7 @@ def build_configured_llm_router(
             api_key=api_key,
         ),
         usage_ledger=rt.usage_ledger,
+        budget_config=rt.budget_config,
     )
 
 
@@ -648,16 +649,35 @@ def _route_freeform_through_orchestrator(
         deed_summaries=recent_deeds,
         active_quest_summary=active_st.title if active_st else "",
     )
-    ai_res = rt.ai_orchestrator.run_gm_turn(
-        rt.engine.ruleset,
-        rt.engine.state,
-        actor_id=rt.engine.active_entity_id,
-        player_input=turn.command_raw,
-        context_sections=ctx,
-        scene_node=node,
-        chronology=chron,
-        session_id=rt.engine.campaign.campaign_id,
-    )
+    rt.fallback_router.advance_tick()
+    queued_id: str | None = None
+    if rt.llm_router.config.tier != "tier_a_none":
+        rt.llm_queue.enqueue(
+            turn.current_room_id,
+            LlmRequest(
+                task_id="gm_turn",
+                prompt_id="tool_proposal",
+                prompt_text=turn.command_raw,
+            ),
+        )
+        acquired = rt.llm_queue.acquire_next()
+        if acquired is not None:
+            queued_id = acquired.job_id
+    try:
+        ai_res = rt.ai_orchestrator.run_gm_turn(
+            rt.engine.ruleset,
+            rt.engine.state,
+            actor_id=rt.engine.active_entity_id,
+            player_input=turn.command_raw,
+            context_sections=ctx,
+            scene_node=node,
+            chronology=chron,
+            session_id=rt.engine.campaign.campaign_id,
+            safety_directive=rt.safety_pipeline.system_prompt_directive(),
+        )
+    finally:
+        if queued_id is not None:
+            rt.llm_queue.complete_in_flight(queued_id)
     if not ai_res.used_deterministic_fallback:
         rt.engine.state = ai_res.scene_state
         rt.engine.event_log.extend(ai_res.vm_events)
