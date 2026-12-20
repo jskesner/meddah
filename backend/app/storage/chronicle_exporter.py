@@ -202,6 +202,15 @@ class ChronicleStore:
             )
         return bm
 
+    def remove_bookmark(self, *, log_id: str, seat_id: str) -> bool:
+        """Delete pinned moment bookmark matching log_id + seat_id."""
+        with self._transaction(immediate=True) as conn:
+            cur = conn.execute(
+                "DELETE FROM moment_bookmarks WHERE log_id = ? AND seat_id = ?",
+                (log_id, seat_id),
+            )
+        return cur.rowcount > 0
+
     def list_bookmarks(self, *, seat_id: str | None = None) -> list[MomentBookmark]:
         """List pinned moment bookmarks ordered chronologically."""
         with self._transaction(immediate=False) as conn:

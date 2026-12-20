@@ -157,8 +157,19 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
 
   const clientRef = useRef<MeddahApiClient | null>(null);
   const wsRef = useRef<WebSocket | null>(null);
+  const explicitDisconnectRef = useRef(false);
+  const reconnectAttemptsRef = useRef(0);
+  const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  const clearReconnectTimer = useCallback(() => {
+    if (reconnectTimerRef.current !== null) {
+      clearTimeout(reconnectTimerRef.current);
+      reconnectTimerRef.current = null;
+    }
+  }, []);
 
   const closeSocket = useCallback(() => {
+    clearReconnectTimer();
     if (wsRef.current) {
       try {
         wsRef.current.close();
@@ -168,7 +179,7 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
       wsRef.current = null;
     }
     setWsConnected(false);
-  }, []);
+  }, [clearReconnectTimer]);
 
   const refreshSnapshotWithClient = useCallback(async (client: MeddahApiClient, activeCid: string | null) => {
     if (!activeCid) {
@@ -225,8 +236,12 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   );
 
   const attachSocket = useCallback(
-    (client: MeddahApiClient, cacheKey: string) => {
+    (client: MeddahApiClient, cacheKey: string, isReconnect = false) => {
       closeSocket();
+      explicitDisconnectRef.current = false;
+      if (!isReconnect) {
+        reconnectAttemptsRef.current = 0;
+      }
       const cachedHashes = loadStoredJson<Record<string, string>>(
         STORAGE_KEYS.cachedRulesetHashes,
         {},
@@ -234,7 +249,10 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
       const clientCachedHash = cachedHashes[cacheKey] ?? null;
       const ws = client.openMudSocket(
         {
-          onOpen: () => setWsConnected(true),
+          onOpen: () => {
+            reconnectAttemptsRef.current = 0;
+            setWsConnected(true);
+          },
           onTurn: () => {
             void refreshSnapshotWithClient(client, "active");
           },
@@ -293,14 +311,41 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
             }
             void refreshSnapshotWithClient(client, "active");
           },
+          onServerShutdown: (notice) => {
+            explicitDisconnectRef.current = true;
+            clearReconnectTimer();
+            setErrorMessage(notice);
+            setWsConnected(false);
+          },
           onError: (msg) => setErrorMessage(msg),
-          onClose: () => setWsConnected(false),
+          onClose: () => {
+            setWsConnected(false);
+            const isTestEnv =
+              typeof import.meta !== "undefined" &&
+              (import.meta as { env?: { MODE?: string } }).env?.MODE === "test";
+            if (
+              !explicitDisconnectRef.current &&
+              !isTestEnv &&
+              clientRef.current === client &&
+              reconnectAttemptsRef.current < 5
+            ) {
+              const attempt = reconnectAttemptsRef.current;
+              reconnectAttemptsRef.current += 1;
+              const delayMs = Math.min(8000, 1000 * 2 ** attempt);
+              clearReconnectTimer();
+              reconnectTimerRef.current = setTimeout(() => {
+                if (!explicitDisconnectRef.current && clientRef.current === client) {
+                  attachSocket(client, cacheKey, true);
+                }
+              }, delayMs);
+            }
+          },
         },
         { protocol_version: "1.0", ruleset_hash: clientCachedHash },
       );
       wsRef.current = ws;
     },
-    [closeSocket, refreshSnapshotWithClient],
+    [clearReconnectTimer, closeSocket, refreshSnapshotWithClient],
   );
 
   const refreshAll = useCallback(async () => {
@@ -381,6 +426,7 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   );
 
   const stopLocalSidecar = useCallback(async () => {
+    explicitDisconnectRef.current = true;
     closeSocket();
     clientRef.current = null;
     if (window.meddahDesktop?.sidecar) {
@@ -531,6 +577,7 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   }, []);
 
   const disconnect = useCallback(() => {
+    explicitDisconnectRef.current = true;
     closeSocket();
     clientRef.current = null;
     setConnectionState("offline");
@@ -864,7 +911,8 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         | "director.action"
         | "studio.action"
         | "safety.action"
-        | "module.action",
+        | "module.action"
+        | "media.action",
       action: string,
       params: Record<string, unknown> = {},
     ) => {

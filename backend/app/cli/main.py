@@ -421,7 +421,7 @@ def main(
                 serve_web_client=bool(args.serve_web_client),
                 web_client_dir=Path(wc_raw) if wc_raw else None,
             )
-            secret_path = store.config_dir / "admin.token"
+            secret_path = store.config_dir / "meddah_admin_token.secret"
             out_stream.write(
                 f"Starting Meddah server on http://{args.host}:{args.port} "
                 f"(mode={store.server_mode}, ai={store.ai_provider}, admin_token={token[:10]}..., "

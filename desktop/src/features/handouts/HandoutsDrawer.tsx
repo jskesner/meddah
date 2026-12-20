@@ -113,36 +113,32 @@ export function HandoutsDrawer({
 
   useEffect(() => {
     if (!liveHandouts) return;
-    if (liveHandouts.journals.length > 0) {
-      setJournals(
-        liveHandouts.journals.map((j) => {
-          const rawTier: string = j.tier ?? j.visibility ?? "shared_party";
-          const mappedTier: JournalTier =
-            rawTier === "gm_only" || rawTier === "gm"
-              ? "gm"
-              : rawTier === "private_player" || rawTier === "private"
-                ? "private"
-                : "party";
-          return {
-            id: j.entry_id,
-            tier: mappedTier,
-            title: j.title,
-            body: j.markdown_body ?? j.body ?? "",
-          };
-        }),
-      );
-    }
-    if (liveHandouts.codex.length > 0) {
-      setCodex(
-        liveHandouts.codex.map((c) => ({
-          id: c.entry_id,
-          title: c.title,
-          category: c.category,
-          discovered: c.discovered_all_party ?? c.discovered ?? true,
-          summary: c.summary,
-        })),
-      );
-    }
+    setJournals(
+      liveHandouts.journals.map((j) => {
+        const rawTier: string = j.tier ?? j.visibility ?? "shared_party";
+        const mappedTier: JournalTier =
+          rawTier === "gm_only" || rawTier === "gm"
+            ? "gm"
+            : rawTier === "private_player" || rawTier === "private"
+              ? "private"
+              : "party";
+        return {
+          id: j.entry_id,
+          tier: mappedTier,
+          title: j.title,
+          body: j.markdown_body ?? j.body ?? "",
+        };
+      }),
+    );
+    setCodex(
+      liveHandouts.codex.map((c) => ({
+        id: c.entry_id,
+        title: c.title,
+        category: c.category,
+        discovered: c.discovered_all_party ?? c.discovered ?? true,
+        summary: c.summary,
+      })),
+    );
   }, [liveHandouts]);
 
   useEffect(() => {
@@ -352,7 +348,7 @@ export function HandoutsDrawer({
               </form>
             )}
             <ul className="drawer-list" aria-label="Shared Handouts">
-              {(liveHandouts && liveHandouts.handouts.length > 0
+              {(liveHandouts
                 ? liveHandouts.handouts.map((h) => ({
                     id: h.handout_id,
                     title: h.title,

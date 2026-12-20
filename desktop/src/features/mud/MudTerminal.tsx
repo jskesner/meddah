@@ -141,9 +141,11 @@ export function MudTerminal({
   const [serverHits, setServerHits] = useState<Array<{
     log_id?: string;
     speaker?: string;
+    speaker_name?: string;
     text?: string;
     channel?: string;
     timestamp?: string;
+    created_at_iso?: string;
   }> | null>(null);
   const [localSavedIds, setLocalSavedIds] = useState<Record<string, boolean>>({});
   const [history, setHistory] = useState<string[]>([]);
@@ -283,9 +285,11 @@ export function MudTerminal({
                     entries?: Array<{
                       log_id?: string;
                       speaker?: string;
+                      speaker_name?: string;
                       text?: string;
                       channel?: string;
                       timestamp?: string;
+                      created_at_iso?: string;
                     }>;
                   };
                   const hitList = res.entries ?? [];
@@ -863,8 +867,10 @@ export function MudTerminal({
               <li key={hit.log_id ?? `fts-${idx}`} className="mud-log-row mud-entry-system">
                 <div className="mud-log-content">
                   <span className="mud-meta">
-                    {hit.timestamp ? `[${hit.timestamp}] ` : ""}
-                    {hit.speaker ?? "Chronicle"}
+                    {hit.created_at_iso || hit.timestamp
+                      ? `[${hit.created_at_iso ?? hit.timestamp}] `
+                      : ""}
+                    {hit.speaker_name ?? hit.speaker ?? "Chronicle"}
                     {hit.channel ? ` (${hit.channel})` : ""}:
                   </span>{" "}
                   <span>{hit.text ?? ""}</span>
@@ -953,12 +959,16 @@ export function MudTerminal({
                 }
                 aria-label={`Bookmark entry from ${entry.speaker}`}
                 onClick={() => {
+                  const currentlySaved =
+                    entry.bookmarked ||
+                    Boolean(localSavedIds[entry.id]) ||
+                    Boolean(serverBookmarks?.some((b) => b.log_id === entry.id));
                   onToggleBookmark(entry.id);
-                  setLocalSavedIds((prev) => ({ ...prev, [entry.id]: !prev[entry.id] }));
+                  setLocalSavedIds((prev) => ({ ...prev, [entry.id]: !currentlySaved }));
                   if (onHandoutAction) {
-                    void onHandoutAction("add_bookmark", {
+                    void onHandoutAction(currentlySaved ? "remove_bookmark" : "add_bookmark", {
                       log_id: entry.id,
-                      tag: "highlight",
+                      ...(currentlySaved ? {} : { tag: "highlight" }),
                     });
                   }
                 }}

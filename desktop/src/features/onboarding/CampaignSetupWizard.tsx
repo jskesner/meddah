@@ -74,11 +74,13 @@ export function CampaignSetupWizard({
   const [pingStatus, setPingStatus] = useState("");
   const [showTutorial, setShowTutorial] = useState(false);
 
-  const totalVramGb = Number(
-    (gpuInfo?.gpu_report as { total_vram_gb?: number } | undefined)?.total_vram_gb ?? 0,
-  );
+  const gpuReport = gpuInfo?.gpu_report as
+    | { vram_gb_estimate?: number; total_vram_gb?: number; recommended_ollama_model?: string }
+    | undefined;
+  const totalVramGb = Number(gpuReport?.vram_gb_estimate ?? gpuReport?.total_vram_gb ?? 0);
   const recommendedOllamaModel =
-    totalVramGb >= 16 ? "qwen2.5:14b" : totalVramGb >= 8 ? "qwen2.5:7b" : "llama3.2:3b";
+    gpuReport?.recommended_ollama_model ??
+    (totalVramGb >= 16 ? "qwen2.5:14b" : totalVramGb >= 8 ? "qwen2.5:7b" : "llama3.2:3b");
 
   useEffect(() => {
     if (availableRulesets && availableRulesets.length > 0 && !config.rulesetId) {

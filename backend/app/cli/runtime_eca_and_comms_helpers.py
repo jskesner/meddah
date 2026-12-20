@@ -145,7 +145,7 @@ def apply_custom_command_turn(
             eval_dc = evaluate_formula(mech.target_formula, eval_ctx)
             if isinstance(eval_dc, (int, float)) and not isinstance(eval_dc, bool):
                 target_num = eval_dc
-        r_res, _ = resolve_randomizer(
+        r_res, updated_decks = resolve_randomizer(
             mech.randomizer,
             rng,
             eval_ctx,
@@ -155,6 +155,19 @@ def apply_custom_command_turn(
             target_value=target_num,
             tiers=mech.tiers,
         )
+        for deck_id in sorted(updated_decks):
+            if rt.engine.state.decks.get(deck_id) != updated_decks[deck_id]:
+                rt.engine._apply_new_event(
+                    VmEvent(
+                        event_id=rt.engine._next_event_id(),
+                        event_type="DECK_UPDATED",
+                        actor_id=seat_id,
+                        payload={
+                            "deck_id": deck_id,
+                            "deck_state": updated_decks[deck_id].model_dump(mode="json"),
+                        },
+                    )
+                )
         if r_res.tier_id:
             matched_tier = next(
                 (t for t in mech.tiers if t.tier_id == r_res.tier_id),
@@ -257,10 +270,48 @@ def apply_custom_command_turn(
         )
 
     for eff in exec_res.effects:
+        out_lines.extend(
+            apply_single_eca_effect(
+                rt,
+                eff,
+                verb=verb,
+                eid=eid,
+                tgt_id=tgt_id,
+                seat_id=seat_id,
+            )
+        )
+
+    if exec_res.channeling_task is not None:
+        rt.active_channeling_tasks[eid] = exec_res.channeling_task
+        out_lines.append(
+            f"Channeling '{verb}' ({exec_res.channeling_task.remaining_turns} turn(s) remaining)."
+        )
+
+    sync_event_store(rt)
+    return exec_res, out_lines
+
+
+def apply_single_eca_effect(
+    rt: SessionRuntime,
+    eff: object,
+    *,
+    verb: str,
+    eid: str,
+    tgt_id: str | None = None,
+    seat_id: str = "seat_host",
+) -> list[str]:
+    """Apply a single EmittedCommandEffect against the live runtime state."""
+    from app.mud_parser.custom_commands import EmittedCommandEffect
+
+    if not isinstance(eff, EmittedCommandEffect):
+        return []
+    out_lines: list[str] = []
+    for _eff in (eff,):
         scope_eid = tgt_id if eff.target_scope == "target" and tgt_id else eid
         if scope_eid not in rt.engine.state.entities:
             scope_eid = eid
         scope_ent = rt.engine.state.entities[scope_eid]
+        cur_rm = rt.engine.entity_rooms.get(scope_eid, rt.engine.adventure.start_room_id)
 
         if eff.kind == "modify_pool" and eff.target_key:
             delta = int(eff.value) if isinstance(eff.value, (int, float)) else 0
@@ -334,7 +385,19 @@ def apply_custom_command_turn(
                             ),
                         )
                     else:
-                        next_inv = remove_item(inv_now, eff.target_key)
+                        rm_id = eff.target_key
+                        if rm_id not in inv_now.items:
+                            matched = next(
+                                (
+                                    iid
+                                    for iid, node in inv_now.items.items()
+                                    if node.template_id == eff.target_key
+                                ),
+                                None,
+                            )
+                            if matched is not None:
+                                rm_id = matched
+                        next_inv = remove_item(inv_now, rm_id)
                     rt.engine._apply_new_event(
                         VmEvent(
                             event_id=rt.engine._next_event_id(),
@@ -404,8 +467,7 @@ def apply_custom_command_turn(
         elif eff.room_text:
             out_lines.append(eff.room_text)
 
-    sync_event_store(rt)
-    return exec_res, out_lines
+    return out_lines
 
 
 def resolve_private_whisper_turn(

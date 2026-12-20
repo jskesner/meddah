@@ -73,6 +73,7 @@ export interface CampaignSummary {
   campaign_id: string;
   name: string;
   ruleset: string;
+  ruleset_id?: string;
   ruleset_hash: string;
   description: string;
   created_order?: number;
@@ -190,6 +191,7 @@ export interface GpuCheckResult {
     rocm_available?: boolean;
     cuda_available?: boolean;
     recommended_tier?: string;
+    recommended_ollama_model?: string;
   };
   allocation_plan: {
     hardware_tier: string;
@@ -272,6 +274,7 @@ export interface SessionSnapshot {
     active_room_id: string;
     active_room_name: string;
     adventure_outcome?: string | null;
+    matched_ending?: Record<string, unknown> | null;
   };
   modules?: {
     modules: ModuleStatusItem[];
@@ -447,6 +450,7 @@ export interface SessionSnapshot {
       description?: string;
       unlocked?: boolean;
       lock_reason?: string | null;
+      unlock_hint?: string | null;
     }>;
     creation_graph?: Record<string, unknown> | null;
     advancement?: {
@@ -697,6 +701,9 @@ export interface SessionSnapshot {
     gpu_plan: Record<string, unknown>;
     gpu_inventory?: Record<string, unknown>;
     audio_cue: Record<string, unknown>;
+    tts_backend?: string;
+    silent_subtitles?: boolean;
+    bus_prefs?: Record<string, { muted?: boolean; volume?: number }>;
     last_tts?: {
       backend_used: string;
       active_speaker_ids: string[];

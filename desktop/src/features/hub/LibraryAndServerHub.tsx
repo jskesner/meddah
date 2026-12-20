@@ -540,7 +540,7 @@ export function LibraryAndServerHub() {
                             <div>
                               <strong>{camp.name}</strong> (<code>{camp.campaign_id}</code>)
                               <div>
-                                Ruleset: <code>{camp.ruleset}</code>
+                                Ruleset: <code>{camp.ruleset_id || camp.ruleset}</code>
                               </div>
                             </div>
                             <div className="hub-actions-row">

@@ -56,7 +56,12 @@ from app.agents import (
     resolve_improvised_stunt,
     vote_quest_abandonment,
 )
-from app.agents.contracts import DialogueOutcomeSpec, DialogueSocialAction, StuntOutcomeKind
+from app.agents.contracts import (
+    DeedFact,
+    DialogueOutcomeSpec,
+    DialogueSocialAction,
+    StuntOutcomeKind,
+)
 from app.agents.deterministic_dialogue_broker import disposition_tier_for_score
 from app.agents.gm_difficulty_and_mercy_director import (
     AntiTpkPolicy,
@@ -70,8 +75,15 @@ from app.agents.quest_director import (
     CompanionStakeTier,
     TriggerKind,
 )
-from app.cli.models import HeadlessSeatRole, MudTurnResult, resolve_headless_secret
+from app.cli.models import (
+    HeadlessSeatRole,
+    MudTurnResult,
+    RoomNodeSpec,
+    resolve_headless_secret,
+)
+from app.cli.starter_adventure import _to_item_node
 from app.ingestion.compendium_index import CompendiumEntry, SourceCitation
+from app.ruleset_vm.inventory_graph import ItemNode, add_item
 from app.ruleset_vm.rng import DeterministicRngStream
 from app.ruleset_vm.vm import VmEvent, compute_entity_view, state_hash
 from app.storage import ChronicleLogEntry
@@ -566,10 +578,29 @@ def post_process_turn(
             tid = str(ev.payload.get("target_id") or ev.payload.get("entity_id") or "")
             if tid:
                 _advance_quests_for_trigger(rt, "kill", tid)
-        elif ev.event_type == "ITEM_ADDED":
+        elif ev.event_type == "ITEM_ADDED" or ev.event_type == "ITEM_TRANSFERRED":
             iid = str(ev.payload.get("item_id", ""))
             if iid:
                 _advance_quests_for_trigger(rt, "item", iid)
+        elif ev.event_type == "INVENTORY_EQUIPPED":
+            inv_raw = ev.payload.get("inventory")
+            if isinstance(inv_raw, Mapping) and isinstance(inv_raw.get("items"), Mapping):
+                for raw_iid, raw_node in cast(Mapping[str, object], inv_raw["items"]).items():
+                    _advance_quests_for_trigger(rt, "item", str(raw_iid))
+                    if isinstance(raw_node, Mapping) and raw_node.get("template_id"):
+                        tpl_id = str(raw_node["template_id"])
+                        if tpl_id != str(raw_iid):
+                            _advance_quests_for_trigger(rt, "item", tpl_id)
+
+    for npc_id in sorted(rt.engine.defeated_npcs):
+        _advance_quests_for_trigger(rt, "kill", npc_id)
+    for held_id in _held_item_ids(rt):
+        _advance_quests_for_trigger(rt, "item", held_id)
+        pc_inv = rt.engine.state.entity_inventories.get(rt.engine.active_entity_id)
+        if pc_inv is not None and held_id in pc_inv.items:
+            tpl_id = pc_inv.items[held_id].template_id
+            if tpl_id != held_id:
+                _advance_quests_for_trigger(rt, "item", tpl_id)
 
     for q_flag in sorted(rt.engine.story_flags):
         _advance_quests_for_trigger(rt, "rp_milestone", q_flag)
@@ -787,10 +818,23 @@ def _held_item_ids(rt: SessionRuntime) -> tuple[str, ...]:
     return tuple(sorted(inv.items)) if inv else ()
 
 
-def apply_dialogue_outcome(rt: SessionRuntime, outcome: object) -> None:
-    """Apply DialogueOutcomeSpec side effects (clues, items, clocks) to live runtime."""
+def _current_deed_tags(rt: SessionRuntime) -> tuple[str, ...]:
+    tags: set[str] = set(rt.engine.story_flags)
+    for deed in rt.deed_ledger.query_deeds(limit=200):
+        tags.update(deed.tags)
+    return tuple(sorted(tags))
+
+
+def apply_dialogue_outcome(
+    rt: SessionRuntime,
+    outcome: object,
+    *,
+    npc_id: str | None = None,
+) -> None:
+    """Apply DialogueOutcomeSpec side effects (clues, items, clocks, deeds) to live runtime."""
     if not isinstance(outcome, DialogueOutcomeSpec):
         return
+    mutated = False
     for cid in outcome.reveal_clue_ids:
         for rid, rev in rt.clue_matrix.revelations.items():
             if any(s.source_id == cid for s in rev.clue_sources):
@@ -809,10 +853,69 @@ def apply_dialogue_outcome(rt: SessionRuntime, outcome: object) -> None:
                 },
             )
         )
-        rt.sync_event_store()
+        mutated = True
         _advance_quests_for_trigger(rt, "clock", outcome.advance_clock_id)
+    pc_id = rt.engine.active_entity_id
     for gid in outcome.grant_item_ids:
+        pc_inv = rt.engine.state.entity_inventories.get(pc_id)
+        if pc_inv is not None and gid not in pc_inv.items:
+            spec = rt.engine._item_specs.get(gid)
+            node = (
+                _to_item_node(spec, owner_entity_id=pc_id)
+                if spec is not None
+                else ItemNode(
+                    item_id=gid,
+                    template_id=gid,
+                    name=gid.replace("_", " ").title(),
+                    owner_entity_id=pc_id,
+                )
+            )
+            try:
+                next_inv = add_item(pc_inv, node)
+                rt.engine._apply_new_event(
+                    VmEvent(
+                        event_id=rt.engine._next_event_id(),
+                        event_type="INVENTORY_EQUIPPED",
+                        actor_id=npc_id or "dialogue",
+                        payload={
+                            "entity_id": pc_id,
+                            "inventory": next_inv.model_dump(mode="json"),
+                        },
+                    )
+                )
+                rt.engine.item_locations.pop(gid, None)
+                mutated = True
+            except (ValueError, KeyError):
+                pass
         _advance_quests_for_trigger(rt, "item", gid)
+    if outcome.emit_deed_tag:
+        rt.engine.story_flags.add(outcome.emit_deed_tag)
+        rt.deed_ledger.record_deed(
+            DeedFact(
+                deed_id=f"deed_dlg_{rt.engine.state.event_seq}_{outcome.emit_deed_tag}",
+                campaign_id=rt.engine.campaign.campaign_id,
+                session_id=(
+                    rt.active_session_record.session_id
+                    if rt.active_session_record is not None
+                    else "default"
+                ),
+                scene_id=rt.engine.entity_rooms.get(pc_id, rt.engine.adventure.start_room_id),
+                event_seq=rt.engine.state.event_seq,
+                actor_id=pc_id,
+                location_id=rt.engine.entity_rooms.get(pc_id, rt.engine.adventure.start_room_id),
+                tags=(outcome.emit_deed_tag,),
+                summary=f"Dialogue outcome emitted '{outcome.emit_deed_tag}'",
+                created_at_iso=utc_now_iso(seq=rt.engine.state.event_seq + 1),
+            )
+        )
+        _advance_quests_for_trigger(rt, "rp_milestone", outcome.emit_deed_tag)
+        mutated = True
+    if outcome.unlock_merchant_tier:
+        rt.engine.story_flags.add(f"merchant_tier:{npc_id or 'npc'}:{outcome.unlock_merchant_tier}")
+        mutated = True
+    if mutated:
+        rt.engine._evaluate_world_progress()
+        rt.sync_event_store()
 
 
 def _advance_quests_for_trigger(
@@ -874,6 +977,7 @@ def build_phase4_snapshot_sections(
     )
     clues = _discovered_clue_ids(rt)
     held = _held_item_ids(rt)
+    deed_tags = _current_deed_tags(rt)
     dialogue_npcs: list[dict[str, object]] = []
     for npc in rt.engine.adventure.npcs:
         if (not is_gm_view) and rt.engine.entity_rooms.get(npc.entity_id) != cur_room_id:
@@ -884,6 +988,7 @@ def build_phase4_snapshot_sections(
             npc.entity_id,
             discovered_clues=clues,
             held_items=held,
+            deed_tags=deed_tags,
         )
         dialogue_npcs.append(
             {
@@ -1136,8 +1241,9 @@ def dispatch_phase4_director_action(
             entry_id,
             discovered_clues=_discovered_clue_ids(rt),
             held_items=_held_item_ids(rt),
+            deed_tags=_current_deed_tags(rt),
         )
-        apply_dialogue_outcome(rt, reply.outcome)
+        apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id)
         out = reply.model_dump(mode="json")
         for txt_key in ("reply_text", "response_text", "text"):
             if isinstance(out.get(txt_key), str):
@@ -1154,8 +1260,9 @@ def dispatch_phase4_director_action(
             question,
             discovered_clues=_discovered_clue_ids(rt),
             held_items=_held_item_ids(rt),
+            deed_tags=_current_deed_tags(rt),
         )
-        apply_dialogue_outcome(rt, reply.outcome)
+        apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id)
         out = reply.model_dump(mode="json")
         for txt_key in ("reply_text", "response_text", "text"):
             if isinstance(out.get(txt_key), str):
@@ -1239,16 +1346,12 @@ def dispatch_phase4_director_action(
         pending = rt.pending_blunder_warning
         rt.pending_blunder_warning = None
         if proceed and pending is not None:
-            prev_cnt = len(rt.engine.event_log)
-            res = rt.engine.execute_command(
+            res = rt.execute_mud_command(
                 str(pending["command_raw"]),
                 seat_id=seat_id,
                 seat_role=seat_role,
+                skip_blunder_check=True,
             )
-            res = post_process_turn(
-                rt, res, seat_id=seat_id, new_events=rt.engine.event_log[prev_cnt:]
-            )
-            res = rt.record_mud_turn(res, seat_id=seat_id)
             return {"proceeded": True, "turn": res.model_dump(mode="json")}
         return {"proceeded": False}
 
@@ -1468,6 +1571,10 @@ def dispatch_phase4_director_action(
         endpoint = str(params["endpoint_url"]) if params.get("endpoint_url") else None
         api_key = str(params["api_key"]) if params.get("api_key") else None
         rt.ai_provider = prov
+        if endpoint:
+            rt.ollama_base_url = endpoint
+        if prov == "ollama" and model:
+            rt.ollama_model = model
         rt.llm_router = build_configured_llm_router(
             rt,
             ai_provider=prov,
@@ -2013,6 +2120,31 @@ def _run_cogm_domain(
                 next_ov,
                 campaign_id=rt.engine.campaign.campaign_id,
             )
+            mat = rt.world_overlay.materialize_world()
+            exits_by_node: dict[str, dict[str, str]] = {}
+            for edge in mat.edges.values():
+                exits_by_node.setdefault(edge.from_node_id, {})[edge.direction_label] = (
+                    edge.to_node_id
+                )
+            for nid, node in mat.nodes.items():
+                if nid not in rt.engine.rooms:
+                    rt.engine.rooms[nid] = RoomNodeSpec(
+                        room_id=nid,
+                        name=node.name,
+                        description=node.description or node.name,
+                        exits=exits_by_node.get(nid, {}),
+                        exposure_type=node.exposure_type or "outdoor",
+                        z_stratum=node.world_z_stratum or "z0_surface",
+                    )
+                else:
+                    existing_rm = rt.engine.rooms[nid]
+                    merged_exits = {**existing_rm.exits, **exits_by_node.get(nid, {})}
+                    if merged_exits != existing_rm.exits:
+                        rt.engine.rooms[nid] = existing_rm.model_copy(
+                            update={"exits": merged_exits}
+                        )
+            rt.dungeon_graph = rt._build_dungeon_graph()
+            rt._sync_room_maps_with_engine()
     else:
         raise ValueError(f"Unknown Co-GM domain '{dom}'.")
 
