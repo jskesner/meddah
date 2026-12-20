@@ -999,6 +999,10 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
                     swapped_inv, _ = apply_outfit_preset(inv, raw_outfit_id)
                     next_invs = dict(state.entity_inventories)
                     next_invs[entity_id] = swapped_inv
+                    updated_entities[entity_id] = sync_inventory_auras_to_entity(
+                        updated_entities[entity_id],
+                        swapped_inv,
+                    )
                     return state.model_copy(
                         update={
                             "entities": updated_entities,
@@ -2676,16 +2680,25 @@ def resolve_pending_reaction(
     emitted.append(resolved_evt)
     cur_state = apply_event(ruleset, cur_state, resolved_evt)
 
-    resumed = execute_action(
-        ruleset,
-        cur_state,
-        actor_id=window.actor_id,
-        action_id=window.pending_action_id,
-        target_id=window.target_id,
-        manual_roll_mode=window.manual_roll_mode,
-        wager_bonus=window.wager_bonus,
-        bypass_reactions=True,
-    )
+    try:
+        resumed = execute_action(
+            ruleset,
+            cur_state,
+            actor_id=window.actor_id,
+            action_id=window.pending_action_id,
+            target_id=window.target_id,
+            manual_roll_mode=window.manual_roll_mode,
+            wager_bonus=window.wager_bonus,
+            bypass_reactions=True,
+        )
+    except (PermissionError, ValueError):
+        return ActionResolutionResult(
+            status="executed",
+            state=cur_state,
+            events=tuple(emitted),
+            roll_result=None,
+            pending_window=None,
+        )
     return ActionResolutionResult(
         status=resumed.status,
         state=resumed.state,

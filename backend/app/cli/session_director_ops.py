@@ -221,6 +221,9 @@ def seed_phase4_quest_and_plan_state(rt: SessionRuntime) -> None:
         elif st.complete_if_defeated_npcs:
             trig_kind = "kill"
             trig_target = st.complete_if_defeated_npcs[0]
+        elif st.complete_if_clocks:
+            trig_kind = "clock"
+            trig_target = next(iter(st.complete_if_clocks))
 
         stages_map[st.stage_id] = QuestStageSpec(
             stage_id=st.stage_id,
@@ -430,10 +433,12 @@ def handle_pre_engine_command(
                 adventure_outcome=rt.engine.adventure_outcome,
             )
         orig = str(pending["command_raw"])
-        prev_cnt = len(rt.engine.event_log)
-        res = rt.engine.execute_command(orig, seat_id=seat_id, seat_role=seat_role)
-        res = post_process_turn(rt, res, seat_id=seat_id, new_events=rt.engine.event_log[prev_cnt:])
-        return rt.record_mud_turn(res, seat_id=seat_id)
+        return rt.execute_mud_command(
+            orig,
+            seat_id=seat_id,
+            seat_role=seat_role,
+            skip_blunder_check=True,
+        )
 
     if lower.startswith(("/stunt", "stunt ")):
         stunt_text = stripped[6:].strip() if lower.startswith("/stunt") else stripped[5:].strip()
@@ -552,7 +557,7 @@ def post_process_turn(
     cmd_lower = turn.command_raw.strip().lower()
     room_id = turn.current_room_id
 
-    if cmd_lower.startswith(("talk ", "ask ")) and turn.error is None:
+    if cmd_lower.startswith(("talk ", "ask ", "speak ")) and turn.error is None:
         _sync_npc_dialogue_turn(rt, turn.command_raw, room_id=room_id, seat_id=seat_id)
 
     if turn.category == "narrative_fallback":
@@ -605,14 +610,19 @@ def post_process_turn(
     for q_flag in sorted(rt.engine.story_flags):
         _advance_quests_for_trigger(rt, "rp_milestone", q_flag)
 
-    if rt.engine.adventure_outcome == "victory" or len(rt.engine.completed_stages) > 0:
+    sync_adventure_quest_stages(rt)
+    if rt.engine.adventure_outcome == "victory" or (
+        len(rt.engine.completed_stages) > rt._last_completed_stage_count
+    ):
         rt.hint_stage = 0
+    rt._last_completed_stage_count = len(rt.engine.completed_stages)
 
     if new_events:
         party_ids = [
             eid
-            for eid in rt.engine.state.entities
-            if not eid.startswith("__") and eid == rt.engine.active_entity_id
+            for eid, ent in rt.engine.state.entities.items()
+            if not eid.startswith("__")
+            and (ent.is_player_controlled or eid == rt.engine.active_entity_id)
         ]
         if party_ids:
             downed = sum(
@@ -640,19 +650,19 @@ def _sync_npc_dialogue_turn(
     room_id: str,
     seat_id: str,
 ) -> None:
-    """Mirror typed `talk`/`ask` commands into DialogueBroker & Co-GM Whisper queue."""
+    """Mirror typed `talk`/`ask`/`speak` commands into DialogueBroker & Co-GM Whisper queue."""
     in_room_npcs = [
-        npc.entity_id
+        npc
         for npc in rt.engine.adventure.npcs
         if rt.engine.entity_rooms.get(npc.entity_id) == room_id
     ]
     if not in_room_npcs:
         return
     lower = raw_cmd.strip().lower()
-    target_npc_id = in_room_npcs[0]
-    for nid in in_room_npcs:
-        if nid.lower() in lower:
-            target_npc_id = nid
+    target_npc_id = in_room_npcs[0].entity_id
+    for npc in in_room_npcs:
+        if npc.entity_id.lower() in lower or npc.name.lower() in lower:
+            target_npc_id = npc.entity_id
             break
     question = lower.split("about", 1)[1].strip() if "about" in lower else lower
     dir_resp = rt.gm_director.handle_dialogue(
@@ -661,6 +671,7 @@ def _sync_npc_dialogue_turn(
         question,
         discovered_clues=_discovered_clue_ids(rt),
         held_items=_held_item_ids(rt),
+        deed_tags=_current_deed_tags(rt),
     )
     if dir_resp.dialogue_reply is not None:
         if dir_resp.mode == "suggest_whisper":
@@ -670,9 +681,11 @@ def _sync_npc_dialogue_turn(
                 seat_id=seat_id,
                 summary=f"NPC dialogue suggestion for {target_npc_id}",
                 narration_preview=dir_resp.narrative_text,
+                deferred_npc_id=target_npc_id,
+                deferred_outcome=dir_resp.dialogue_reply.outcome.model_dump(mode="json"),
             )
         elif dir_resp.mode == "auto_execute":
-            apply_dialogue_outcome(rt, dir_resp.dialogue_reply.outcome)
+            apply_dialogue_outcome(rt, dir_resp.dialogue_reply.outcome, npc_id=target_npc_id)
 
 
 def _route_freeform_through_orchestrator(
@@ -690,6 +703,16 @@ def _route_freeform_through_orchestrator(
         for d in rt.deed_ledger.query_deeds(campaign_id=rt.engine.campaign.campaign_id, limit=5)
     )
     active_st = rt.engine._active_quest_stage()
+    room_action_ids = sorted(rt.engine.ruleset.actions)[:24]
+    room_entity_ids = [
+        eid
+        for eid, rmid in sorted(rt.engine.entity_rooms.items())
+        if rmid == turn.current_room_id and not eid.startswith("__")
+    ]
+    rules_slice_text = (
+        f"Available actions: {', '.join(room_action_ids)}. "
+        f"Entities in room: {', '.join(room_entity_ids)}."
+    )
     ctx = ContextSectionInput(
         scene_text=node.description if node else turn.current_room_id,
         chronology_stamp=(
@@ -697,6 +720,7 @@ def _route_freeform_through_orchestrator(
             f"{chron.hour:02d}:{chron.minute:02d} ({chron.time_band})"
         ),
         setting_stamp=rt.engine.ruleset.manifest.name,
+        rules_slice=rules_slice_text,
         canonical_facts=recent_deeds,
         deed_summaries=recent_deeds,
         active_quest_summary=active_st.title if active_st else "",
@@ -735,14 +759,20 @@ def _route_freeform_through_orchestrator(
         rt.engine.event_log.extend(ai_res.vm_events)
 
     for prompt in ai_res.roll_prompts:
-        rt.pending_roll_prompts[prompt.prompt_id] = prompt
+        rt._stunt_counter += 1
+        uid = (
+            prompt.prompt_id
+            if prompt.prompt_id not in rt.pending_roll_prompts
+            else f"prompt_{rt.engine.state.event_seq + rt._stunt_counter:05d}"
+        )
+        rt.pending_roll_prompts[uid] = prompt.model_copy(update={"prompt_id": uid})
     if not ai_res.roll_prompts:
         rt._stunt_counter += 1
         prop = match_freeform_intent(
             rt.engine.ruleset,
             rt.engine.state.entities[rt.engine.active_entity_id],
             turn.command_raw,
-            prompt_seq=rt._stunt_counter,
+            prompt_seq=rt.engine.state.event_seq + rt._stunt_counter,
         )
         rt.pending_roll_prompts[prop.prompt_id] = prop
 
@@ -789,6 +819,9 @@ def _queue_whisper(
     summary: str,
     narration_preview: str,
     suggested_action: str = "",
+    deferred_npc_id: str | None = None,
+    deferred_outcome: Mapping[str, object] | None = None,
+    deferred_overlay: Mapping[str, object] | None = None,
 ) -> dict[str, object]:
     wid = f"whsp_{len(rt.pending_whispers) + 1:04d}"
     item: dict[str, object] = {
@@ -800,6 +833,12 @@ def _queue_whisper(
         "suggested_action": suggested_action,
         "status": "pending",
     }
+    if deferred_npc_id:
+        item["deferred_npc_id"] = deferred_npc_id
+    if deferred_outcome is not None:
+        item["deferred_outcome"] = dict(deferred_outcome)
+    if deferred_overlay is not None:
+        item["deferred_overlay"] = dict(deferred_overlay)
     rt.pending_whispers.append(item)
     return item
 
@@ -813,9 +852,102 @@ def _discovered_clue_ids(rt: SessionRuntime) -> tuple[str, ...]:
     return tuple(found)
 
 
-def _held_item_ids(rt: SessionRuntime) -> tuple[str, ...]:
-    inv = rt.engine.state.entity_inventories.get(rt.engine.active_entity_id)
+def _held_item_ids(rt: SessionRuntime, *, entity_id: str | None = None) -> tuple[str, ...]:
+    eid = entity_id or rt.engine.active_entity_id
+    inv = rt.engine.state.entity_inventories.get(eid)
     return tuple(sorted(inv.items)) if inv else ()
+
+
+def _sync_overlay_rooms_to_engine(rt: SessionRuntime) -> None:
+    mat = rt.world_overlay.materialize_world()
+    exits_by_node: dict[str, dict[str, str]] = {}
+    for edge in mat.edges.values():
+        exits_by_node.setdefault(edge.from_node_id, {})[edge.direction_label] = edge.to_node_id
+    for nid, node in mat.nodes.items():
+        if nid not in rt.engine.rooms:
+            rt.engine.rooms[nid] = RoomNodeSpec(
+                room_id=nid,
+                name=node.name,
+                description=node.description or node.name,
+                exits=exits_by_node.get(nid, {}),
+                exposure_type=node.exposure_type or "outdoor",
+                z_stratum=node.world_z_stratum or "z0_surface",
+            )
+        else:
+            existing_rm = rt.engine.rooms[nid]
+            merged_exits = {**existing_rm.exits, **exits_by_node.get(nid, {})}
+            if merged_exits != existing_rm.exits:
+                rt.engine.rooms[nid] = existing_rm.model_copy(update={"exits": merged_exits})
+    rt.dungeon_graph = rt._build_dungeon_graph()
+    rt._sync_room_maps_with_engine()
+
+
+def sync_adventure_quest_stages(rt: SessionRuntime) -> None:
+    """Keep SessionRuntime main QuestGraph synced with MudSessionEngine.completed_stages."""
+    main_qid = f"quest_{rt.engine.adventure.module_id}_main"
+    quest = rt.quests.get(main_qid)
+    if quest is None:
+        return
+    done_set = set(rt.engine.completed_stages)
+    updated_stages: dict[str, QuestStageSpec] = {}
+    for sid, st in quest.stages.items():
+        stage_done = sid in done_set
+        new_objs = tuple(obj.model_copy(update={"completed": stage_done}) for obj in st.objectives)
+        updated_stages[sid] = st.model_copy(update={"objectives": new_objs})
+    stage_order = [
+        s.stage_id for s in rt.engine.adventure.quest_stages if s.stage_id in updated_stages
+    ]
+    if not stage_order:
+        stage_order = list(updated_stages.keys())
+    next_current = next(
+        (sid for sid in stage_order if sid not in done_set),
+        stage_order[-1] if stage_order else quest.current_stage_id,
+    )
+    all_done = bool(stage_order) and all(sid in done_set for sid in stage_order)
+    rt.quests[main_qid] = quest.model_copy(
+        update={
+            "stages": updated_stages,
+            "completed_stage_ids": tuple(sorted(done_set)),
+            "current_stage_id": next_current,
+            "status": "completed" if all_done else "active",
+        }
+    )
+
+
+def _record_dialogue_chronicle(
+    rt: SessionRuntime,
+    *,
+    npc_id: str,
+    speaker_name: str,
+    text: str,
+    seat_id: str,
+    actor_entity_id: str,
+) -> None:
+    if not text.strip():
+        return
+    rt._log_counter += 1
+    room_id = rt.engine.entity_rooms.get(actor_entity_id, rt.engine.adventure.start_room_id)
+    active_sid = (
+        rt.active_session_record.session_id if rt.active_session_record is not None else "default"
+    )
+    active_bid = rt.event_store.get_pins().active_branch_id
+    rt.chronicle_store.append_log(
+        ChronicleLogEntry(
+            log_id=f"log_{rt._log_counter:06d}_{rt.engine.state.event_seq}",
+            campaign_id=rt.engine.campaign.campaign_id,
+            session_id=active_sid,
+            branch_id=active_bid,
+            event_seq=rt.engine.state.event_seq,
+            channel="ic_narrative",
+            speaker_name=speaker_name,
+            room_id=room_id,
+            text=text,
+            created_at_iso=utc_now_iso(seq=rt._log_counter),
+        )
+    )
+    if room_id in rt.split_party_engine.rooms:
+        rt.split_party_engine.rooms[room_id].room_log.append(f"{speaker_name}: {text}")
+    _ = (npc_id, seat_id)
 
 
 def _current_deed_tags(rt: SessionRuntime) -> tuple[str, ...]:
@@ -830,6 +962,7 @@ def apply_dialogue_outcome(
     outcome: object,
     *,
     npc_id: str | None = None,
+    actor_entity_id: str | None = None,
 ) -> None:
     """Apply DialogueOutcomeSpec side effects (clues, items, clocks, deeds) to live runtime."""
     if not isinstance(outcome, DialogueOutcomeSpec):
@@ -855,23 +988,61 @@ def apply_dialogue_outcome(
         )
         mutated = True
         _advance_quests_for_trigger(rt, "clock", outcome.advance_clock_id)
-    pc_id = rt.engine.active_entity_id
+    pc_id = actor_entity_id or rt.engine.active_entity_id
     for gid in outcome.grant_item_ids:
         pc_inv = rt.engine.state.entity_inventories.get(pc_id)
         if pc_inv is not None and gid not in pc_inv.items:
+            removed_src_id: str | None = None
+            transferred_node: ItemNode | None = None
+            for cand_src in (npc_id, "__scene_stash__"):
+                if not cand_src:
+                    continue
+                src_inv = rt.engine.state.entity_inventories.get(cand_src)
+                if src_inv is not None and gid in src_inv.items:
+                    transferred_node = src_inv.items[gid].model_copy(
+                        update={"owner_entity_id": pc_id}
+                    )
+                    removed_src_id = cand_src
+                    break
             spec = rt.engine._item_specs.get(gid)
             node = (
-                _to_item_node(spec, owner_entity_id=pc_id)
-                if spec is not None
-                else ItemNode(
-                    item_id=gid,
-                    template_id=gid,
-                    name=gid.replace("_", " ").title(),
-                    owner_entity_id=pc_id,
+                transferred_node
+                if transferred_node is not None
+                else (
+                    _to_item_node(spec, owner_entity_id=pc_id)
+                    if spec is not None
+                    else ItemNode(
+                        item_id=gid,
+                        template_id=gid,
+                        name=gid.replace("_", " ").title(),
+                        owner_entity_id=pc_id,
+                    )
                 )
             )
             try:
                 next_inv = add_item(pc_inv, node)
+                if removed_src_id is not None:
+                    src_inv = rt.engine.state.entity_inventories[removed_src_id]
+                    new_src_items = {k: v for k, v in src_inv.items.items() if k != gid}
+                    new_src_parents = {
+                        k: v for k, v in src_inv.parent_container.items() if k != gid
+                    }
+                    rt.engine._apply_new_event(
+                        VmEvent(
+                            event_id=rt.engine._next_event_id(),
+                            event_type="INVENTORY_EQUIPPED",
+                            actor_id=npc_id or "dialogue",
+                            payload={
+                                "entity_id": removed_src_id,
+                                "inventory": src_inv.model_copy(
+                                    update={
+                                        "items": new_src_items,
+                                        "parent_container": new_src_parents,
+                                    }
+                                ).model_dump(mode="json"),
+                            },
+                        )
+                    )
                 rt.engine._apply_new_event(
                     VmEvent(
                         event_id=rt.engine._next_event_id(),
@@ -915,6 +1086,7 @@ def apply_dialogue_outcome(
         mutated = True
     if mutated:
         rt.engine._evaluate_world_progress()
+        sync_adventure_quest_stages(rt)
         rt.sync_event_store()
 
 
@@ -945,6 +1117,7 @@ def build_phase4_snapshot_sections(
     *,
     is_gm_view: bool,
     seat_id: str,
+    viewer_entity_id: str | None = None,
 ) -> dict[str, object]:
     """Build Phase 4 snapshot slices (`director`, `dialogue`, enriched `quests`)."""
     fb_status = _serialize_ai_status(rt)
@@ -972,15 +1145,14 @@ def build_phase4_snapshot_sections(
         for j in rt.llm_queue.pending_jobs()
     ]
 
-    cur_room_id = rt.engine.entity_rooms.get(
-        rt.engine.active_entity_id, rt.engine.adventure.start_room_id
-    )
+    viewer_eid = viewer_entity_id or rt.engine.active_entity_id
+    cur_room_id = rt.engine.entity_rooms.get(viewer_eid, rt.engine.adventure.start_room_id)
     clues = _discovered_clue_ids(rt)
-    held = _held_item_ids(rt)
+    held = _held_item_ids(rt, entity_id=viewer_eid)
     deed_tags = _current_deed_tags(rt)
     dialogue_npcs: list[dict[str, object]] = []
     for npc in rt.engine.adventure.npcs:
-        if (not is_gm_view) and rt.engine.entity_rooms.get(npc.entity_id) != cur_room_id:
+        if rt.engine.entity_rooms.get(npc.entity_id) != cur_room_id:
             continue
         prof = rt.dialogue_broker.get_profile(npc.entity_id)
         tier = disposition_tier_for_score(prof.trust, prof.respect, prof.fear)
@@ -1220,6 +1392,17 @@ def dispatch_phase4_director_action(
         )
         rt.engine.state = stunt_res.scene_state
         rt.engine.event_log.extend(stunt_res.events)
+        rt.engine._evaluate_world_progress()
+        sync_adventure_quest_stages(rt)
+        rt.sync_event_store()
+        _record_dialogue_chronicle(
+            rt,
+            npc_id=prop.actor_id,
+            speaker_name="Narrator",
+            text=f"[Stunt: {stunt_res.roll_breakdown}] {stunt_res.applied_summary}",
+            seat_id=seat_id,
+            actor_entity_id=prop.actor_id,
+        )
         return {
             "prompt_id": prop.prompt_id,
             "success": stunt_res.success,
@@ -1234,41 +1417,63 @@ def dispatch_phase4_director_action(
         return {"dismissed": removed is not None, "prompt_id": pid}
 
     if action == "dialogue_talk_chip":
+        from app.cli.runtime_multiplayer_and_media_ops import resolve_seat_actor_entity_id
+
         npc_id = str(params["npc_id"])
         entry_id = str(params["entry_id"])
+        actor_eid = resolve_seat_actor_entity_id(rt, seat_id, seat_role)
         reply = rt.dialogue_broker.select_topic_chip(
             npc_id,
             entry_id,
             discovered_clues=_discovered_clue_ids(rt),
-            held_items=_held_item_ids(rt),
+            held_items=_held_item_ids(rt, entity_id=actor_eid),
             deed_tags=_current_deed_tags(rt),
         )
-        apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id)
+        apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id, actor_entity_id=actor_eid)
         out = reply.model_dump(mode="json")
         for txt_key in ("reply_text", "response_text", "text"):
             if isinstance(out.get(txt_key), str):
                 out[txt_key] = rt.safety_pipeline.filter_narrative_output(
                     str(out[txt_key]), prefer_substitution=True
                 ).output_text
+        _record_dialogue_chronicle(
+            rt,
+            npc_id=npc_id,
+            speaker_name=reply.npc_name,
+            text=str(out.get("reply_text") or ""),
+            seat_id=seat_id,
+            actor_entity_id=actor_eid,
+        )
         return out
 
     if action == "dialogue_ask_freeform":
+        from app.cli.runtime_multiplayer_and_media_ops import resolve_seat_actor_entity_id
+
         npc_id = str(params["npc_id"])
         question = str(params.get("question", ""))
+        actor_eid = resolve_seat_actor_entity_id(rt, seat_id, seat_role)
         reply = rt.dialogue_broker.ask_freeform(
             npc_id,
             question,
             discovered_clues=_discovered_clue_ids(rt),
-            held_items=_held_item_ids(rt),
+            held_items=_held_item_ids(rt, entity_id=actor_eid),
             deed_tags=_current_deed_tags(rt),
         )
-        apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id)
+        apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id, actor_entity_id=actor_eid)
         out = reply.model_dump(mode="json")
         for txt_key in ("reply_text", "response_text", "text"):
             if isinstance(out.get(txt_key), str):
                 out[txt_key] = rt.safety_pipeline.filter_narrative_output(
                     str(out[txt_key]), prefer_substitution=True
                 ).output_text
+        _record_dialogue_chronicle(
+            rt,
+            npc_id=npc_id,
+            speaker_name=reply.npc_name,
+            text=str(out.get("reply_text") or ""),
+            seat_id=seat_id,
+            actor_entity_id=actor_eid,
+        )
         return out
 
     if action == "dialogue_social_contest":
@@ -1293,13 +1498,21 @@ def dispatch_phase4_director_action(
         )
         rt.engine.state = new_state
         rt.engine.event_log.extend(evts)
-        apply_dialogue_outcome(rt, reply.outcome)
+        apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id, actor_entity_id=actor_eid)
         out = {**reply.model_dump(mode="json"), "emitted_events": len(evts)}
         for txt_key in ("reply_text", "response_text", "text"):
             if isinstance(out.get(txt_key), str):
                 out[txt_key] = rt.safety_pipeline.filter_narrative_output(
                     str(out[txt_key]), prefer_substitution=True
                 ).output_text
+        _record_dialogue_chronicle(
+            rt,
+            npc_id=npc_id,
+            speaker_name=reply.npc_name,
+            text=str(out.get("reply_text") or ""),
+            seat_id=seat_id,
+            actor_entity_id=actor_eid,
+        )
         return out
 
     if action == "rules_oracle_query":
@@ -1393,6 +1606,7 @@ def dispatch_phase4_director_action(
                 next_ov,
                 campaign_id=rt.engine.campaign.campaign_id,
             )
+            _sync_overlay_rooms_to_engine(rt)
             rt.tracked_quest_id = quest_obj.quest_id
             return {"accepted": True, "quest": quest_obj.model_dump(mode="json")}
         proposal_payload: dict[str, object] = {
@@ -1417,6 +1631,7 @@ def dispatch_phase4_director_action(
                 next_ov,
                 campaign_id=rt.engine.campaign.campaign_id,
             )
+            _sync_overlay_rooms_to_engine(rt)
         rt.tracked_quest_id = q_obj.quest_id
         return {"accepted": True, "quest": q_obj.model_dump(mode="json")}
 
@@ -1460,7 +1675,19 @@ def dispatch_phase4_director_action(
         voters = (
             tuple(str(v) for v in raw_voters)
             if isinstance(raw_voters, Sequence) and not isinstance(raw_voters, (str, bytes))
-            else ()
+            else tuple(
+                sorted(
+                    {
+                        sid
+                        for sid, srec in rt.lobby.seats.items()
+                        if srec.connected
+                        and not srec.kicked
+                        and not srec.banned
+                        and srec.seat_role != "spectator"
+                    }
+                    | {seat_id}
+                )
+            )
         )
         stake_raw = str(params.get("companion_stake_tier", "none"))
         stake: CompanionStakeTier = (
@@ -1633,6 +1860,21 @@ def dispatch_phase4_director_action(
         found["status"] = "approved" if decision == "approve" else "dismissed"
         published_text = ""
         if decision == "approve":
+            if isinstance(found.get("deferred_outcome"), Mapping):
+                apply_dialogue_outcome(
+                    rt,
+                    DialogueOutcomeSpec.model_validate(found["deferred_outcome"]),
+                    npc_id=(
+                        str(found["deferred_npc_id"]) if found.get("deferred_npc_id") else None
+                    ),
+                )
+            if isinstance(found.get("deferred_overlay"), Mapping):
+                rt.world_overlay = WorldOverlayEngine(
+                    rt.world_overlay.base_template,
+                    CampaignWorldOverlay.model_validate(found["deferred_overlay"]),
+                    campaign_id=rt.engine.campaign.campaign_id,
+                )
+                _sync_overlay_rooms_to_engine(rt)
             raw_preview = str(found.get("narration_preview") or "").strip()
             if raw_preview:
                 published_text = rt.safety_pipeline.filter_narrative_output(
@@ -1922,6 +2164,18 @@ def dispatch_phase4_director_action(
         fronts = dict(rt.campaign_plan.front_threats)
         fronts[fid] = updated
         rt.campaign_plan = rt.campaign_plan.model_copy(update={"front_threats": fronts})
+        if updated.clock_id:
+            rt.engine._apply_new_event(
+                VmEvent(
+                    event_id=rt.engine._next_event_id(),
+                    event_type="CLOCK_ADVANCED",
+                    actor_id=seat_id,
+                    payload={"clock_id": updated.clock_id, "new_value": updated.current_value},
+                )
+            )
+            rt.engine._evaluate_world_progress()
+            sync_adventure_quest_stages(rt)
+            rt.sync_event_store()
         return updated.model_dump(mode="json")
 
     if action == "deed_pin":

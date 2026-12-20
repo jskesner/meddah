@@ -257,48 +257,74 @@ def resolve_improvised_stunt(
             else None
         )
         if chosen_outcome == "inflict_condition":
-            cond_target = target_id or prompt.actor_id
-            chosen_cond = condition_id or prompt.suggested_condition_id
-            if chosen_cond and chosen_cond in ruleset.conditions:
+            if target_id is None:
                 cur_state, ov_evt = apply_sheet_override(
                     ruleset,
                     cur_state,
-                    entity_id=cond_target,
-                    add_conditions=(chosen_cond,),
+                    entity_id=prompt.actor_id,
+                    add_tags=("tactical_advantage",),
                     actor_seat_id=seat,
-                    reason=f"stunt:{prompt.prompt_id}:inflict_condition",
+                    reason=f"stunt:{prompt.prompt_id}:no_target_advantage",
                 )
                 emitted.append(ov_evt)
-                applied_summary = f"Inflicted condition '{chosen_cond}' on {cond_target}."
+                applied_summary = (
+                    f"No enemy target specified; granted 'tactical_advantage' to {prompt.actor_id}."
+                )
             else:
+                chosen_cond = condition_id or prompt.suggested_condition_id
+                if chosen_cond and chosen_cond in ruleset.conditions:
+                    cur_state, ov_evt = apply_sheet_override(
+                        ruleset,
+                        cur_state,
+                        entity_id=target_id,
+                        add_conditions=(chosen_cond,),
+                        actor_seat_id=seat,
+                        reason=f"stunt:{prompt.prompt_id}:inflict_condition",
+                    )
+                    emitted.append(ov_evt)
+                    applied_summary = f"Inflicted condition '{chosen_cond}' on {target_id}."
+                else:
+                    cur_state, ov_evt = apply_sheet_override(
+                        ruleset,
+                        cur_state,
+                        entity_id=target_id,
+                        add_tags=("off_balance",),
+                        actor_seat_id=seat,
+                        reason=f"stunt:{prompt.prompt_id}:inflict_tag",
+                    )
+                    emitted.append(ov_evt)
+                    applied_summary = f"Applied improvised 'off_balance' tag to {target_id}."
+        elif chosen_outcome == "improvised_damage_push":
+            if target_id is None:
                 cur_state, ov_evt = apply_sheet_override(
                     ruleset,
                     cur_state,
-                    entity_id=cond_target,
-                    add_tags=("off_balance",),
+                    entity_id=prompt.actor_id,
+                    add_tags=("tactical_advantage",),
                     actor_seat_id=seat,
-                    reason=f"stunt:{prompt.prompt_id}:inflict_tag",
+                    reason=f"stunt:{prompt.prompt_id}:no_target_advantage",
                 )
                 emitted.append(ov_evt)
-                applied_summary = f"Applied improvised 'off_balance' tag to {cond_target}."
-        elif chosen_outcome == "improvised_damage_push":
-            dmg_target = target_id or prompt.actor_id
-            ent = cur_state.entities[dmg_target]
-            pool_overrides: dict[str, int] = {}
-            if ent.pools:
-                first_pool = sorted(ent.pools)[0]
-                pool_overrides[first_pool] = max(0, ent.pools[first_pool] - 2)
-            cur_state, ov_evt = apply_sheet_override(
-                ruleset,
-                cur_state,
-                entity_id=dmg_target,
-                pool_overrides=pool_overrides or None,
-                add_tags=("pushed_back",),
-                actor_seat_id=seat,
-                reason=f"stunt:{prompt.prompt_id}:improvised_damage_push",
-            )
-            emitted.append(ov_evt)
-            applied_summary = f"Dealt improvised impact and pushed {dmg_target}."
+                applied_summary = (
+                    f"No enemy target specified; granted 'tactical_advantage' to {prompt.actor_id}."
+                )
+            else:
+                ent = cur_state.entities[target_id]
+                pool_overrides: dict[str, int] = {}
+                if ent.pools:
+                    first_pool = sorted(ent.pools)[0]
+                    pool_overrides[first_pool] = max(0, ent.pools[first_pool] - 2)
+                cur_state, ov_evt = apply_sheet_override(
+                    ruleset,
+                    cur_state,
+                    entity_id=target_id,
+                    pool_overrides=pool_overrides or None,
+                    add_tags=("pushed_back",),
+                    actor_seat_id=seat,
+                    reason=f"stunt:{prompt.prompt_id}:improvised_damage_push",
+                )
+                emitted.append(ov_evt)
+                applied_summary = f"Dealt improvised impact and pushed {target_id}."
         elif chosen_outcome == "create_advantage":
             cur_state, ov_evt = apply_sheet_override(
                 ruleset,

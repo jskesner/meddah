@@ -599,6 +599,7 @@ def dispatch_rpc_method(
                 entity_name=str(args["entity_name"]) if args.get("entity_name") else None,
                 room_id=str(args["room_id"]) if args.get("room_id") else None,
             )
+            store._save_lobby_state()
             store._persist_active_engine()
             return out
         if method == "multiplayer.disconnect_seat":
@@ -848,6 +849,8 @@ class MeddahHeadlessServer:
         if self.store.active_engine is not None and not self.shutdown_checkpoint_written:
             self.store.checkpoint_session(label="shutdown_checkpoint")
             self.shutdown_checkpoint_written = True
+        elif self.store.active_engine is not None:
+            self.store._persist_active_engine()
         self.store.tunnel_manager.stop()
         self.store._close_active_runtime()
 
@@ -1443,6 +1446,18 @@ class MeddahHeadlessServer:
         if method == "mud.command" and isinstance(result, Mapping):
             raw_rm = result.get("current_room_id")
             room_id = str(raw_rm) if raw_rm else None
+            cmd_txt = str(params.get("command") or "").strip().lower()
+            rt = self.store.active_runtime
+            if cmd_txt.startswith("/xcard") and rt is not None and rt.active_xcard_pause:
+                await self._broadcast_ws_event(
+                    event_type="xcard_paused",
+                    source_seat_id=source_seat_id,
+                    room_id=None,
+                    payload={"xcard": rt.active_xcard_pause},
+                )
+                return
+            if cmd_txt.startswith(("go ", "move ", "n", "s", "e", "w", "u", "d")):
+                room_id = None
         ws_meta: dict[str, object] | None = None
         if method == "mud.command":
             rt = self.store.active_runtime
@@ -1550,6 +1565,7 @@ class MeddahHeadlessServer:
                 now_ms_val = msg.get("now_ms")
                 res_room: str | None = None
                 turn_payload: object | None = None
+                ws_meta: dict[str, object] | None = None
                 try:
                     async with self._rpc_lock:
                         res = await asyncio.to_thread(
@@ -1567,6 +1583,12 @@ class MeddahHeadlessServer:
                             seat_id=seat_id,
                             seat_role=seat_role,
                         )
+                        rt_now = self.store.active_runtime
+                        ws_meta = (
+                            dict(rt_now.last_turn_ws_meta)
+                            if rt_now is not None and rt_now.last_turn_ws_meta
+                            else None
+                        )
                     turn_payload = res
                     if isinstance(res, Mapping):
                         raw_rm = res.get("current_room_id")
@@ -1577,20 +1599,28 @@ class MeddahHeadlessServer:
                 writer.write(_encode_ws_frame(out, opcode=0x1, mask=False))
                 await writer.drain()
                 if turn_payload is not None:
-                    rt = self.store.active_runtime
-                    ws_meta = (
-                        dict(rt.last_turn_ws_meta)
-                        if rt is not None and rt.last_turn_ws_meta
-                        else None
-                    )
-                    await self._broadcast_ws_event(
-                        event_type="mud_turn",
-                        source_seat_id=seat_id,
-                        room_id=res_room,
-                        exclude_writer=writer,
-                        payload={"result": turn_payload},
-                        ws_meta=ws_meta,
-                    )
+                    cmd_low = cmd_text.strip().lower()
+                    rt_now = self.store.active_runtime
+                    if (
+                        cmd_low.startswith("/xcard")
+                        and rt_now is not None
+                        and rt_now.active_xcard_pause
+                    ):
+                        await self._broadcast_ws_event(
+                            event_type="xcard_paused",
+                            source_seat_id=seat_id,
+                            room_id=None,
+                            payload={"xcard": rt_now.active_xcard_pause},
+                        )
+                    else:
+                        await self._broadcast_ws_event(
+                            event_type="mud_turn",
+                            source_seat_id=seat_id,
+                            room_id=res_room,
+                            exclude_writer=writer,
+                            payload={"result": turn_payload},
+                            ws_meta=ws_meta,
+                        )
         except (OSError, json.JSONDecodeError):
             pass
         finally:

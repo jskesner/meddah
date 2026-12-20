@@ -179,6 +179,8 @@ class MudSessionEngine:
         triggered_hazards: Iterable[str] = (),
         adventure_outcome: Literal["active", "victory", "defeat"] = "active",
         matched_ending: Mapping[str, object] | None = None,
+        pending_reaction_context: Mapping[str, object] | None = None,
+        pending_manual_action: Mapping[str, object] | None = None,
     ) -> None:
         self.campaign = campaign
         self.ruleset = ruleset
@@ -289,8 +291,12 @@ class MudSessionEngine:
         self.manual_roll_mode = manual_roll_mode
         self.disable_player_facing_rolls = disable_player_facing_rolls
         self.interactive_reactions_enabled = interactive_reactions_enabled
-        self.pending_manual_action: dict[str, object] | None = None
-        self.pending_reaction_context: dict[str, object] | None = None
+        self.pending_manual_action: dict[str, object] | None = (
+            dict(pending_manual_action) if pending_manual_action is not None else None
+        )
+        self.pending_reaction_context: dict[str, object] | None = (
+            dict(pending_reaction_context) if pending_reaction_context is not None else None
+        )
         self._manual_roll_counter = 0
 
         self.story_flags: set[str] = set(story_flags)
@@ -641,12 +647,14 @@ class MudSessionEngine:
                 notes.extend(self.adventure.victory_epilogue)
 
         if self.adventure_outcome == "active":
-            pc_ent = self.state.entities.get(self.active_entity_id)
+            pc_entities = [e for e in self.state.entities.values() if e.is_player_controlled]
+            if not pc_entities and (act_pc := self.state.entities.get(self.active_entity_id)):
+                pc_entities = [act_pc]
             pc_lost = False
             if (
-                pc_ent is not None
+                pc_entities
                 and self.adventure.defeat_pool_id is not None
-                and pc_ent.pools.get(self.adventure.defeat_pool_id, 1) <= 0
+                and all(e.pools.get(self.adventure.defeat_pool_id, 1) <= 0 for e in pc_entities)
             ):
                 pc_lost = True
             if (
@@ -771,6 +779,50 @@ class MudSessionEngine:
         )
         if hook_events:
             self._append_events(hook_events, hook_state)
+        reset_pool_ids: set[str] = set(self.ruleset.flow_config.turn_pool_resets)
+        for pid, pdef in self.ruleset.resource_pools.items():
+            if pdef.reset_on == "turn":
+                reset_pool_ids.add(pid)
+        if reset_pool_ids:
+            if (
+                self.state.flow.mode == "round_initiative"
+                and self.state.flow.turn_order
+                and self.state.flow.active_entity_id in self.state.entities
+            ):
+                reset_targets = [self.state.flow.active_entity_id]
+            else:
+                reset_targets = sorted(self.state.entities)
+            for eid in reset_targets:
+                ent = self.state.entities.get(eid)
+                if ent is None or eid.startswith("__"):
+                    continue
+                view = compute_entity_view(self.ruleset, ent)
+                pool_updates: dict[str, int] = {}
+                for pid in sorted(reset_pool_ids):
+                    pdef = self.ruleset.resource_pools.get(pid)
+                    if pdef is None:
+                        continue
+                    target_val = view.pool_maxes.get(pid)
+                    if target_val is None:
+                        target_val = (
+                            int(pdef.default_current)
+                            if isinstance(pdef.default_current, int)
+                            and not isinstance(pdef.default_current, bool)
+                            else None
+                        )
+                    if target_val is not None and ent.pools.get(pid) != target_val:
+                        pool_updates[pid] = target_val
+                if pool_updates:
+                    next_state, evt = apply_sheet_override(
+                        self.ruleset,
+                        self.state,
+                        entity_id=eid,
+                        pool_overrides=pool_updates,
+                        actor_seat_id=actor_seat_id or eid,
+                        reason="turn_pool_reset",
+                    )
+                    self._append_events((evt,), next_state)
+        notes.extend(self._evaluate_world_progress())
         return notes
 
     def _find_prop_in_room(self, token: str, room: RoomNodeSpec) -> RoomPropSpec | None:
@@ -1336,6 +1388,7 @@ class MudSessionEngine:
             mod_desc = mech.modifier_formula if mech is not None else "0"
             tgt_desc = mech.target_formula if mech is not None else "none"
             self.pending_manual_action = {
+                "actor_id": self.active_entity_id,
                 "action_id": act.action_id,
                 "target_id": target_id,
                 "resolution_id": act.resolution_id,
@@ -1773,7 +1826,14 @@ class MudSessionEngine:
         }
         requested_slot: str | None = None
         if len(args) >= 2 and args[-1] in known_slots:
-            requested_slot = args[-1]
+            raw_slot = args[-1]
+            alias_target = slot_aliases.get(raw_slot)
+            if isinstance(alias_target, tuple) and alias_target:
+                requested_slot = alias_target[0]
+            elif isinstance(alias_target, str) and alias_target:
+                requested_slot = alias_target
+            else:
+                requested_slot = raw_slot
             tok = " ".join(args[:-1])
         else:
             tok = " ".join(args)
@@ -2096,55 +2156,73 @@ class MudSessionEngine:
         )
         self._append_events(ts_res.events, ts_res.state)
 
-        pc_ent = self.state.entities[self.active_entity_id]
-        view = compute_entity_view(self.ruleset, pc_ent)
+        party_rest_ids = [
+            eid
+            for eid, ent in sorted(self.state.entities.items())
+            if not _is_internal_entity(eid)
+            and (
+                eid == self.active_entity_id
+                or ent.is_player_controlled
+                or (
+                    eid in self._npc_specs
+                    and self._npc_specs[eid].role == "companion"
+                    and self.entity_rooms.get(eid) == room.room_id
+                )
+            )
+        ]
         pool_updates: dict[str, int] = {}
-        for pid, pdef in sorted(self.ruleset.resource_pools.items()):
-            if selected_tier is not None:
-                if pdef.reset_on not in selected_tier.resets_pools_matching:
-                    continue
-            elif pdef.reset_on == "manual":
-                continue
-            cur_val = pc_ent.pools.get(pid, 0)
-            if (
-                isinstance(pdef.default_current, int)
-                and not isinstance(pdef.default_current, bool)
-                and pdef.default_current == 0
-            ):
-                if cur_val > 0:
-                    pool_updates[pid] = 0
-            else:
-                raw_max = view.pool_maxes.get(pid)
-                max_val = raw_max if raw_max is not None else cur_val
-                if cur_val < max_val:
-                    pool_updates[pid] = max_val
-
+        clearable_conds: tuple[str, ...] = ()
         should_clear_conds = (
             selected_tier.clears_non_persistent_conditions if selected_tier is not None else True
         )
-        clearable_conds: tuple[str, ...] = ()
-        if should_clear_conds:
-            clearable_conds = tuple(
-                sorted(
-                    cid
-                    for cid in pc_ent.conditions
-                    if not (
-                        (cdef := self.ruleset.conditions.get(cid)) is not None
-                        and cdef.persistent_flag
+        for rest_eid in party_rest_ids:
+            rest_ent = self.state.entities[rest_eid]
+            view = compute_entity_view(self.ruleset, rest_ent)
+            ent_pool_updates: dict[str, int] = {}
+            for pid, pdef in sorted(self.ruleset.resource_pools.items()):
+                if selected_tier is not None:
+                    if pdef.reset_on not in selected_tier.resets_pools_matching:
+                        continue
+                elif pdef.reset_on == "manual":
+                    continue
+                cur_val = rest_ent.pools.get(pid, 0)
+                if (
+                    isinstance(pdef.default_current, int)
+                    and not isinstance(pdef.default_current, bool)
+                    and pdef.default_current == 0
+                ):
+                    if cur_val > 0:
+                        ent_pool_updates[pid] = 0
+                else:
+                    raw_max = view.pool_maxes.get(pid)
+                    max_val = raw_max if raw_max is not None else cur_val
+                    if cur_val < max_val:
+                        ent_pool_updates[pid] = max_val
+            clearable_conds: tuple[str, ...] = ()
+            if should_clear_conds:
+                clearable_conds = tuple(
+                    sorted(
+                        cid
+                        for cid in rest_ent.conditions
+                        if not (
+                            (cdef := self.ruleset.conditions.get(cid)) is not None
+                            and cdef.persistent_flag
+                        )
                     )
                 )
-            )
-        if pool_updates or clearable_conds:
-            next_state, evt = apply_sheet_override(
-                self.ruleset,
-                self.state,
-                entity_id=self.active_entity_id,
-                pool_overrides=pool_updates,
-                remove_conditions=clearable_conds,
-                actor_seat_id=seat_id,
-                reason="mud_rest_recovery",
-            )
-            self._append_events((evt,), next_state)
+            if ent_pool_updates or clearable_conds:
+                next_state, evt = apply_sheet_override(
+                    self.ruleset,
+                    self.state,
+                    entity_id=rest_eid,
+                    pool_overrides=ent_pool_updates,
+                    remove_conditions=clearable_conds,
+                    actor_seat_id=seat_id,
+                    reason="mud_rest_recovery",
+                )
+                self._append_events((evt,), next_state)
+            if rest_eid == self.active_entity_id:
+                pool_updates = ent_pool_updates
 
         tier_desc = f" [{selected_tier.label}]" if selected_tier is not None else ""
         lines: list[str] = [
@@ -2257,9 +2335,11 @@ class MudSessionEngine:
         choice: str,
         *,
         seat_id: str | None = None,
+        actor_entity_id: str | None = None,
     ) -> MudTurnResult:
         """Resolve the currently open reaction window via reaction id, decline, or timeout."""
         _ = seat_id
+        respondent_eid = actor_entity_id or self.active_entity_id
         window = self.state.pending_reaction
         if window is None:
             return self._make_turn_result(
@@ -2293,7 +2373,7 @@ class MudSessionEngine:
             resp_id = (
                 None if norm_choice.lower() in {"decline", "pass", "none", ""} else norm_choice
             )
-            responses = ((self.active_entity_id, resp_id),)
+            responses = ((respondent_eid, resp_id),)
 
         try:
             res = resolve_pending_reaction(
@@ -2310,8 +2390,43 @@ class MudSessionEngine:
                 error=str(exc),
             )
 
-        self.pending_reaction_context = None
         self._append_events(res.events, res.state)
+        if res.status == "pending_reaction":
+            return self._make_turn_result(
+                raw=raw,
+                category="vm_action",
+                lines=(
+                    f"Reaction recorded ({norm_choice or 'decline'}) for {respondent_eid}; "
+                    "waiting on remaining respondent(s).",
+                ),
+            )
+        self.pending_reaction_context = None
+        if res.status == "manual_roll_required":
+            mech = self.ruleset.resolutions.get(act.resolution_id or "") if act else None
+            formula_desc = (
+                mech.randomizer.formula
+                if mech is not None
+                else (act.resolution_id if act else act_id)
+            )
+            mod_desc = mech.modifier_formula if mech is not None else "0"
+            tgt_desc = mech.target_formula if mech is not None else "none"
+            self.pending_manual_action = {
+                "actor_id": window.actor_id,
+                "action_id": act_id,
+                "target_id": target_id,
+                "resolution_id": act.resolution_id if act else None,
+                "formula": formula_desc or "dice",
+                "modifier_formula": mod_desc,
+                "target_formula": tgt_desc,
+            }
+            return self._make_turn_result(
+                raw=raw,
+                category="vm_action",
+                lines=(
+                    f"Reaction resolved ({norm_choice or 'decline'}); manual roll required "
+                    f"for '{act_label}' ({act_id}): roll {formula_desc}.",
+                ),
+            )
         lines = [f"Reaction resolved ({norm_choice or 'decline'}) -> '{act_label}' ({act_id})"]
         if res.roll_result is not None:
             tier_txt = res.roll_result.tier_label or res.roll_result.tier_id or "resolved"
@@ -2608,10 +2723,14 @@ class MudSessionEngine:
                     error=str(exc),
                 )
             self._append_events(res.events, res.state)
+            progress_notes = self._evaluate_world_progress()
             return self._make_turn_result(
                 raw=raw,
                 category="covert",
-                lines=(f"Transferred '{item_id}' ({prov}) {src} -> {dst}.",),
+                lines=(
+                    f"Transferred '{item_id}' ({prov}) {src} -> {dst}.",
+                    *progress_notes,
+                ),
             )
 
         if verb == "disguise":
@@ -2638,7 +2757,15 @@ class MudSessionEngine:
                 idx = 3
                 while idx < len(args):
                     if args[idx] == "--duration" and idx + 1 < len(args):
-                        dur = int(args[idx + 1])
+                        try:
+                            dur = max(1, int(args[idx + 1]))
+                        except ValueError:
+                            return self._make_turn_result(
+                                raw=raw,
+                                category="covert",
+                                lines=(f"Invalid disguise duration '{args[idx + 1]}'.",),
+                                error="Invalid duration",
+                            )
                         idx += 2
                         continue
                     name_parts.append(args[idx])
@@ -3136,12 +3263,48 @@ class MudSessionEngine:
                     category="observation",
                     lines=(f"{spec.name} ({spec.item_id}): {spec.description}",),
                 )
+        if self.adventure_outcome == "defeat" and cmd_word not in {
+            "look",
+            "l",
+            "sheet",
+            "stats",
+            "status",
+            "journal",
+            "help",
+            "?",
+            "inventory",
+            "inv",
+            "i",
+            "quest",
+            "quests",
+            "rewind",
+            "checkpoint",
+            "checkpoints",
+            "history",
+        }:
+            return self._make_turn_result(
+                raw=raw,
+                category="meta",
+                lines=(
+                    "The adventure has ended in defeat. "
+                    "Use `rewind <seq>` or restart the campaign.",
+                ),
+                error="adventure_defeated",
+            )
+
         if cmd_word == "use" and len(tokens) >= 2:
             pc_inv = self.state.entity_inventories.get(self.active_entity_id)
+            full_tok = " ".join(tokens[1:])
             tok = tokens[1]
             if pc_inv is not None:
-                inv_match = self._find_item_in_map(tok, pc_inv.items)
-                if inv_match is not None and tok not in self.ruleset.actions:
+                inv_match = self._find_item_in_map(full_tok, pc_inv.items)
+                if inv_match is None:
+                    inv_match = self._find_item_in_map(tok, pc_inv.items)
+                if (
+                    inv_match is not None
+                    and full_tok not in self.ruleset.actions
+                    and tok not in self.ruleset.actions
+                ):
                     return self._use_item(raw, inv_match, eff_seat)
             room = self._current_room()
             prop = self._find_prop_in_room(" ".join(tokens[1:]), room)
@@ -3418,6 +3581,8 @@ class MudSessionEngine:
         self.event_log = kept
         self.state = rewound_state
         self.pending_manual_action = None
+        self.pending_reaction_context = None
+        self.matched_ending = None
         if target_event_seq == 0:
             self.entity_rooms = dict(self._initial_entity_rooms)
             self.item_locations = dict(self._initial_item_locations)
@@ -3431,15 +3596,23 @@ class MudSessionEngine:
             }
             self.revealed_items = set(self._initial_item_locations)
         else:
-            # Re-derive defeated NPCs and missing entity rooms cleanly on partial rewind
+            # Re-derive defeated NPCs (pool & clock) and completed stages on partial rewind
             still_defeated: set[str] = set()
             for npc_id in list(self.defeated_npcs):
                 npc_spec = self._npc_specs.get(npc_id)
                 ent = self.state.entities.get(npc_id)
-                if npc_spec is None or ent is None:
+                if npc_spec is None:
                     continue
                 dp = npc_spec.defeat_pool_id
-                if dp and dp in ent.pools and ent.pools[dp] <= 0:
+                if ent is not None and dp and dp in ent.pools and ent.pools[dp] <= 0:
+                    still_defeated.add(npc_id)
+                    continue
+                if (
+                    npc_spec.defeat_clock_key is not None
+                    and npc_spec.defeat_clock_threshold > 0
+                    and self.state.clocks.get(npc_spec.defeat_clock_key, 0)
+                    >= npc_spec.defeat_clock_threshold
+                ):
                     still_defeated.add(npc_id)
             self.defeated_npcs = still_defeated
             for eid in list(self.entity_rooms):
@@ -3448,7 +3621,6 @@ class MudSessionEngine:
             for eid, init_room in self._initial_entity_rooms.items():
                 if eid in self.state.entities and eid not in self.entity_rooms:
                     self.entity_rooms[eid] = init_room
-            # Re-sync room item locations against replayed inventories
             carried_ids: set[str] = set()
             for inv in self.state.entity_inventories.values():
                 carried_ids.update(inv.items.keys())
@@ -3457,6 +3629,9 @@ class MudSessionEngine:
                     self.item_locations.pop(item_id, None)
                 elif item_id not in self.item_locations:
                     self.item_locations[item_id] = init_room
+            self.completed_stages = {
+                st.stage_id for st in self.adventure.quest_stages if self._is_stage_complete(st)
+            }
         self.adventure_outcome = "active"
         self._evaluate_world_progress()
         return self.create_checkpoint(label=f"rewind_seq_{target_event_seq}")
@@ -3481,6 +3656,8 @@ class MudSessionEngine:
             "manual_roll_mode": self.manual_roll_mode,
             "disable_player_facing_rolls": self.disable_player_facing_rolls,
             "interactive_reactions_enabled": self.interactive_reactions_enabled,
+            "pending_reaction_context": self.pending_reaction_context,
+            "pending_manual_action": self.pending_manual_action,
             "adventure_state": {
                 "story_flags": sorted(self.story_flags),
                 "visited_rooms": sorted(self.visited_rooms),
@@ -3558,6 +3735,16 @@ class MudSessionEngine:
             matched_ending=(
                 cast(Mapping[str, object], adv_map["matched_ending"])
                 if isinstance(adv_map.get("matched_ending"), Mapping)
+                else None
+            ),
+            pending_reaction_context=(
+                cast(Mapping[str, object], payload["pending_reaction_context"])
+                if isinstance(payload.get("pending_reaction_context"), Mapping)
+                else None
+            ),
+            pending_manual_action=(
+                cast(Mapping[str, object], payload["pending_manual_action"])
+                if isinstance(payload.get("pending_manual_action"), Mapping)
                 else None
             ),
         )

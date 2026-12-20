@@ -318,12 +318,35 @@ def fork_timeline_branch(
 
 def switch_timeline_branch(rt: SessionRuntime, branch_id: str) -> dict[str, object]:
     """Switch active timeline branch cleanly and synchronize MudSessionEngine state."""
+    from app.cli.session_director_ops import sync_adventure_quest_stages
+
     sync_event_store(rt)
     pins = rt.event_store.switch_branch(branch_id)
     next_state = rt.event_store.load_state(rt.engine.ruleset, branch_id=pins.active_branch_id)
     events = rt.event_store.list_events(branch_id=pins.active_branch_id)
     rt.engine.state = next_state
     rt.engine.event_log = list(events)
+    rt.engine.pending_reaction_context = None
+    rt.engine.pending_manual_action = None
+    rt.engine.matched_ending = None
+    rt.engine.adventure_outcome = "active"
+    still_defeated: set[str] = set()
+    for npc_id, npc_spec in rt.engine._npc_specs.items():
+        ent = next_state.entities.get(npc_id)
+        dp = npc_spec.defeat_pool_id
+        if (ent is not None and dp and dp in ent.pools and ent.pools[dp] <= 0) or (
+            npc_spec.defeat_clock_key is not None
+            and npc_spec.defeat_clock_threshold > 0
+            and next_state.clocks.get(npc_spec.defeat_clock_key, 0)
+            >= npc_spec.defeat_clock_threshold
+        ):
+            still_defeated.add(npc_id)
+    rt.engine.defeated_npcs = still_defeated
+    rt.engine.completed_stages = {
+        st.stage_id for st in rt.engine.adventure.quest_stages if rt.engine._is_stage_complete(st)
+    }
+    rt.engine._evaluate_world_progress()
+    sync_adventure_quest_stages(rt)
     rt._synced_event_count = len(events)
     rt._sync_room_maps_with_engine()
     return {
@@ -352,6 +375,10 @@ def _append_chronicle_note(rt: SessionRuntime, text: str) -> None:
         rt.active_session_record.session_id if rt.active_session_record is not None else "default"
     )
     active_bid = rt.event_store.get_pins().active_branch_id
+    filtered_text = rt.safety_pipeline.filter_narrative_output(
+        text,
+        prefer_substitution=True,
+    ).output_text
     rt.chronicle_store.append_log(
         ChronicleLogEntry(
             log_id=f"log_{rt._log_counter:06d}_{rt.engine.state.event_seq}",
@@ -362,7 +389,7 @@ def _append_chronicle_note(rt: SessionRuntime, text: str) -> None:
             channel="ooc_system",
             speaker_name="World",
             room_id=room_id,
-            text=text,
+            text=filtered_text,
             created_at_iso=utc_now_iso(seq=rt._log_counter),
         )
     )
