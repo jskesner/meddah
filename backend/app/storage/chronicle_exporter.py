@@ -313,3 +313,36 @@ class ChronicleStore:
             conn.execute("DELETE FROM chronicle_logs_fts WHERE log_id = ?", (str(r["log_id"]),))
         conn.execute("DELETE FROM chronicle_logs WHERE gm_only = 1")
         _ = json.dumps
+
+    def rewind_logs(
+        self,
+        campaign_id: str,
+        *,
+        after_event_seq: int | None = None,
+        delete_last: int = 0,
+    ) -> int:
+        """Delete chronicle entries above `after_event_seq` or the newest `delete_last` rows."""
+        deleted_ids: list[str] = []
+        with self._transaction(immediate=True) as conn:
+            if after_event_seq is not None:
+                rows = conn.execute(
+                    "SELECT log_id FROM chronicle_logs WHERE campaign_id = ? AND event_seq > ?",
+                    (campaign_id, after_event_seq),
+                ).fetchall()
+                deleted_ids.extend(str(r["log_id"]) for r in rows)
+            if not deleted_ids and delete_last > 0:
+                rows = conn.execute(
+                    """
+                    SELECT log_id FROM chronicle_logs
+                    WHERE campaign_id = ?
+                    ORDER BY event_seq DESC, log_id DESC
+                    LIMIT ?
+                    """,
+                    (campaign_id, delete_last),
+                ).fetchall()
+                deleted_ids.extend(str(r["log_id"]) for r in rows)
+            for lid in deleted_ids:
+                conn.execute("DELETE FROM chronicle_logs WHERE log_id = ?", (lid,))
+                conn.execute("DELETE FROM chronicle_logs_fts WHERE log_id = ?", (lid,))
+                conn.execute("DELETE FROM moment_bookmarks WHERE log_id = ?", (lid,))
+        return len(deleted_ids)

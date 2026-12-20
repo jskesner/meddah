@@ -1,0 +1,76 @@
+{
+  "additionalProperties": false,
+  "description": "Fog-of-War campaign Lore Codex & Bestiary knowledge entry.",
+  "properties": {
+    "category": {
+      "enum": [
+        "npc",
+        "location",
+        "faction",
+        "bestiary",
+        "artifact"
+      ],
+      "title": "Category",
+      "type": "string"
+    },
+    "discovered_all_party": {
+      "default": false,
+      "title": "Discovered All Party",
+      "type": "boolean"
+    },
+    "discovered_by_seats": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Discovered By Seats",
+      "type": "array"
+    },
+    "entry_id": {
+      "minLength": 1,
+      "title": "Entry Id",
+      "type": "string"
+    },
+    "gm_secrets": {
+      "default": "",
+      "title": "Gm Secrets",
+      "type": "string"
+    },
+    "hidden_traits": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Hidden Traits",
+      "type": "object"
+    },
+    "known_traits": {
+      "additionalProperties": {
+        "type": "string"
+      },
+      "title": "Known Traits",
+      "type": "object"
+    },
+    "source_ref": {
+      "default": "",
+      "title": "Source Ref",
+      "type": "string"
+    },
+    "summary": {
+      "default": "",
+      "title": "Summary",
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    }
+  },
+  "required": [
+    "entry_id",
+    "category",
+    "title"
+  ],
+  "title": "CodexEntry",
+  "type": "object"
+}

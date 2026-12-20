@@ -511,6 +511,9 @@ export function TacticalVttStage({
         setStatusMessage(msg);
         announce(msg);
       }
+      if (onVttAction) {
+        void onVttAction("ping", { x: cx, y: cy, camera_pull: cameraPull });
+      }
       return;
     }
     const msg = `${seatDisplay} pinged cell (${cx}, ${cy}).`;

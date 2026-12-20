@@ -60,7 +60,13 @@ export function QuestAndCampaignPlannerPanel({
           <select
             id={modeId}
             disabled={readOnly}
-            value={plan?.structure_mode ?? "serialized_acts"}
+            value={
+              plan?.structure_mode === "tv_episodic"
+                ? "episodic_series"
+                : plan?.structure_mode === "west_marches_sandbox"
+                  ? "open_sandbox_west_marches"
+                  : (plan?.structure_mode ?? "serialized_acts")
+            }
             onChange={(e) =>
               void runAction(
                 "episode_upsert",
@@ -74,8 +80,8 @@ export function QuestAndCampaignPlannerPanel({
             }
           >
             <option value="serialized_acts">Serialized Acts</option>
-            <option value="tv_episodic">TV Episodic (5-Beat)</option>
-            <option value="west_marches_sandbox">West Marches Sandbox</option>
+            <option value="episodic_series">Episodic Series (5-Beat)</option>
+            <option value="open_sandbox_west_marches">Open Sandbox / West Marches</option>
           </select>
         </div>
       </div>

@@ -420,9 +420,9 @@ def test_g4_4_gm_presets_mercy_hints_and_blunder_precheck(tmp_path: Path) -> Non
     try:
         for preset in (
             "rules_as_written",
-            "tactical_grit",
-            "forgiving_narrative",
-            "curated_story_mode",
+            "balanced_tabletop",
+            "story_first_merciful",
+            "tactical_challenge",
         ):
             res = rt.handle_director_action(
                 "set_gm_preset",
@@ -431,7 +431,7 @@ def test_g4_4_gm_presets_mercy_hints_and_blunder_precheck(tmp_path: Path) -> Non
                 seat_role="host",
             )
             assert res["gm_preset_id"] == preset
-            if preset in {"rules_as_written", "tactical_grit"}:
+            if preset in {"rules_as_written", "tactical_challenge"}:
                 assert res["difficulty_config"]["fudge_rolls"] is False  # type: ignore[index]
                 assert res["difficulty_config"]["anti_tpk_override"] is False  # type: ignore[index]
 
@@ -454,7 +454,7 @@ def test_g4_4_gm_presets_mercy_hints_and_blunder_precheck(tmp_path: Path) -> Non
         rt.handle_director_action(
             "set_gm_preset",
             {
-                "preset_id": "curated_story_mode",
+                "preset_id": "story_first_merciful",
                 "anti_tpk_override": True,
                 "anti_tpk_policy": "fail_forward_capture",
             },

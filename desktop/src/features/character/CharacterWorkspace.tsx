@@ -1,7 +1,7 @@
 import { useEffect, useId, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
-import type { SessionSnapshot } from "../../services/types.ts";
+import type { ModuleStatusItem, SessionSnapshot } from "../../services/types.ts";
 import { AdvancementDrawer } from "./AdvancementDrawer.tsx";
 import { CapabilitiesDeck } from "./CapabilitiesDeck.tsx";
 import { CharacterBuilderModal, type BuilderApplyPayload } from "./CharacterBuilderModal.tsx";
@@ -9,6 +9,7 @@ import { InventoryApparelPanel } from "./InventoryApparelPanel.tsx";
 import {
   computeStatModifier,
   createInitialCharacterState,
+  normalizeApparelLayer,
   type CapabilityEntry,
   type ReactionPolicy,
 } from "./characterTypes.ts";
@@ -21,17 +22,27 @@ const SHEET_SUB_TABS = [
 
 export function CharacterWorkspace({
   liveCharacter,
+  moduleStates,
   seatRole = "gm",
   onSheetAction,
   onSendCommand,
   onPinCapabilityToHotbar,
 }: {
   liveCharacter?: SessionSnapshot["character"] | null;
+  moduleStates?: readonly ModuleStatusItem[];
   seatRole?: string;
   onSheetAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
   onSendCommand?: (command: string) => void;
   onPinCapabilityToHotbar?: (cap: CapabilityEntry) => void;
 }) {
+  const isModActive = (modId: string) => {
+    const found = moduleStates?.find((m) => m.module_id === modId);
+    return !found || found.state === "active";
+  };
+  const showLoot = isModActive("loot");
+  const showAdvancement = isModActive("advancement_studio");
+  const showBuilder = isModActive("character_builder");
+  const visibleSubTabs = SHEET_SUB_TABS.filter((t) => t.id !== "inventory" || showLoot);
   const isGm = seatRole === "host" || seatRole === "gm" || seatRole === "co_gm";
   const isSpectator = seatRole === "spectator";
   const canEditSheet =
@@ -124,10 +135,27 @@ export function CharacterWorkspace({
                 statDeltas: {},
               })),
             ]
-          : prev.forms;
+          : [
+              {
+                formId: "base",
+                label: "Base Form",
+                portraitLabel: liveCharacter.name,
+                tokenBadge: "Standard",
+                anatomyTopology: "Standard",
+                defenseBonus: 0,
+                statDeltas: {},
+              },
+            ];
 
       const liveDisguises = [
-        prev.disguises[0],
+        {
+          presetId: "none",
+          label: "True Identity",
+          perceivedName: liveCharacter.true_name || liveCharacter.name,
+          perceivedFaction: "",
+          aliasHeat: 0,
+          outfitSummary: "",
+        },
         ...liveCharacter.disguise_presets.map((d) => ({
           presetId: d.preset_id,
           label: d.label,
@@ -138,39 +166,36 @@ export function CharacterWorkspace({
         })),
       ];
 
-      const liveCaps: readonly CapabilityEntry[] =
-        liveCharacter.capabilities.length > 0
-          ? liveCharacter.capabilities.map((c) => {
-              const cat: CapabilityEntry["category"] =
-                c.category === "reaction"
-                  ? "reaction"
-                  : c.category === "passive_stance" || c.category === "stance"
-                    ? "passive_stance"
-                    : c.category === "spell_power" || c.category === "power" || c.category === "spell"
-                      ? "spell_power"
-                      : "action_feat";
-              const activeSet = new Set(liveCharacter.active_stances ?? []);
-              const sustainedSet = new Set(liveCharacter.sustained_capabilities ?? []);
-              return {
-                id: c.action_id,
-                name: c.label || c.name || c.action_id,
-                category: cat,
-                actionCost: "1 Action",
-                resourceCost: c.unlocked === false ? `Locked: ${c.lock_reason ?? "locked"}` : "VM",
-                formulaNote: c.description || c.action_id,
-                command: c.action_id,
-                active: activeSet.has(c.action_id),
-                sustained: sustainedSet.has(c.action_id),
-                reactionPolicy:
-                  (liveCharacter.reaction_policies[c.action_id] as ReactionPolicy | undefined) ??
-                  "always_ask",
-              };
-            })
-          : prev.capabilities;
+      const liveCaps: readonly CapabilityEntry[] = liveCharacter.capabilities.map((c) => {
+        const cat: CapabilityEntry["category"] =
+          c.category === "reaction"
+            ? "reaction"
+            : c.category === "passive_stance" || c.category === "stance"
+              ? "passive_stance"
+              : c.category === "spell_power" || c.category === "power" || c.category === "spell"
+                ? "spell_power"
+                : "action_feat";
+        const activeSet = new Set(liveCharacter.active_stances ?? []);
+        const sustainedSet = new Set(liveCharacter.sustained_capabilities ?? []);
+        return {
+          id: c.action_id,
+          name: c.label || c.name || c.action_id,
+          category: cat,
+          actionCost: "1 Action",
+          resourceCost: c.unlocked === false ? `Locked: ${c.lock_reason ?? "locked"}` : "VM",
+          formulaNote: c.description || c.action_id,
+          command: c.action_id,
+          active: activeSet.has(c.action_id),
+          sustained: sustainedSet.has(c.action_id),
+          reactionPolicy:
+            (liveCharacter.reaction_policies[c.action_id] as ReactionPolicy | undefined) ??
+            "always_ask",
+        };
+      });
 
       const rawInvItems = liveCharacter.inventory?.items;
-      let nextInventory = prev.inventory;
-      let nextContainers = prev.containers;
+      let nextInventory: typeof prev.inventory = [];
+      let nextContainers: typeof prev.containers = [];
       if (rawInvItems && !Array.isArray(rawInvItems) && typeof rawInvItems === "object") {
         const attachments = liveCharacter.inventory?.attachments ?? {};
         const worn = new Set(liveCharacter.inventory?.worn_items ?? []);
@@ -184,9 +209,9 @@ export function CharacterWorkspace({
           const equippedSlot = attachByItem.get(itemId);
           const wearable = raw.wearable as { layer_id?: string } | null | undefined;
           const layer = worn.has(itemId)
-            ? ((wearable?.layer_id as "outer_layer" | undefined) ?? "outer_layer")
+            ? (normalizeApparelLayer(wearable?.layer_id) ?? "outer_armor_coat")
             : equippedSlot
-              ? ("accessory" as const)
+              ? ("cloak_accessories" as const)
               : null;
           const rawProv = String(raw.provenance_state ?? "starter");
           const mappedProv: "starter" | "looted" | "crafted" | "stolen" =
@@ -224,28 +249,42 @@ export function CharacterWorkspace({
         ];
       }
 
+      const rawProps = liveCharacter.properties;
+      const liveAncestry = typeof rawProps.ancestry === "string" ? rawProps.ancestry : "";
+      const liveArchetype = typeof rawProps.archetype === "string" ? rawProps.archetype : "";
+      const liveFaction = typeof rawProps.faction === "string" ? rawProps.faction : "";
+      const liveLevel = typeof rawProps.level === "number" ? rawProps.level : 0;
+      const liveDefense =
+        typeof rawProps.defense === "number"
+          ? rawProps.defense
+          : typeof rawProps.armor_rating === "number"
+            ? rawProps.armor_rating
+            : 0;
+
       return {
         ...prev,
         name: liveCharacter.true_name || liveCharacter.name,
+        ancestry: liveAncestry,
+        archetype: liveArchetype,
+        faction: liveFaction,
+        level: liveLevel,
+        baseDefense: liveDefense,
         disablePlayerFacingRolls: liveCharacter.disable_player_facing_rolls,
         reactionAvailable: liveCharacter.reaction_available,
         activeFormId: liveCharacter.active_form_id || "base",
         activeDisguiseId: liveCharacter.active_disguise?.preset_id || "none",
-        stats: nextStats.length > 0 ? nextStats : prev.stats,
-        pools: nextPools.length > 0 ? nextPools : prev.pools,
+        stats: nextStats,
+        pools: nextPools,
         forms: liveForms,
         disguises: liveDisguises,
         capabilities: liveCaps,
         inventory: nextInventory,
         containers: nextContainers,
-        auditLog:
-          liveCharacter.audit_log.length > 0
-            ? liveCharacter.audit_log.map((a, idx) => ({
-                id: `live_audit_${idx}`,
-                action: a.action,
-                detail: a.detail,
-              }))
-            : prev.auditLog,
+        auditLog: liveCharacter.audit_log.map((a, idx) => ({
+          id: `live_audit_${idx}`,
+          action: a.action,
+          detail: a.detail,
+        })),
       };
     });
   }, [liveCharacter]);
@@ -435,13 +474,33 @@ export function CharacterWorkspace({
           )}
           <div>
             <h3 data-testid="char-display-name">
-              {displayedIdentityName} · Level {sheet.level} {sheet.ancestry} {sheet.archetype}
+              {displayedIdentityName}
+              {(!liveCharacter || sheet.level > 0 || sheet.ancestry || sheet.archetype) && (
+                <>
+                  {" "}
+                  ·{sheet.level > 0 ? ` Level ${sheet.level}` : ""}
+                  {sheet.ancestry ? ` ${sheet.ancestry}` : ""}
+                  {sheet.archetype ? ` ${sheet.archetype}` : ""}
+                </>
+              )}
             </h3>
-            <p>
-              Faction: <strong>{displayedFaction}</strong> · Derived Defense:{" "}
-              <strong data-testid="char-defense">{totalDefense}</strong> (Base {sheet.baseDefense} +
-              Form {activeForm.defenseBonus} + Stance {activeDefenseStanceBonus})
-            </p>
+            {(!liveCharacter || displayedFaction || sheet.baseDefense > 0) && (
+              <p>
+                {displayedFaction && (
+                  <>
+                    Faction: <strong>{displayedFaction}</strong>
+                  </>
+                )}
+                {displayedFaction && (!liveCharacter || sheet.baseDefense > 0) ? " · " : ""}
+                {(!liveCharacter || sheet.baseDefense > 0) && (
+                  <>
+                    Derived Defense: <strong data-testid="char-defense">{totalDefense}</strong>{" "}
+                    (Base {sheet.baseDefense} + Form {activeForm.defenseBonus} + Stance{" "}
+                    {activeDefenseStanceBonus})
+                  </>
+                )}
+              </p>
+            )}
             <div className="vtt-badge-row">
               <span className="status-pill" data-testid="char-portrait-preview">
                 Portrait: {activeForm.portraitLabel}
@@ -494,20 +553,24 @@ export function CharacterWorkspace({
           )}
           {!isSpectator && (
             <>
-              <button
-                type="button"
-                className="btn btn-secondary"
-                onClick={() => setBuilderOpen(true)}
-              >
-                3-Mode Builder
-              </button>
-              <button
-                type="button"
-                className="btn btn-primary"
-                onClick={() => setAdvancementOpen(true)}
-              >
-                Advancement Drawer ({sheet.xp} XP)
-              </button>
+              {showBuilder && (
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  onClick={() => setBuilderOpen(true)}
+                >
+                  3-Mode Builder
+                </button>
+              )}
+              {showAdvancement && (
+                <button
+                  type="button"
+                  className="btn btn-primary"
+                  onClick={() => setAdvancementOpen(true)}
+                >
+                  Advancement Drawer ({sheet.xp} XP)
+                </button>
+              )}
             </>
           )}
         </div>
@@ -601,7 +664,9 @@ export function CharacterWorkspace({
             <div key={stat.id} className="char-stat-card">
               <strong>{stat.label}</strong>
               <span data-testid={`stat-value-${stat.id}`}>
-                {effective} ({mod >= 0 ? `+${mod}` : mod})
+                {liveCharacter
+                  ? effective
+                  : `${effective} (${mod >= 0 ? `+${mod}` : mod})`}
               </span>
               <span className="vtt-muted-note">
                 Base {stat.baseValue}
@@ -688,8 +753,8 @@ export function CharacterWorkspace({
       {/* Sub-Tabs: 4-Tab Capabilities Deck, Layered Inventory & Apparel, Audit Log */}
       <AccessibleTabs
         label="Character Sheet Sections"
-        tabs={SHEET_SUB_TABS}
-        activeTabId={subTab}
+        tabs={visibleSubTabs}
+        activeTabId={showLoot || subTab !== "inventory" ? subTab : "deck"}
         onSelectTab={setSubTab}
         renderPanel={(tabId) => {
           if (tabId === "deck") {
@@ -766,7 +831,16 @@ export function CharacterWorkspace({
                 canToggleTransmog={
                   Boolean(onSheetAction) && ["host", "gm", "co_gm"].includes(seatRole)
                 }
+                transmogOverrides={liveCharacter?.inventory?.transmog_overrides ?? {}}
                 appearanceSummary={liveCharacter?.appearance ?? null}
+                onSetTransmogOverride={(location, itemId) => {
+                  if (onSheetAction) {
+                    void onSheetAction("set_transmog_override", {
+                      location,
+                      item_id: itemId,
+                    });
+                  }
+                }}
                 onToggleEquip={(itemId) => {
                   const target = sheet.inventory.find((i) => i.itemId === itemId);
                   if (onSheetAction) {
@@ -790,7 +864,7 @@ export function CharacterWorkspace({
                       if (item.equippedLayer) {
                         return { ...item, equippedLayer: null, containerId: "expedition_pack" };
                       }
-                      return { ...item, equippedLayer: "accessory", containerId: null };
+                      return { ...item, equippedLayer: "cloak_accessories", containerId: null };
                     }),
                   }));
                   appendAudit("INVENTORY_EQUIP", `Toggled equip state on item '${itemId}'.`);

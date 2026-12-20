@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping, Sequence
 from typing import TYPE_CHECKING, Literal, cast
 
+import yaml
+
 from app.agents import (
     FALLBACK_STATUS_BADGE,
     AbandonmentProposal,
@@ -29,6 +31,7 @@ from app.agents import (
     MysteryClueMatrix,
     MysteryRevelationSpec,
     OracleOdds,
+    PromptTemplateSpec,
     QuestGraph,
     QuestObjectiveSpec,
     QuestStageSpec,
@@ -404,8 +407,7 @@ def handle_pre_engine_command(
         prev_cnt = len(rt.engine.event_log)
         res = rt.engine.execute_command(orig, seat_id=seat_id, seat_role=seat_role)
         res = post_process_turn(rt, res, seat_id=seat_id, new_events=rt.engine.event_log[prev_cnt:])
-        rt.record_mud_turn(res, seat_id=seat_id)
-        return res
+        return rt.record_mud_turn(res, seat_id=seat_id)
 
     if lower.startswith(("/stunt", "stunt ")):
         stunt_text = stripped[6:].strip() if lower.startswith("/stunt") else stripped[5:].strip()
@@ -479,8 +481,7 @@ def handle_pre_engine_command(
             else f"[Hint Stage {rt.hint_stage}/3] {ladder[rt.hint_stage - 1]}"
         )
         enriched = res.model_copy(update={"output_lines": (*res.output_lines, extra_line)})
-        rt.record_mud_turn(enriched, seat_id=seat_id)
-        return enriched
+        return rt.record_mud_turn(enriched, seat_id=seat_id)
 
     if lower.startswith("quest abandon"):
         parts = stripped.split()
@@ -873,7 +874,7 @@ def build_phase4_snapshot_sections(
                 "version": t.version,
                 "output_schema_name": t.output_schema_name,
                 "max_tokens": t.max_tokens,
-                "has_override": rt.prompt_library.diff_user_override(t.prompt_id) is not None,
+                "has_override": bool(rt.prompt_library.diff_user_override(t.prompt_id)),
             }
             for t in rt.prompt_library.list_templates()
         ]
@@ -1145,7 +1146,7 @@ def dispatch_phase4_director_action(
             res = post_process_turn(
                 rt, res, seat_id=seat_id, new_events=rt.engine.event_log[prev_cnt:]
             )
-            rt.record_mud_turn(res, seat_id=seat_id)
+            res = rt.record_mud_turn(res, seat_id=seat_id)
             return {"proceeded": True, "turn": res.model_dump(mode="json")}
         return {"proceeded": False}
 
@@ -1249,7 +1250,9 @@ def dispatch_phase4_director_action(
         )
         stake_raw = str(params.get("companion_stake_tier", "none"))
         stake: CompanionStakeTier = (
-            cast(CompanionStakeTier, stake_raw) if stake_raw in {"none", "low", "high"} else "none"
+            cast(CompanionStakeTier, stake_raw)
+            if stake_raw in {"none", "low", "medium", "high"}
+            else "none"
         )
         prop = propose_quest_abandonment(
             rt.quests[qid],
@@ -1414,18 +1417,30 @@ def dispatch_phase4_director_action(
 
     if action == "set_gm_preset":
         preset_raw = str(params.get("preset_id", "rules_as_written"))
-        preset: GmStylePresetId = (
-            cast(GmStylePresetId, preset_raw)
-            if preset_raw
-            in {"rules_as_written", "tactical_grit", "forgiving_narrative", "curated_story_mode"}
-            else "rules_as_written"
-        )
+        preset_aliases: dict[str, GmStylePresetId] = {
+            "rules_as_written": "rules_as_written",
+            "balanced_tabletop": "balanced_tabletop",
+            "story_first_merciful": "story_first_merciful",
+            "tactical_challenge": "tactical_challenge",
+            "tactical_grit": "tactical_challenge",
+            "forgiving_narrative": "balanced_tabletop",
+            "curated_story_mode": "story_first_merciful",
+        }
+        preset: GmStylePresetId = preset_aliases.get(preset_raw, "rules_as_written")
         cfg = build_gm_preset_config(preset)
         updates: dict[str, object] = {}
         if "fudge_rolls" in params:
-            updates["fudge_rolls"] = bool(params["fudge_rolls"])
+            fudge_on = bool(params["fudge_rolls"])
+            updates["fudge_rolls"] = fudge_on
+            if "roll_fudging_policy" not in params:
+                updates["roll_fudging_policy"] = "merciful_gm_screen" if fudge_on else "open_raw"
         if "anti_tpk_override" in params:
-            updates["anti_tpk_override"] = bool(params["anti_tpk_override"])
+            anti_tpk_on = bool(params["anti_tpk_override"])
+            updates["anti_tpk_override"] = anti_tpk_on
+            if "anti_tpk_policy" not in params:
+                updates["anti_tpk_policy"] = (
+                    "fail_forward_capture" if anti_tpk_on else "raw_no_intervention"
+                )
         if "blunder_warning_enabled" in params:
             updates["hint_policy"] = (
                 "diegetic_nudges" if bool(params["blunder_warning_enabled"]) else "raw_checks_only"
@@ -1602,11 +1617,17 @@ def dispatch_phase4_director_action(
         eps = dict(rt.campaign_plan.episodes)
         eps[ep_id] = ep
         mode_raw = str(params.get("structure_mode") or rt.campaign_plan.structure_mode)
-        struct_mode: CampaignStructureMode = (
-            cast(CampaignStructureMode, mode_raw)
-            if mode_raw in {"serialized_acts", "tv_episodic", "west_marches_sandbox"}
-            else "serialized_acts"
-        )
+        mode_map: dict[str, CampaignStructureMode] = {
+            "serialized_acts": "serialized_acts",
+            "serialized_epic": "serialized_acts",
+            "episodic_series": "episodic_series",
+            "tv_episodic": "episodic_series",
+            "episodic": "episodic_series",
+            "open_sandbox_west_marches": "open_sandbox_west_marches",
+            "west_marches_sandbox": "open_sandbox_west_marches",
+            "west_marches": "open_sandbox_west_marches",
+        }
+        struct_mode: CampaignStructureMode = mode_map.get(mode_raw, "serialized_acts")
         rt.campaign_plan = rt.campaign_plan.model_copy(
             update={"episodes": eps, "structure_mode": struct_mode}
         )
@@ -1688,7 +1709,7 @@ def dispatch_phase4_director_action(
                     "output_schema_name": t.output_schema_name,
                     "max_tokens": t.max_tokens,
                     "template_body": t.template_body,
-                    "has_override": rt.prompt_library.diff_user_override(t.prompt_id) is not None,
+                    "has_override": bool(rt.prompt_library.diff_user_override(t.prompt_id)),
                 }
                 for t in rt.prompt_library.list_templates()
             ]
@@ -1697,14 +1718,19 @@ def dispatch_phase4_director_action(
     if action == "prompt_get":
         pid = str(params["prompt_id"])
         tpl = rt.prompt_library.get_template(pid)
+        raw_md = _format_prompt_markdown(tpl)
         return {
             **tpl.model_dump(mode="json"),
+            "raw_markdown": raw_md,
             "diff": rt.prompt_library.diff_user_override(pid),
         }
 
     if action == "prompt_save_override":
         pid = str(params["prompt_id"])
         text = str(params.get("template_text") or params.get("template_body") or "")
+        if not text.replace("\r\n", "\n").lstrip().startswith("---\n"):
+            base_tpl = rt.prompt_library.get_template(pid)
+            text = _format_prompt_markdown(base_tpl, body_override=text.strip())
         path = rt.prompt_library.save_user_override(pid, text)
         return {
             "prompt_id": pid,
@@ -1742,6 +1768,27 @@ def dispatch_phase4_director_action(
         return {"campaign_plan": rt.campaign_plan.model_dump(mode="json")}
 
     return None
+
+
+def _format_prompt_markdown(
+    tpl: PromptTemplateSpec,
+    *,
+    body_override: str | None = None,
+) -> str:
+    meta: dict[str, object] = {
+        "id": tpl.prompt_id,
+        "version": tpl.version,
+        "max_tokens": tpl.max_tokens,
+        "output_schema_name": tpl.output_schema_name,
+        "required_variables": list(tpl.required_variables),
+    }
+    if tpl.section_weights:
+        meta["section_weights"] = dict(tpl.section_weights)
+    if tpl.model_overrides:
+        meta["model_overrides"] = dict(tpl.model_overrides)
+    header = yaml.safe_dump(meta, sort_keys=False).strip()
+    body = body_override if body_override is not None else tpl.template_body
+    return f"---\n{header}\n---\n\n{body}\n"
 
 
 def _coerce_table_kind(raw: str) -> CustomTableKind:

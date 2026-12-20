@@ -11,9 +11,9 @@ const COGM_DOMAINS = [
 
 const GM_PRESETS = [
   { id: "rules_as_written", label: "Rules as Written (RAW)" },
-  { id: "tactical_grit", label: "Tactical Grit" },
-  { id: "forgiving_narrative", label: "Forgiving Narrative" },
-  { id: "curated_story_mode", label: "Curated Story Mode" },
+  { id: "balanced_tabletop", label: "Balanced Tabletop" },
+  { id: "story_first_merciful", label: "Story-First Merciful" },
+  { id: "tactical_challenge", label: "Tactical Challenge" },
 ] as const;
 
 export function DirectorControlDrawer({
@@ -53,6 +53,7 @@ export function DirectorControlDrawer({
   );
   const [selectedPromptId, setSelectedPromptId] = useState("");
   const [promptBody, setPromptBody] = useState("");
+  const [promptDiffText, setPromptDiffText] = useState("");
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -465,8 +466,16 @@ export function DirectorControlDrawer({
                       "prompt_get",
                       { prompt_id: pid },
                       `Loaded template ${pid}`,
-                    )) as { template_body?: string } | null;
-                    if (res?.template_body) setPromptBody(res.template_body);
+                    )) as { raw_markdown?: string; template_body?: string } | null;
+                    if (res?.raw_markdown ?? res?.template_body) {
+                      setPromptBody(res?.raw_markdown ?? res?.template_body ?? "");
+                    }
+                    const diffRes = (await callDirector(
+                      "prompt_diff_override",
+                      { prompt_id: pid },
+                      `Checked override diff for ${pid}`,
+                    )) as { diff?: string; diff_text?: string } | null;
+                    setPromptDiffText(diffRes?.diff ?? diffRes?.diff_text ?? "");
                   }}
                 >
                   <option value="">Select prompt...</option>
@@ -516,6 +525,11 @@ export function DirectorControlDrawer({
                       Reset Override
                     </button>
                   </div>
+                  {promptDiffText && (
+                    <pre className="vtt-muted-note" aria-label="Prompt Override Diff">
+                      {promptDiffText}
+                    </pre>
+                  )}
                 </>
               )}
             </div>

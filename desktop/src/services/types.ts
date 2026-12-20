@@ -1,3 +1,5 @@
+export type * from "./generated_schemas.ts";
+
 export type ConnectionState =
   | "offline"
   | "connecting"
@@ -107,14 +109,16 @@ export interface WaitingRoomRequest {
   request_id: string;
   display_name: string;
   invite_code: string;
-  seat_role: SeatRoleId;
-  status: "pending" | "approved" | "rejected";
+  requested_role?: SeatRoleId;
+  seat_role?: SeatRoleId;
+  status: "pending" | "approved" | "rejected" | "kicked" | "banned";
 }
 
 export interface LobbySeat {
   seat_id: string;
   display_name: string;
-  role: SeatRoleId;
+  seat_role?: SeatRoleId;
+  role?: SeatRoleId;
   kicked?: boolean;
   banned?: boolean;
   permissions?: {
@@ -260,13 +264,17 @@ export interface SessionSnapshot {
   };
   mud: {
     logs: Array<{
+      log_id?: string;
       entry_id?: string;
+      event_seq?: number;
       seq?: number;
+      speaker_name?: string;
       speaker?: string;
       channel?: string;
       text: string;
       language?: string;
       room_id?: string;
+      created_at_iso?: string;
       timestamp_label?: string;
     }>;
     current_room: {
@@ -434,20 +442,26 @@ export interface SessionSnapshot {
     handouts: Array<{
       handout_id: string;
       title: string;
+      language_id?: string | null;
       language?: string;
-      body: string;
+      markdown_body?: string;
+      body?: string;
+      visibility_mode?: string;
       revealed_to_seats?: string[];
     }>;
     journals: Array<{
       entry_id: string;
-      visibility: "private" | "party" | "gm_only";
+      tier?: "private_player" | "shared_party" | "gm_only";
+      visibility?: "private" | "party" | "gm_only";
       title: string;
-      body: string;
+      markdown_body?: string;
+      body?: string;
     }>;
     codex: Array<{
       entry_id: string;
       title: string;
       category: string;
+      discovered_all_party?: boolean;
       discovered?: boolean;
       summary: string;
     }>;

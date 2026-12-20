@@ -206,17 +206,29 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         snap.mud.logs.map((entry, idx) => {
           const ch = entry.channel;
           const mappedChannel: MudLogEntry["channel"] =
-            ch === "combat" || ch === "comms" || ch === "ooc" ? ch : "ic";
+            ch === "combat_rolls" || ch === "combat"
+              ? "combat"
+              : ch === "comms_whispers" || ch === "comms"
+                ? "comms"
+                : ch === "ooc_system" || ch === "ooc"
+                  ? "ooc"
+                  : "ic";
+          const rawTs = entry.created_at_iso ?? entry.timestamp_label;
+          const tsLabel = rawTs
+            ? rawTs.includes("T")
+              ? rawTs.slice(11, 16)
+              : rawTs
+            : "Live";
           return {
-            id: entry.entry_id || `live_${idx}`,
-            seq: entry.seq ?? idx + 1,
+            id: entry.log_id || entry.entry_id || `live_${idx}`,
+            seq: entry.event_seq ?? entry.seq ?? idx + 1,
             channel: mappedChannel,
-            speaker: entry.speaker || "Narrator",
+            speaker: entry.speaker_name || entry.speaker || "Narrator",
             text: entry.text,
             language: entry.language || "Common",
             roomId: entry.room_id || snap.campaign.active_room_id,
             bookmarked: false,
-            timestampLabel: entry.timestamp_label || "Live",
+            timestampLabel: tsLabel,
           };
         }),
       );
@@ -284,11 +296,38 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
     ? session.snapshot.comms.languages.map((l) => l.label)
     : undefined;
 
+  const moduleList = session.snapshot?.modules?.modules ?? [];
+  const isModVisible = (modId: string) => {
+    const found = moduleList.find((m) => m.module_id === modId);
+    return !found || found.state === "active";
+  };
+
+  useEffect(() => {
+    if (activeTab === "vtt_stage" && !isModVisible("tactical_vtt")) {
+      setActiveTab("play_table");
+    }
+  });
+
   function handleSubmitCommand(command: string, channel: CommsChannelId, language: string) {
     if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
-      const chParam = channel !== "say" && channel !== "ooc" ? channel : undefined;
+      let wireCmd = command;
+      const trimmed = command.trim();
+      const lower = trimmed.toLowerCase();
+      if (!trimmed.startsWith("/")) {
+        if (channel === "ooc" && !lower.startsWith("ooc ") && !trimmed.startsWith("//")) {
+          wireCmd = `ooc ${trimmed}`;
+        } else if (
+          channel === "whisper" &&
+          !lower.startsWith("whisper ") &&
+          !lower.startsWith("tell ")
+        ) {
+          wireCmd = `whisper ${trimmed}`;
+        }
+      }
+      const chParam =
+        channel !== "say" && channel !== "ooc" && channel !== "whisper" ? channel : undefined;
       const langParam = language !== "Common" ? language.toLowerCase() : undefined;
-      void session.sendMudCommand(command, { channel: chParam, language: langParam });
+      void session.sendMudCommand(wireCmd, { channel: chParam, language: langParam });
       return;
     }
     const isComms = channel !== "say" || command.startsWith("say ");
@@ -617,10 +656,12 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           <button type="button" className="btn btn-secondary" onClick={() => setHandoutsOpen(true)}>
             Handouts &amp; Codex
           </button>
-          <button type="button" className="btn btn-secondary" onClick={() => setQuestsOpen(true)}>
-            Quests
-          </button>
-          {!isConnectedNonGm && (
+          {isModVisible("quests") && (
+            <button type="button" className="btn btn-secondary" onClick={() => setQuestsOpen(true)}>
+              Quests
+            </button>
+          )}
+          {!isConnectedNonGm && isModVisible("gm_director") && (
             <button type="button" className="btn btn-secondary" onClick={() => setDirectorOpen(true)}>
               GM Director
             </button>
@@ -662,20 +703,22 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       </header>
 
       <nav className="workspace-nav" aria-label="Workspace Views">
-        {WORKSPACE_TABS.map((tab) => (
-          <button
-            key={tab.id}
-            type="button"
-            className="nav-tab"
-            aria-pressed={activeTab === tab.id}
-            onClick={() => {
-              setActiveTab(tab.id);
-              announce(`Opened ${tab.label}`);
-            }}
-          >
-            {tab.label}
-          </button>
-        ))}
+        {WORKSPACE_TABS.filter((tab) => tab.id !== "vtt_stage" || isModVisible("tactical_vtt")).map(
+          (tab) => (
+            <button
+              key={tab.id}
+              type="button"
+              className="nav-tab"
+              aria-pressed={activeTab === tab.id}
+              onClick={() => {
+                setActiveTab(tab.id);
+                announce(`Opened ${tab.label}`);
+              }}
+            >
+              {tab.label}
+            </button>
+          ),
+        )}
       </nav>
 
       <div className="workspace-grid" data-workspace-preset={workspacePreset}>
@@ -765,6 +808,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           {activeTab === "character_sheet" && (
             <CharacterWorkspace
               liveCharacter={session.snapshot?.character}
+              moduleStates={session.snapshot?.modules?.modules}
               seatRole={session.seatRole}
               onSheetAction={
                 session.connectionState === "connected" ? session.callSheetAction : undefined

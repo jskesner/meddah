@@ -310,6 +310,41 @@ class CanonicalDeedLedger:
         updated = existing.model_copy(update={"soft_deleted": True})
         return self.record_deed(updated)
 
+    def rewind_deeds(
+        self,
+        campaign_id: str,
+        *,
+        after_event_seq: int | None = None,
+        delete_last: int = 0,
+    ) -> int:
+        """Soft-delete deed facts above `after_event_seq` or newest `delete_last` rows."""
+        target_ids: list[str] = []
+        with self._conn:
+            if after_event_seq is not None:
+                rows = self._conn.execute(
+                    "SELECT deed_id FROM deed_facts "
+                    "WHERE campaign_id = ? AND soft_deleted = 0 AND event_seq > ?",
+                    (campaign_id, after_event_seq),
+                ).fetchall()
+                target_ids.extend(str(r[0]) for r in rows)
+            if not target_ids and delete_last > 0:
+                rows = self._conn.execute(
+                    """
+                    SELECT deed_id FROM deed_facts
+                    WHERE campaign_id = ? AND soft_deleted = 0
+                    ORDER BY event_seq DESC, deed_id DESC
+                    LIMIT ?
+                    """,
+                    (campaign_id, delete_last),
+                ).fetchall()
+                target_ids.extend(str(r[0]) for r in rows)
+            for did in target_ids:
+                self._conn.execute(
+                    "UPDATE deed_facts SET soft_deleted = 1 WHERE deed_id = ?", (did,)
+                )
+                self._conn.execute("DELETE FROM deed_facts_fts WHERE deed_id = ?", (did,))
+        return len(target_ids)
+
     def record_summary(self, summary: EpisodicMemorySummary) -> EpisodicMemorySummary:
         """Store or update an episodic memory summary in SQLite."""
         with self._conn:

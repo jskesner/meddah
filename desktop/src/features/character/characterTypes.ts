@@ -1,9 +1,34 @@
 export type ApparelLayerSlot =
-  | "under_layer"
-  | "mid_layer"
-  | "outer_layer"
-  | "cloak_mantle"
-  | "accessory";
+  | "skin_tattoo"
+  | "underlayer"
+  | "base_clothing"
+  | "mid_layer_vest"
+  | "outer_armor_coat"
+  | "cloak_accessories";
+
+export function normalizeApparelLayer(raw: string | null | undefined): ApparelLayerSlot | null {
+  if (!raw) return null;
+  switch (raw) {
+    case "skin_tattoo":
+    case "underlayer":
+    case "base_clothing":
+    case "mid_layer_vest":
+    case "outer_armor_coat":
+    case "cloak_accessories":
+      return raw;
+    case "under_layer":
+      return "underlayer";
+    case "mid_layer":
+      return "mid_layer_vest";
+    case "outer_layer":
+      return "outer_armor_coat";
+    case "cloak_mantle":
+    case "accessory":
+      return "cloak_accessories";
+    default:
+      return "outer_armor_coat";
+  }
+}
 
 export type CapabilityCategory = "spell_power" | "action_feat" | "passive_stance" | "reaction";
 export type ReactionPolicy = "always_ask" | "smart_ask" | "auto_trigger" | "disabled";
@@ -213,7 +238,7 @@ export function createInitialCharacterState(): CharacterSheetState {
         name: "Padded Gambeson",
         weight: 3,
         quantity: 1,
-        equippedLayer: "under_layer",
+        equippedLayer: "underlayer",
         containerId: null,
         provenance: "starter",
         tags: ["light_armor", "cloth"],
@@ -223,7 +248,7 @@ export function createInitialCharacterState(): CharacterSheetState {
         name: "Iron Mail Hauberk",
         weight: 12,
         quantity: 1,
-        equippedLayer: "outer_layer",
+        equippedLayer: "outer_armor_coat",
         containerId: null,
         provenance: "starter",
         tags: ["metal", "armor"],
@@ -233,7 +258,7 @@ export function createInitialCharacterState(): CharacterSheetState {
         name: "Cryptwarden Mantle",
         weight: 2,
         quantity: 1,
-        equippedLayer: "cloak_mantle",
+        equippedLayer: "cloak_accessories",
         containerId: null,
         provenance: "looted",
         tags: ["warded", "stealth"],
@@ -243,7 +268,7 @@ export function createInitialCharacterState(): CharacterSheetState {
         name: "Ward Sigil Medallion",
         weight: 1,
         quantity: 1,
-        equippedLayer: "accessory",
+        equippedLayer: "cloak_accessories",
         containerId: null,
         provenance: "crafted",
         tags: ["focus", "ward"],

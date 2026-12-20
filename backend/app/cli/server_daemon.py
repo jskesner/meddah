@@ -23,6 +23,7 @@ from app.cli.campaign_store import HeadlessLibraryStore
 from app.cli.models import MudTurnResult
 from app.cli.runtime_multiplayer_and_media_ops import build_live_gpu_inventory
 from app.media import GpuInventorySpec, plan_gpu_allocation
+from app.mud_parser import ListenerLanguageProfile, filter_message_for_listener
 from app.multiplayer import find_forbidden_guest_fields
 from app.ruleset_vm import SeatRole
 from app.safety import AccessibilityProfile
@@ -1040,18 +1041,25 @@ class MeddahHeadlessServer:
         room_id: str | None = None,
         exclude_writer: asyncio.StreamWriter | None = None,
         payload: Mapping[str, object] | None = None,
+        ws_meta: Mapping[str, object] | None = None,
     ) -> None:
-        msg = json.dumps(
-            {
-                "type": event_type,
-                "source_seat_id": source_seat_id,
-                "room_id": room_id,
-                **dict(payload or {}),
-            }
-        ).encode("utf-8")
-        frame = _encode_ws_frame(msg, opcode=0x1, mask=False)
+        base_payload = {
+            "type": event_type,
+            "source_seat_id": source_seat_id,
+            "room_id": room_id,
+            **dict(payload or {}),
+        }
+        frame = _encode_ws_frame(json.dumps(base_payload).encode("utf-8"), opcode=0x1, mask=False)
         dead_writers: list[asyncio.StreamWriter] = []
         delay_s = self.store.lobby.connection.spectator_delay_seconds
+        rt = self.store.active_runtime
+        priv_raw = ws_meta.get("private_recipient_seats") if ws_meta else None
+        priv_seats = (
+            {str(s) for s in priv_raw} if isinstance(priv_raw, (list, tuple, set)) else None
+        )
+        lang_raw = ws_meta.get("language_meta") if ws_meta else None
+        lang_meta = lang_raw if isinstance(lang_raw, Mapping) else None
+
         for ws_writer, (dst_seat_id, dst_role) in list(self._ws_clients.items()):
             if exclude_writer is not None and ws_writer is exclude_writer:
                 continue
@@ -1061,12 +1069,53 @@ class MeddahHeadlessServer:
                 and event_type in {"mud_turn", "snapshot_updated"}
             ):
                 continue
-            if room_id and dst_role not in {"host", "gm", "co_gm"} and dst_seat_id != "seat_host":
+            is_gm = dst_role in {"host", "gm", "co_gm"} or dst_seat_id == "seat_host"
+            if priv_seats is not None and not is_gm and dst_seat_id not in priv_seats:
+                continue
+            if room_id and not is_gm:
                 dst_room = self._resolve_seat_room_id(dst_seat_id)
                 if dst_room and dst_room != room_id:
                     continue
+            out_frame = frame
+            if (
+                lang_meta is not None
+                and not is_gm
+                and rt is not None
+                and event_type == "mud_turn"
+                and isinstance(payload, Mapping)
+                and isinstance(payload.get("result"), Mapping)
+            ):
+                lang_id = str(lang_meta.get("language_id", ""))
+                lang_blk = rt.languages.get(lang_id)
+                if lang_blk is not None:
+                    dst_prof = rt.seat_language_profiles.get(
+                        dst_seat_id,
+                        ListenerLanguageProfile(
+                            seat_id=dst_seat_id,
+                            entity_id=dst_seat_id,
+                            fluent_languages=("common",),
+                        ),
+                    )
+                    filtered_msg = filter_message_for_listener(
+                        str(lang_meta.get("speaker_name", source_seat_id)),
+                        str(lang_meta.get("plaintext", "")),
+                        lang_blk,
+                        dst_prof,
+                        all_languages=rt.languages,
+                        speech_verb=str(lang_meta.get("speech_verb", "says")),
+                    )
+                    custom_payload = {
+                        **base_payload,
+                        "result": {
+                            **dict(cast(Mapping[str, object], payload["result"])),
+                            "output_lines": [filtered_msg.rendered_text],
+                        },
+                    }
+                    out_frame = _encode_ws_frame(
+                        json.dumps(custom_payload).encode("utf-8"), opcode=0x1, mask=False
+                    )
             try:
-                ws_writer.write(frame)
+                ws_writer.write(out_frame)
                 await ws_writer.drain()
             except OSError:
                 dead_writers.append(ws_writer)
@@ -1118,11 +1167,17 @@ class MeddahHeadlessServer:
         if method == "mud.command" and isinstance(result, Mapping):
             raw_rm = result.get("current_room_id")
             room_id = str(raw_rm) if raw_rm else None
+        ws_meta: dict[str, object] | None = None
+        if method == "mud.command":
+            rt = self.store.active_runtime
+            if rt is not None and rt.last_turn_ws_meta:
+                ws_meta = dict(rt.last_turn_ws_meta)
         await self._broadcast_ws_event(
             event_type="snapshot_updated",
             source_seat_id=source_seat_id,
             room_id=room_id,
             payload={"method": method},
+            ws_meta=ws_meta,
         )
 
     async def _serve_ws_loop(
@@ -1193,12 +1248,19 @@ class MeddahHeadlessServer:
                 writer.write(_encode_ws_frame(out, opcode=0x1, mask=False))
                 await writer.drain()
                 if turn_payload is not None:
+                    rt = self.store.active_runtime
+                    ws_meta = (
+                        dict(rt.last_turn_ws_meta)
+                        if rt is not None and rt.last_turn_ws_meta
+                        else None
+                    )
                     await self._broadcast_ws_event(
                         event_type="mud_turn",
                         source_seat_id=seat_id,
                         room_id=res_room,
                         exclude_writer=writer,
                         payload={"result": turn_payload},
+                        ws_meta=ws_meta,
                     )
         except (OSError, json.JSONDecodeError):
             pass

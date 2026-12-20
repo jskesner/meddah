@@ -163,6 +163,7 @@ class MudSessionEngine:
         active_seat_id: str = "seat_host",
         active_seat_role: SeatRole = "gm",
         manual_roll_mode: bool = False,
+        disable_player_facing_rolls: bool = False,
         interactive_reactions_enabled: bool = False,
         story_flags: Iterable[str] = (),
         visited_rooms: Iterable[str] = (),
@@ -249,6 +250,7 @@ class MudSessionEngine:
         self.active_seat_id = active_seat_id
         self.active_seat_role: SeatRole = active_seat_role
         self.manual_roll_mode = manual_roll_mode
+        self.disable_player_facing_rolls = disable_player_facing_rolls
         self.interactive_reactions_enabled = interactive_reactions_enabled
         self.pending_manual_action: dict[str, object] | None = None
         self.pending_reaction_context: dict[str, object] | None = None
@@ -1059,7 +1061,11 @@ class MudSessionEngine:
                 lines = [rebound_msg, *self._execute_npc_counter_attack(target_id)]
                 return self._make_turn_result(raw=raw, category="vm_action", lines=lines)
 
-        use_manual = False if force_auto_roll else self.manual_roll_mode
+        use_manual = (
+            False
+            if force_auto_roll
+            else (self.manual_roll_mode or self.disable_player_facing_rolls)
+        )
         pc_before = dict(self.state.entities[self.active_entity_id].pools)
         tgt_before = (
             dict(self.state.entities[target_id].pools)
@@ -1118,6 +1124,15 @@ class MudSessionEngine:
                 )
 
         if res.status == "manual_roll_required":
+            if self.disable_player_facing_rolls:
+                return self._make_turn_result(
+                    raw=raw,
+                    category="vm_action",
+                    lines=(
+                        f"Player-facing roll bypassed for '{act.label}' ({act.action_id}); "
+                        "apply outcomes directly via character sheet overrides.",
+                    ),
+                )
             mech = self.ruleset.resolutions.get(act.resolution_id or "")
             formula_desc = mech.randomizer.formula if mech is not None else act.resolution_id
             mod_desc = mech.modifier_formula if mech is not None else "0"
@@ -3210,6 +3225,7 @@ class MudSessionEngine:
             "active_seat_id": self.active_seat_id,
             "active_seat_role": self.active_seat_role,
             "manual_roll_mode": self.manual_roll_mode,
+            "disable_player_facing_rolls": self.disable_player_facing_rolls,
             "interactive_reactions_enabled": self.interactive_reactions_enabled,
             "adventure_state": {
                 "story_flags": sorted(self.story_flags),
@@ -3273,6 +3289,7 @@ class MudSessionEngine:
             active_seat_id=str(payload.get("active_seat_id", "seat_host")),
             active_seat_role=cast(SeatRole, payload.get("active_seat_role", "gm")),
             manual_roll_mode=bool(payload.get("manual_roll_mode", False)),
+            disable_player_facing_rolls=bool(payload.get("disable_player_facing_rolls", False)),
             interactive_reactions_enabled=bool(payload.get("interactive_reactions_enabled", False)),
             story_flags=_coerce_str_set(adv_map.get("story_flags")),
             visited_rooms=_coerce_str_set(adv_map.get("visited_rooms")),
