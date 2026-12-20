@@ -1792,6 +1792,9 @@ export function RulesetAndCompendiumStudio({
                           title: newCompName.trim(),
                           category: newCompCategory,
                           body: newCompBody.trim() || newCompName.trim(),
+                          structured_fields: structuredSlotTag.trim()
+                            ? { slot_or_tag: structuredSlotTag.trim() }
+                            : {},
                         });
                         setNewCompName("");
                         setNewCompBody("");
@@ -1931,6 +1934,7 @@ export function RulesetAndCompendiumStudio({
                                 {
                                   kind: "mud_text",
                                   target_scope: "room",
+                                  actor_text: cmdEffect.trim(),
                                   room_text: cmdEffect.trim(),
                                 },
                               ]
@@ -1977,10 +1981,13 @@ export function RulesetAndCompendiumStudio({
                         onClick={async () => {
                           const res = (await onStudioAction("execute_custom_command", {
                             verb: c.verb,
-                          })) as { status?: string; effects?: Array<{ actor_text?: string }> };
+                          })) as {
+                            status?: string;
+                            effects?: Array<{ actor_text?: string; room_text?: string }>;
+                          };
                           setCmdTestResult(
                             `Command '${c.verb}': ${res.status ?? "ok"} — ${
-                              res.effects?.[0]?.actor_text ?? ""
+                              res.effects?.[0]?.actor_text ?? res.effects?.[0]?.room_text ?? ""
                             }`,
                           );
                         }}

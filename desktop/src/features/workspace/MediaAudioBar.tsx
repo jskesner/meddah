@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useEffect, useId, useState } from "react";
 import type { SeatRoleId, SessionSnapshot } from "../../services/types.ts";
 
 const AUDIO_MOODS = [
@@ -41,6 +41,16 @@ export function MediaAudioBar({
   const lastTts = media?.last_tts;
   const cacheStats = media?.cache_stats;
 
+  useEffect(() => {
+    if (typeof media?.tts_backend === "string" && media.tts_backend) {
+      setTtsBackend(media.tts_backend);
+    }
+    const musicMuted = media?.bus_prefs?.music?.muted;
+    if (typeof musicMuted === "boolean") {
+      setMuted(musicMuted);
+    }
+  }, [media?.tts_backend, media?.bus_prefs]);
+
   async function handleTtsModeChange(nextBackend: string) {
     setTtsBackend(nextBackend);
     if (!onCallRpc) return;
@@ -73,12 +83,33 @@ export function MediaAudioBar({
     await onRefreshSnapshot?.();
   }
 
-  function handlePlayNarration() {
+  async function handlePlayNarration() {
     if (muted) {
       setPlaybackNote("Audio muted — subtitle mode only.");
       return;
     }
-    const text = lastTts?.segments?.map((s) => s.text).join(" ") ?? "Scene ambience ready.";
+    let text = lastTts?.segments?.map((s) => s.text).join(" ") ?? "Scene ambience ready.";
+    if (onCallRpc) {
+      try {
+        const res = await onCallRpc<{
+          segments?: Array<{ text?: string }>;
+          backend_used?: string;
+        }>("media.action", {
+          action: "synthesize_tts",
+          text,
+        });
+        const synthText = Array.isArray(res?.segments)
+          ? res.segments
+              .map((s) => (typeof s?.text === "string" ? s.text : ""))
+              .filter(Boolean)
+              .join(" ")
+          : "";
+        if (synthText) text = synthText;
+        await onRefreshSnapshot?.();
+      } catch {
+        // Fall back to local playback when offline or RPC fails.
+      }
+    }
     if (
       ttsBackend === "os_web_speech" &&
       typeof window !== "undefined" &&
@@ -132,7 +163,7 @@ export function MediaAudioBar({
       )}
 
       <div className="vtt-badge-row">
-        <button type="button" className="btn btn-secondary" onClick={handlePlayNarration}>
+        <button type="button" className="btn btn-secondary" onClick={() => void handlePlayNarration()}>
           Play Narration
         </button>
         <button

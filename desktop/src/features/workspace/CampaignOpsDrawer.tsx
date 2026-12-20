@@ -188,7 +188,12 @@ export function CampaignOpsDrawer({
                       const p = String(obj.backup_path ?? obj.path ?? "");
                       return {
                         path: p,
-                        name: typeof obj.name === "string" ? obj.name : p.split("/").pop() || p,
+                        name:
+                          typeof obj.filename === "string"
+                            ? obj.filename
+                            : typeof obj.name === "string"
+                              ? obj.name
+                              : p.split("/").pop() || p,
                         size_bytes: typeof obj.size_bytes === "number" ? obj.size_bytes : undefined,
                       };
                     }),

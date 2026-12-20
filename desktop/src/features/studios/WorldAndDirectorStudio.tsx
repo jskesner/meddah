@@ -278,11 +278,13 @@ export function WorldAndDirectorStudio({
           action?: string;
           theme?: string;
           descriptor?: string;
+          twist?: string;
           focus?: string;
         };
+        const twistOrFocus = res.twist ?? res.focus ?? "";
         setMeaningOutput(
           `Meaning Oracle: ${res.action ?? ""} + ${res.theme ?? ""}${
-            res.descriptor ? ` (${res.descriptor} · ${res.focus ?? ""})` : ""
+            res.descriptor ? ` (${res.descriptor} · ${twistOrFocus})` : ""
           }`,
         );
       } catch (err) {
@@ -893,7 +895,15 @@ export function WorldAndDirectorStudio({
                     className="btn btn-secondary"
                     aria-pressed={autoExecuteHints}
                     disabled={readOnly}
-                    onClick={() => setAutoExecuteHints((v) => !v)}
+                    onClick={() => {
+                      const next = !autoExecuteHints;
+                      setAutoExecuteHints(next);
+                      if (onDirectorAction) {
+                        void onDirectorAction("cogm_set_mode", {
+                          mode: next ? "auto_execute" : "suggest_whisper",
+                        });
+                      }
+                    }}
                   >
                     Co-GM Auto-Execute
                   </button>

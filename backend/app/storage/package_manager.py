@@ -69,6 +69,7 @@ def export_ruleset_package(
     *,
     redacted_compendium: bool = True,
     attribution: str = "",
+    sidecars: Mapping[str, bytes | str] | None = None,
 ) -> PackageArchiveManifest:
     """Export a `.rpgrules` archive with manifest, hand-editable YAML blocks & redaction."""
     dest = Path(output_path)
@@ -116,12 +117,33 @@ def export_ruleset_package(
                     f"blocks/{folder}/{key}.yaml",
                     yaml.safe_dump(payload, sort_keys=False),
                 )
+        if sidecars:
+            for sidecar_name, raw_content in sorted(sidecars.items()):
+                safe_name = Path(sidecar_name).name
+                if not safe_name:
+                    continue
+                payload_bytes = (
+                    raw_content.encode("utf-8") if isinstance(raw_content, str) else raw_content
+                )
+                zf.writestr(f"sidecars/{safe_name}", payload_bytes)
         if redacted_compendium:
             zf.writestr(
                 "REDACTION_NOTICE.txt",
                 "Copyrighted compendium prose is redacted by default on export (ADR-0063).\n",
             )
     return manifest
+
+
+def extract_ruleset_sidecars(archive_path: Path) -> dict[str, bytes]:
+    """Extract optional `sidecars/*.json` payloads bundled inside a `.rpgrules` archive."""
+    entries = safe_read_zip_entries(archive_path)
+    out: dict[str, bytes] = {}
+    for entry_name, raw_bytes in entries.items():
+        if entry_name.startswith("sidecars/") and "/" not in entry_name.removeprefix("sidecars/"):
+            fname = entry_name.removeprefix("sidecars/")
+            if fname:
+                out[fname] = raw_bytes
+    return out
 
 
 def import_ruleset_package(archive_path: Path) -> tuple[RulesetSchema, PackageArchiveManifest]:

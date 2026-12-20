@@ -47,10 +47,11 @@ from app.agents import (
 )
 from app.agents.contracts import DispositionTier, OracleOdds, StuntOutcomeKind
 from app.agents.deterministic_dialogue_broker import disposition_tier_for_score
-from app.cli.models import MudTurnResult, resolve_headless_secret
+from app.cli.models import MudTurnResult, RoomNodeSpec, resolve_headless_secret
 from app.cli.mud_session import MudSessionEngine
 from app.cli.runtime_eca_and_comms_helpers import (
     apply_custom_command_turn,
+    apply_single_eca_effect,
     match_builtin_taxonomy,
     resolve_private_whisper_turn,
     resolve_shout_turn,
@@ -100,6 +101,7 @@ from app.cli.session_director_ops import (
     post_process_turn,
     seed_phase4_quest_and_plan_state,
 )
+from app.cli.starter_adventure import resolve_sample_rulesets_dir
 from app.cli.studio_phase2_helpers import export_compendium_text, import_compendium_text
 from app.cli.world_studio_helpers import serialize_world_studio_state
 from app.ingestion import (
@@ -137,6 +139,7 @@ from app.media import (
     plan_gpu_allocation,
 )
 from app.mud_parser import (
+    ChannelingTaskSpec,
     ChannelPresetRegistry,
     ClientCommandAliases,
     CommandActionPipeline,
@@ -159,6 +162,7 @@ from app.mud_parser import (
     filter_message_for_listener,
     render_emote,
     resolve_diegetic_transmission,
+    tick_channeling_task,
 )
 from app.mud_parser.diegetic_comms import SpeakerAcousticState
 from app.multiplayer import (
@@ -531,6 +535,7 @@ class SessionRuntime:
         self.last_tts_result: TtsSynthesisResult | None = None
         self._seat_media_prefs: dict[str, dict[str, object]] = {}
         self._seat_manual_roll_mode: dict[str, bool] = {}
+        self.active_channeling_tasks: dict[str, ChannelingTaskSpec] = {}
         self.tts_service = TTSService(
             self.gpu_coordinator,
             profiles={
@@ -855,7 +860,7 @@ class SessionRuntime:
             if cand.is_dir():
                 return cand
         pkg = self.engine.ruleset.manifest.package_id
-        repo_cand = Path(__file__).resolve().parents[3] / "sample_rulesets" / "showcase" / pkg
+        repo_cand = resolve_sample_rulesets_dir() / "showcase" / pkg
         if repo_cand.is_dir():
             return repo_cand
         return None
@@ -863,20 +868,30 @@ class SessionRuntime:
     def _load_creation_and_advancement_specs(
         self,
     ) -> tuple[CreationGraphSpec, AdvancementGraphSpec]:
+        pkg = self.engine.ruleset.manifest.package_id
         rs_dir = self._resolve_ruleset_dir()
+        showcase_dir = resolve_sample_rulesets_dir() / "showcase" / pkg
         creation: CreationGraphSpec | None = None
         advancement: AdvancementGraphSpec | None = None
+        creation_cands: list[Path] = []
+        adv_cands: list[Path] = []
         if rs_dir is not None:
-            creation_path = rs_dir / "creation.json"
+            creation_cands.extend([rs_dir / "creation.json", rs_dir / f"{pkg}.creation.json"])
+            adv_cands.extend([rs_dir / "advancement.json", rs_dir / f"{pkg}.advancement.json"])
+        creation_cands.append(showcase_dir / "creation.json")
+        adv_cands.append(showcase_dir / "advancement.json")
+        for creation_path in creation_cands:
             if creation_path.is_file():
                 creation = CreationGraphSpec.model_validate_json(
                     creation_path.read_text(encoding="utf-8")
                 )
-            adv_path = rs_dir / "advancement.json"
+                break
+        for adv_path in adv_cands:
             if adv_path.is_file():
                 advancement = AdvancementGraphSpec.model_validate_json(
                     adv_path.read_text(encoding="utf-8")
                 )
+                break
         if creation is None:
             num_props = tuple(
                 pid
@@ -988,8 +1003,18 @@ class SessionRuntime:
                         "eligible": grant.tier in eligible_tiers,
                     }
                 )
+        seen_opt_ids = {str(opt.get("id", "")) for opt in options if opt.get("id")}
+        for extra_opt in self.engine.adventure.advancement_options:
+            if isinstance(extra_opt, Mapping):
+                oid = str(extra_opt.get("id", ""))
+                if not oid or oid not in seen_opt_ids:
+                    options.append(dict(extra_opt))
+                    if oid:
+                        seen_opt_ids.add(oid)
+        xp_val = entity.pools.get("xp", entity.base_properties.get("xp", 0))
         return {
             "paradigm": paradigm,
+            "xp": xp_val,
             "spec": spec.model_dump(mode="json"),
             "options": options,
             "ticked_skills": ticked_skills,
@@ -1152,7 +1177,12 @@ class SessionRuntime:
         snap = statuses.get(module_id)
         return snap is not None and snap.state == "active"
 
-    def _record_skill_tick_from_turn(self, turn: MudTurnResult) -> None:
+    def _record_skill_tick_from_turn(
+        self,
+        turn: MudTurnResult,
+        *,
+        new_events: Sequence[VmEvent] = (),
+    ) -> None:
         st_spec = self.advancement_spec.skill_ticks
         if st_spec is None or turn.category != "vm_action" or turn.error:
             return
@@ -1160,11 +1190,19 @@ class SessionRuntime:
         ent = self.engine.state.entities.get(eid)
         if ent is None:
             return
-        tokens = turn.command_raw.strip().split()
-        if not tokens:
-            return
-        act_tok = tokens[1] if tokens[0].lower() == "use" and len(tokens) > 1 else tokens[0]
-        act = self.engine._pick_action(act_tok)
+        act = None
+        for ev in new_events:
+            if ev.event_type == "ACTION_EXECUTED" and ev.payload.get("action_id"):
+                cand_aid = str(ev.payload["action_id"])
+                if cand_aid in self.engine.ruleset.actions:
+                    act = self.engine.ruleset.actions[cand_aid]
+                    break
+        if act is None:
+            tokens = turn.command_raw.strip().split()
+            if not tokens:
+                return
+            act_tok = tokens[1] if tokens[0].lower() == "use" and len(tokens) > 1 else tokens[0]
+            act = self.engine._pick_action(act_tok)
         if act is None:
             return
         refs: set[str] = set()
@@ -1176,16 +1214,28 @@ class SessionRuntime:
             for expr in (res_blk.modifier_formula, res_blk.target_formula):
                 if expr:
                     refs.update(extract_references(expr))
-        ticked_tags: list[str] = []
-        for ref in sorted(refs):
+        queue = sorted(refs)
+        visited_props: set[str] = set()
+        base_prop_ids: set[str] = set()
+        while queue:
+            ref = queue.pop(0)
             if not ref.startswith("@self."):
                 continue
             prop_id = ref.removeprefix("@self.").split(".")[0]
+            if prop_id in visited_props:
+                continue
+            visited_props.add(prop_id)
             prop_blk = self.engine.ruleset.properties.get(prop_id)
-            if prop_blk is None or prop_blk.formula is not None:
+            if prop_blk is None:
                 continue
-            if prop_blk.value_kind not in {"int", "float"}:
+            if prop_blk.formula is not None:
+                for nested_ref in extract_references(prop_blk.formula):
+                    queue.append(nested_ref)
                 continue
+            if prop_blk.value_kind in {"int", "float"}:
+                base_prop_ids.add(prop_id)
+        ticked_tags: list[str] = []
+        for prop_id in sorted(base_prop_ids):
             ticked = mark_skill_tick(ent, prop_id, tick_tag_prefix=st_spec.tick_tag_prefix)
             if ticked.tags != ent.tags:
                 new_tag = next((t for t in ticked.tags if t not in ent.tags), None)
@@ -1493,6 +1543,7 @@ class SessionRuntime:
         language: str | None = None,
         expected_event_seq: int | None = None,
         now_ms: int | None = None,
+        skip_blunder_check: bool = False,
     ) -> MudTurnResult:
         """Execute a MUD turn scoped to the seat's controlled entity with aliases & comms."""
         raw_stripped = raw_command.strip()
@@ -1557,6 +1608,7 @@ class SessionRuntime:
                 seat_role=seat_role,
                 channel=channel,
                 language=language,
+                skip_blunder_check=skip_blunder_check,
             )
         finally:
             if swap_active:
@@ -1570,6 +1622,7 @@ class SessionRuntime:
         seat_role: SeatRole = "gm",
         channel: str | None = None,
         language: str | None = None,
+        skip_blunder_check: bool = False,
     ) -> MudTurnResult:
         """Execute a MUD turn with personal aliases, custom commands/emotes & diegetic comms."""
         self.last_turn_ws_meta = None
@@ -1963,9 +2016,10 @@ class SessionRuntime:
                 language_meta=lang_meta,
             )
 
-        blunder_turn = maybe_precheck_blunder(self, expanded, seat_id=seat_id)
-        if blunder_turn is not None:
-            return self.record_mud_turn(blunder_turn, seat_id=seat_id)
+        if not skip_blunder_check:
+            blunder_turn = maybe_precheck_blunder(self, expanded, seat_id=seat_id)
+            if blunder_turn is not None:
+                return self.record_mud_turn(blunder_turn, seat_id=seat_id)
 
         pre_turn = handle_pre_engine_command(
             self,
@@ -2035,7 +2089,7 @@ class SessionRuntime:
             self._flush_module_boundary("end_of_current_turn", seat_id=seat_id)
         if new_room_id != prev_room_id or exp_head == "rest":
             self._flush_module_boundary("next_scene_rest_or_session", seat_id=seat_id)
-        return self.record_mud_turn(res, seat_id=seat_id)
+        return self.record_mud_turn(res, seat_id=seat_id, new_events=new_events)
 
     def _init_event_store(self) -> None:
         init_event_store_and_recovery(self)
@@ -2099,21 +2153,40 @@ class SessionRuntime:
     def _media_safety_filter(self, prompt: str) -> SafetyCheckResult:
         return self.safety_pipeline.check_media_prompt(prompt, modality="image_prompt")
 
+    @staticmethod
+    def _normalize_z_stratum(raw: str | None, floor_index: int) -> str:
+        val = (raw or "").strip().lower()
+        mapping = {
+            "z0": "z0_surface",
+            "z0_surface": "z0_surface",
+            "z-1": "z_minus_1_subterranean",
+            "z_minus_1_subterranean": "z_minus_1_subterranean",
+            "z1": "z1_elevated",
+            "z1_elevated": "z1_elevated",
+        }
+        if val in mapping:
+            return mapping[val]
+        if val:
+            return raw.strip() if raw else "z0_surface"
+        return "z0_surface" if floor_index >= 0 else "z_minus_1_subterranean"
+
     def _build_world_template(self) -> WorldTemplate:
         nodes: dict[str, WorldNode] = {}
         edges: dict[str, WorldEdge] = {}
         for room in self.engine.rooms.values():
+            raw_exp = room.exposure_type
+            if raw_exp == "indoor_windowed":
+                raw_exp = "windowed_indoor"
             exp: ExposureType = (
-                cast(ExposureType, room.exposure_type)
-                if room.exposure_type
-                in {"outdoor", "semi_sheltered", "windowed_indoor", "deep_indoor"}
+                cast(ExposureType, raw_exp)
+                if raw_exp in {"outdoor", "semi_sheltered", "windowed_indoor", "deep_indoor"}
                 else "outdoor"
             )
             nodes[room.room_id] = WorldNode(
                 node_id=room.room_id,
                 name=room.name,
                 scale=4,
-                world_z_stratum="z0_surface" if room.floor_index >= 0 else "z_minus_1_subterranean",
+                world_z_stratum=self._normalize_z_stratum(room.z_stratum, room.floor_index),
                 exposure_type=exp,
                 description=room.description,
                 npc_ids=room.npc_ids,
@@ -2199,17 +2272,16 @@ class SessionRuntime:
             )
             for act in self.engine.ruleset.actions.values()
         ]
+        pkg = self.engine.ruleset.manifest.package_id
         comp_candidates: list[Path] = []
         if self.engine.campaign.ruleset_path:
-            comp_candidates.append(
-                Path(self.engine.campaign.ruleset_path).parent / "compendium.json"
+            rs_parent = Path(self.engine.campaign.ruleset_path).parent
+            comp_candidates.extend(
+                [rs_parent / "compendium.json", rs_parent / f"{pkg}.compendium.json"]
             )
-        comp_candidates.append(
-            Path(__file__).resolve().parents[3]
-            / "sample_rulesets"
-            / "showcase"
-            / self.engine.ruleset.manifest.package_id
-            / "compendium.json"
+        showcase_dir = resolve_sample_rulesets_dir() / "showcase" / pkg
+        comp_candidates.extend(
+            [showcase_dir / "compendium.json", showcase_dir / f"{pkg}.compendium.json"]
         )
         for comp_path in comp_candidates:
             if comp_path.is_file():
@@ -2228,6 +2300,11 @@ class SessionRuntime:
                     topic_label=t.topic_id,
                     keywords=t.keywords or (t.topic_id,),
                     default_response=t.response,
+                    required_deed_tags=(t.required_flag,) if t.required_flag else (),
+                    outcome=DialogueOutcomeSpec(
+                        emit_deed_tag=t.grants_flag,
+                        grant_item_ids=(t.gives_item_id,) if t.gives_item_id else (),
+                    ),
                 )
                 for t in npc.topics
             )
@@ -2251,6 +2328,12 @@ class SessionRuntime:
                 hid = str(raw.get("handout_id", f"ho_{idx}"))
                 if hid in existing_handouts:
                     continue
+                raw_allowed = raw.get("allowed_seat_ids")
+                allowed_seats = (
+                    tuple(str(s) for s in raw_allowed if s)
+                    if isinstance(raw_allowed, (list, tuple))
+                    else ()
+                )
                 self.handout_store.upsert_handout(
                     HandoutBlock(
                         handout_id=hid,
@@ -2262,6 +2345,20 @@ class SessionRuntime:
                             HandoutVisibilityMode,
                             str(raw.get("visibility_mode", "all_party")),
                         ),
+                        allowed_seat_ids=allowed_seats,
+                        attached_room_id=(
+                            str(raw["attached_room_id"]) if raw.get("attached_room_id") else None
+                        ),
+                        attached_entity_id=(
+                            str(raw["attached_entity_id"])
+                            if raw.get("attached_entity_id")
+                            else None
+                        ),
+                        attached_quest_id=(
+                            str(raw["attached_quest_id"]) if raw.get("attached_quest_id") else None
+                        ),
+                        media_sha256=str(raw.get("media_sha256") or ""),
+                        media_mime=str(raw.get("media_mime", "")),
                         gm_notes=str(raw.get("gm_notes", "")),
                     )
                 )
@@ -2318,24 +2415,23 @@ class SessionRuntime:
             verb = str(raw_cmd.get("verb", "")).strip()
             if not verb:
                 continue
+            parsed_costs, parsed_effects, res_step, cmd_scope, cmd_elig = (
+                self._parse_custom_command_spec(raw_cmd, verb=verb)
+            )
             self.command_registry = self.command_registry.register_command(
                 host_author,
                 CustomMudCommandBlock(
                     command_id=str(raw_cmd.get("command_id", f"cmd_{verb}")),
                     verb=verb,
                     description=str(raw_cmd.get("description", "")),
+                    requires_target=bool(raw_cmd.get("requires_target", False)),
+                    scope=cmd_scope,
+                    eligibility=cmd_elig,
                     pipeline=CommandActionPipeline(
                         requires=str(raw_cmd.get("requires", "true")),
-                        resolution_step=CommandResolutionStep(kind="unconditional"),
-                        on_success=(
-                            CommandPayload(
-                                kind="mud_text",
-                                actor_text=str(raw_cmd.get("actor_text", f"You execute '{verb}'.")),
-                                room_text=str(
-                                    raw_cmd.get("room_text", f"{{actor}} uses '{verb}'.")
-                                ),
-                            ),
-                        ),
+                        costs=tuple(parsed_costs),
+                        resolution_step=res_step,
+                        on_success=tuple(parsed_effects),
                     ),
                 ),
             )
@@ -2512,6 +2608,7 @@ class SessionRuntime:
         language_meta: Mapping[str, object] | None = None,
         visible_to_seats: tuple[str, ...] = (),
         skip_tts_and_ambient: bool = False,
+        new_events: Sequence[VmEvent] = (),
     ) -> MudTurnResult:
         """Index one MUD turn into Chronicle FTS5, Deed Ledger, skill ticks & VTT sync."""
         self._log_counter += 1
@@ -2567,7 +2664,7 @@ class SessionRuntime:
                 created_at_iso=utc_now_iso(seq=self._log_counter),
             )
         )
-        self._record_skill_tick_from_turn(turn)
+        self._record_skill_tick_from_turn(turn, new_events=new_events)
         if not skip_tts_and_ambient:
             self.ambient_ticker.record_player_activity(turn.current_room_id)
             maybe_tick_ambient_on_turn(self, turn.current_room_id)
@@ -2743,7 +2840,10 @@ class SessionRuntime:
             else "outdoor"
         )
         room_biome = cur_node.biome if cur_node is not None and cur_node.biome else "temperate"
-        room_z = cur_room.z_stratum or (cur_node.world_z_stratum if cur_node else "z0_surface")
+        room_z = self._normalize_z_stratum(
+            cur_room.z_stratum or (cur_node.world_z_stratum if cur_node else None),
+            cur_room.floor_index,
+        )
         room_dim = (
             cur_node.dimension_id if cur_node is not None and cur_node.dimension_id else "prime"
         )
@@ -2830,6 +2930,7 @@ class SessionRuntime:
         inv = self.engine.state.entity_inventories.get(focus_eid)
 
         vtt_scene_map = updated_map.model_dump(mode="json")
+        vtt_scene_map["exposure_type"] = room_exposure
         if not is_gm_view:
             if spectator_buffering or spectator_delayed_view is None:
                 vtt_scene_map["annotations"] = []
@@ -2949,11 +3050,17 @@ class SessionRuntime:
         capabilities_payload: list[dict[str, object]] = []
         for a in self.engine.ruleset.actions.values():
             unlocked, lock_msg = self.engine._is_action_unlocked(a.action_id)
+            unlock_req = self.engine.adventure.action_unlock_requirements.get(a.action_id)
             capabilities_payload.append(
                 {
                     **a.model_dump(mode="json"),
                     "unlocked": unlocked,
                     "lock_reason": lock_msg or None,
+                    "unlock_hint": (
+                        (unlock_req.unlock_hint or None)
+                        if (unlock_req is not None and not unlocked)
+                        else None
+                    ),
                 }
             )
         module_payload = self._module_list_payload()
@@ -3042,6 +3149,7 @@ class SessionRuntime:
                 "active_room_id": cur_room_id,
                 "active_room_name": cur_room.name,
                 "adventure_outcome": self.engine.adventure_outcome,
+                "matched_ending": self.engine.matched_ending,
             },
             "modules": {
                 **module_payload,
@@ -3087,7 +3195,7 @@ class SessionRuntime:
             "vtt": {
                 "scene_map": vtt_scene_map,
                 "fow_states": (
-                    []
+                    {}
                     if (not is_gm_view and (spectator_buffering or spectator_delayed_view is None))
                     else fow_grid
                 ),
@@ -3169,6 +3277,20 @@ class SessionRuntime:
                 "gpu_plan": gpu_plan.model_dump(mode="json"),
                 "gpu_inventory": self.gpu_inventory.model_dump(mode="json"),
                 "audio_cue": self.last_audio_cue.model_dump(mode="json"),
+                "tts_backend": self._seat_media_prefs.get(seat.seat_id, {}).get(
+                    "tts_backend", self.tts_preferred_backend
+                ),
+                "silent_subtitles": bool(
+                    self._seat_media_prefs.get(seat.seat_id, {}).get(
+                        "silent_subtitles", self.tts_silent_subtitles
+                    )
+                ),
+                "bus_prefs": dict(
+                    cast(
+                        Mapping[str, object],
+                        self._seat_media_prefs.get(seat.seat_id, {}).get("bus_prefs", {}),
+                    )
+                ),
                 "last_tts": (
                     self.last_tts_result.model_dump(mode="json")
                     if self.last_tts_result is not None
@@ -3499,9 +3621,31 @@ class SessionRuntime:
                 payload={"flow": next_flow.model_dump(mode="json")},
             )
             self.engine._apply_new_event(evt)
+            tick_notes = self.engine._tick_turn_durations(actor_seat_id=seat_id)
+            for ch_eid, ch_task in list(self.active_channeling_tasks.items()):
+                ch_status, next_task, ch_effects = tick_channeling_task(ch_task)
+                if ch_status == "channeling" and next_task is not None:
+                    self.active_channeling_tasks[ch_eid] = next_task
+                else:
+                    self.active_channeling_tasks.pop(ch_eid, None)
+                    if ch_status == "completed":
+                        for eff in ch_effects:
+                            tick_notes.extend(
+                                apply_single_eca_effect(
+                                    self,
+                                    eff,
+                                    verb=ch_task.command_id,
+                                    eid=ch_eid,
+                                    tgt_id=ch_task.target_id,
+                                    seat_id=seat_id,
+                                )
+                            )
             self.sync_event_store()
             self._flush_module_boundary("end_of_current_turn", seat_id=seat_id)
-            return {"flow_state": self.engine.state.flow.model_dump(mode="json")}
+            return {
+                "flow_state": self.engine.state.flow.model_dump(mode="json"),
+                "tick_notes": tick_notes,
+            }
 
         if action == "delay_turn":
             tid = str(params.get("entity_id", caller_actor_id))
@@ -4596,6 +4740,17 @@ class SessionRuntime:
                 ],
             }
 
+        if action == "remove_bookmark":
+            log_id = str(params["log_id"]).strip()
+            removed = self.chronicle_store.remove_bookmark(log_id=log_id, seat_id=seat_id)
+            return {
+                "removed": removed,
+                "bookmarks": [
+                    b.model_dump(mode="json")
+                    for b in self.chronicle_store.list_bookmarks(seat_id=seat_id)
+                ],
+            }
+
         if action == "list_bookmarks":
             return {
                 "bookmarks": [
@@ -4821,6 +4976,105 @@ class SessionRuntime:
         _ = seat_role
         raise KeyError(f"Unknown director action '{action}'.")
 
+    @staticmethod
+    def _parse_custom_command_spec(
+        params: Mapping[str, object],
+        *,
+        verb: str,
+    ) -> tuple[
+        list[CommandCostSpec],
+        list[CommandPayload],
+        CommandResolutionStep,
+        CommandScope,
+        CommandEligibility,
+    ]:
+        raw_costs = params.get("costs", ())
+        parsed_costs: list[CommandCostSpec] = []
+        if isinstance(raw_costs, Sequence) and not isinstance(raw_costs, (str, bytes)):
+            for item in raw_costs:
+                if isinstance(item, Mapping) and item.get("pool_id"):
+                    parsed_costs.append(
+                        CommandCostSpec(
+                            pool_id=str(item["pool_id"]),
+                            amount=max(1, _int_val(item.get("amount"), 1)),
+                        )
+                    )
+        raw_effects = params.get("effects") or params.get("on_success")
+        parsed_effects: list[CommandPayload] = []
+        if isinstance(raw_effects, Sequence) and not isinstance(raw_effects, (str, bytes)):
+            for eff_item in raw_effects:
+                if isinstance(eff_item, Mapping) and eff_item.get("kind"):
+                    sc_raw = str(eff_item.get("target_scope", "actor"))
+                    tgt_scope: Literal["actor", "target", "room", "table"] = (
+                        cast(Literal["actor", "target", "room", "table"], sc_raw)
+                        if sc_raw in {"actor", "target", "room", "table"}
+                        else "actor"
+                    )
+                    raw_val = eff_item.get("value")
+                    eff_val = raw_val if isinstance(raw_val, (int, float, bool, str)) else None
+                    parsed_effects.append(
+                        CommandPayload(
+                            kind=cast(CommandPayloadKind, str(eff_item["kind"])),
+                            target_scope=tgt_scope,
+                            target_key=str(eff_item.get("target_key", "")),
+                            value=eff_val,
+                            actor_text=(
+                                str(eff_item["actor_text"]) if eff_item.get("actor_text") else None
+                            ),
+                            target_text=(
+                                str(eff_item["target_text"])
+                                if eff_item.get("target_text")
+                                else None
+                            ),
+                            room_text=(
+                                str(eff_item["room_text"]) if eff_item.get("room_text") else None
+                            ),
+                        )
+                    )
+        if not parsed_effects:
+            parsed_effects.append(
+                CommandPayload(
+                    kind="mud_text",
+                    actor_text=str(params.get("actor_text", f"You perform '{verb}'.")),
+                    room_text=str(params.get("room_text", f"{{actor}} performs '{verb}'.")),
+                )
+            )
+        raw_res = params.get("resolution_step")
+        raw_res_id = str(params.get("resolution_id") or "").strip()
+        if isinstance(raw_res, Mapping):
+            res_step = CommandResolutionStep.model_validate(raw_res)
+        elif raw_res_id:
+            res_step = CommandResolutionStep(kind="skill_check", resolution_id=raw_res_id)
+        elif bool(params.get("requires_confirmation", False)):
+            res_step = CommandResolutionStep(
+                kind="target_confirmation",
+                confirmation_prompt=str(params.get("confirmation_prompt", f"Confirm {verb}?")),
+            )
+        else:
+            res_step = CommandResolutionStep(kind="unconditional")
+        scope_aliases: dict[str, CommandScope] = {
+            "room_or_poi_only": "room_or_poi_only",
+            "region_or_hub_only": "region_or_hub_only",
+            "campaign_overlay": "campaign_overlay",
+            "guild_server_global": "guild_server_global",
+            "package_bundled": "package_bundled",
+            "scene_bound": "room_or_poi_only",
+            "global_ruleset": "guild_server_global",
+        }
+        scope_raw = str(params.get("scope", "campaign_overlay"))
+        cmd_scope: CommandScope = scope_aliases.get(scope_raw, "campaign_overlay")
+        elig_aliases: dict[str, CommandEligibility] = {
+            "all_players": "all_players",
+            "requires_tag_or_faction": "requires_tag_or_faction",
+            "gm_only": "gm_only",
+            "host_admin_only": "host_admin_only",
+            "players_with_tag": "requires_tag_or_faction",
+            "host_only": "host_admin_only",
+        }
+        elig_raw = str(params.get("eligibility", "all_players"))
+        cmd_elig: CommandEligibility = elig_aliases.get(elig_raw, "all_players")
+        return parsed_costs, parsed_effects, res_step, cmd_scope, cmd_elig
+
     def handle_studio_action(
         self,
         action: str,
@@ -4834,82 +5088,8 @@ class SessionRuntime:
 
         if action == "register_custom_command":
             verb = str(params["verb"]).strip()
-            raw_costs = params.get("costs", ())
-            parsed_costs: list[CommandCostSpec] = []
-            if isinstance(raw_costs, Sequence) and not isinstance(raw_costs, (str, bytes)):
-                for item in raw_costs:
-                    if isinstance(item, Mapping) and item.get("pool_id"):
-                        parsed_costs.append(
-                            CommandCostSpec(
-                                pool_id=str(item["pool_id"]),
-                                amount=max(1, _int_val(item.get("amount"), 1)),
-                            )
-                        )
-            raw_effects = params.get("effects") or params.get("on_success")
-            parsed_effects: list[CommandPayload] = []
-            if isinstance(raw_effects, Sequence) and not isinstance(raw_effects, (str, bytes)):
-                for eff_item in raw_effects:
-                    if isinstance(eff_item, Mapping) and eff_item.get("kind"):
-                        sc_raw = str(eff_item.get("target_scope", "actor"))
-                        tgt_scope: Literal["actor", "target", "room", "table"] = (
-                            cast(Literal["actor", "target", "room", "table"], sc_raw)
-                            if sc_raw in {"actor", "target", "room", "table"}
-                            else "actor"
-                        )
-                        raw_val = eff_item.get("value")
-                        eff_val = raw_val if isinstance(raw_val, (int, float, bool, str)) else None
-                        parsed_effects.append(
-                            CommandPayload(
-                                kind=cast(CommandPayloadKind, str(eff_item["kind"])),
-                                target_scope=tgt_scope,
-                                target_key=str(eff_item.get("target_key", "")),
-                                value=eff_val,
-                                actor_text=(
-                                    str(eff_item["actor_text"])
-                                    if eff_item.get("actor_text")
-                                    else None
-                                ),
-                                target_text=(
-                                    str(eff_item["target_text"])
-                                    if eff_item.get("target_text")
-                                    else None
-                                ),
-                                room_text=(
-                                    str(eff_item["room_text"])
-                                    if eff_item.get("room_text")
-                                    else None
-                                ),
-                            )
-                        )
-            if not parsed_effects:
-                parsed_effects.append(
-                    CommandPayload(
-                        kind="mud_text",
-                        actor_text=str(params.get("actor_text", f"You perform '{verb}'.")),
-                        room_text=str(params.get("room_text", f"{{actor}} performs '{verb}'.")),
-                    )
-                )
-            raw_res = params.get("resolution_step")
-            if isinstance(raw_res, Mapping):
-                res_step = CommandResolutionStep.model_validate(raw_res)
-            elif bool(params.get("requires_confirmation", False)):
-                res_step = CommandResolutionStep(
-                    kind="target_confirmation",
-                    confirmation_prompt=str(params.get("confirmation_prompt", f"Confirm {verb}?")),
-                )
-            else:
-                res_step = CommandResolutionStep(kind="unconditional")
-            scope_raw = str(params.get("scope", "campaign_overlay"))
-            cmd_scope: CommandScope = (
-                cast(CommandScope, scope_raw)
-                if scope_raw in {"global_ruleset", "campaign_overlay", "scene_bound"}
-                else "campaign_overlay"
-            )
-            elig_raw = str(params.get("eligibility", "all_players"))
-            cmd_elig: CommandEligibility = (
-                cast(CommandEligibility, elig_raw)
-                if elig_raw in {"all_players", "players_with_tag", "gm_only", "host_only"}
-                else "all_players"
+            parsed_costs, parsed_effects, res_step, cmd_scope, cmd_elig = (
+                self._parse_custom_command_spec(params, verb=verb)
             )
             cmd_blk = CustomMudCommandBlock(
                 command_id=f"studio_cmd_{verb}",
@@ -4925,15 +5105,16 @@ class SessionRuntime:
                     on_success=tuple(parsed_effects),
                 ),
             )
-            is_host_role = seat_role == "host"
-            if cmd_scope == "global_ruleset" and not is_host_role:
-                raise PermissionError("Only Host seats may author 'global_ruleset' commands.")
+            is_host_role = seat_role in {"host", "host_player"}
+            is_gm_role = seat_role in {"host", "host_player", "gm", "co_gm"}
+            if cmd_scope == "guild_server_global" and not is_host_role:
+                raise PermissionError("Only Host seats may author 'guild_server_global' commands.")
             self.command_registry = self.command_registry.register_command(
                 CommandAuthorRole(
                     seat_id="seat_host" if is_host_role else "seat_gm",
                     is_host=is_host_role,
-                    is_gm=seat_role in {"host", "gm", "co_gm"},
-                    can_manage_custom_commands=(seat_role in {"host", "gm", "co_gm"}),
+                    is_gm=is_gm_role,
+                    can_manage_custom_commands=is_gm_role,
                 ),
                 cmd_blk,
             )
@@ -4941,11 +5122,13 @@ class SessionRuntime:
                 actor_id=self.engine.active_entity_id,
                 actor_name=self.engine.state.entities[self.engine.active_entity_id].name,
                 is_host=is_host_role,
-                is_gm=seat_role in {"host", "gm", "co_gm"},
+                is_gm=is_gm_role,
                 room_id=self.engine.entity_rooms.get(self.engine.active_entity_id, ""),
             )
             return {
                 "registered": verb,
+                "scope": cmd_scope,
+                "eligibility": cmd_elig,
                 "visible_count": len(self.command_registry.visible_commands_for(actor_ctx)),
             }
 
@@ -4981,27 +5164,37 @@ class SessionRuntime:
             nid = str(params["node_id"]).strip()
             floor_idx = _int_val(params.get("floor_index"), 0)
             self._node_floors[nid] = floor_idx
+            node_name = str(params.get("name", nid))
+            node_desc = str(params.get("description", "Newly forged chamber."))
+            z_stratum = self._normalize_z_stratum(
+                str(params["world_z_stratum"]) if params.get("world_z_stratum") else None,
+                floor_idx,
+            )
             node = WorldNode(
                 node_id=nid,
-                name=str(params.get("name", nid)),
+                name=node_name,
                 scale=4,
-                world_z_stratum="z0_surface" if floor_idx >= 0 else "z_minus_1_subterranean",
-                description=str(params.get("description", "Newly forged chamber.")),
+                world_z_stratum=z_stratum,
+                description=node_desc,
                 provenance="gm_edit",
             )
             ov = self.world_overlay.upsert_node(node)
             connect_to = str(params.get("connect_to_node_id") or "").strip()
             dir_label = str(params.get("direction_label") or "passage").strip() or "passage"
+            opp_map = {
+                "north": "south",
+                "south": "north",
+                "east": "west",
+                "west": "east",
+                "up": "down",
+                "down": "up",
+                "in": "out",
+                "out": "in",
+            }
+            rev_dir = opp_map.get(dir_label.lower(), dir_label)
             world_now = self.world_overlay.materialize_world()
+            new_exits: dict[str, str] = {}
             if connect_to and connect_to in world_now.nodes:
-                ov = self.world_overlay.upsert_edge(
-                    WorldEdge(
-                        edge_id=f"edge_{nid}_to_{connect_to}",
-                        from_node_id=nid,
-                        to_node_id=connect_to,
-                        direction_label=dir_label,
-                    )
-                )
                 ov = self.world_overlay.upsert_edge(
                     WorldEdge(
                         edge_id=f"edge_{connect_to}_to_{nid}",
@@ -5010,9 +5203,35 @@ class SessionRuntime:
                         direction_label=dir_label,
                     )
                 )
+                ov = self.world_overlay.upsert_edge(
+                    WorldEdge(
+                        edge_id=f"edge_{nid}_to_{connect_to}",
+                        from_node_id=nid,
+                        to_node_id=connect_to,
+                        direction_label=rev_dir,
+                    )
+                )
+                new_exits[rev_dir] = connect_to
+                existing_conn = self.engine.rooms.get(connect_to)
+                if existing_conn is not None:
+                    self.engine.rooms[connect_to] = existing_conn.model_copy(
+                        update={"exits": {**existing_conn.exits, dir_label: nid}}
+                    )
+            self.engine.rooms[nid] = RoomNodeSpec(
+                room_id=nid,
+                name=node_name,
+                description=node_desc,
+                exits=new_exits,
+                floor_index=floor_idx,
+                z_stratum=z_stratum,
+            )
+            self.dungeon_graph = self._build_dungeon_graph()
+            self._sync_room_maps_with_engine()
             return {
                 "node_id": nid,
                 "floor_index": floor_idx,
+                "direction_label": dir_label,
+                "reverse_direction_label": rev_dir,
                 "overlay_version": ov.overlay_version,
             }
 
@@ -5319,6 +5538,44 @@ class SessionRuntime:
                     }
                 )
             return {"npcs": npcs_payload}
+
+        if action == "dialogue_adjust_disposition":
+            npc_id = str(params["npc_id"]).strip()
+            prof = self.dialogue_broker.get_profile(npc_id)
+            axis = str(params.get("axis") or "trust").strip().lower()
+            delta = _int_val(params.get("delta"), 0)
+            trust_delta = (
+                _int_val(params["trust_delta"], 0)
+                if "trust_delta" in params
+                else (delta if axis == "trust" else 0)
+            )
+            respect_delta = (
+                _int_val(params["respect_delta"], 0)
+                if "respect_delta" in params
+                else (delta if axis == "respect" else 0)
+            )
+            fear_delta = (
+                _int_val(params["fear_delta"], 0)
+                if "fear_delta" in params
+                else (delta if axis == "fear" else 0)
+            )
+            updated_prof = prof.model_copy(
+                update={
+                    "trust": max(-100, min(100, prof.trust + trust_delta)),
+                    "respect": max(-100, min(100, prof.respect + respect_delta)),
+                    "fear": max(-100, min(100, prof.fear + fear_delta)),
+                }
+            )
+            self.dialogue_broker.register_npc(updated_prof)
+            return {
+                "npc_id": npc_id,
+                "trust": updated_prof.trust,
+                "respect": updated_prof.respect,
+                "fear": updated_prof.fear,
+                "disposition_tier": disposition_tier_for_score(
+                    updated_prof.trust, updated_prof.respect, updated_prof.fear
+                ),
+            }
 
         if action == "dialogue_add_topic":
             npc_id = str(params["npc_id"]).strip()

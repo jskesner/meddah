@@ -204,38 +204,36 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
 
     setCampaignLabel(`${snap.campaign.name} (${snap.campaign.ruleset})`);
     setElapsedSeconds(snap.timepiece.elapsed_world_seconds);
-    if (snap.mud.logs.length > 0) {
-      setEntries(
-        snap.mud.logs.map((entry, idx) => {
-          const ch = entry.channel;
-          const mappedChannel: MudLogEntry["channel"] =
-            ch === "combat_rolls" || ch === "combat"
-              ? "combat"
-              : ch === "comms_whispers" || ch === "comms"
-                ? "comms"
-                : ch === "ooc_system" || ch === "ooc"
-                  ? "ooc"
-                  : "ic";
-          const rawTs = entry.created_at_iso ?? entry.timestamp_label;
-          const tsLabel = rawTs
-            ? rawTs.includes("T")
-              ? rawTs.slice(11, 16)
-              : rawTs
-            : "Live";
-          return {
-            id: entry.log_id || entry.entry_id || `live_${idx}`,
-            seq: entry.event_seq ?? entry.seq ?? idx + 1,
-            channel: mappedChannel,
-            speaker: entry.speaker_name || entry.speaker || "Narrator",
-            text: entry.text,
-            language: entry.language || "Common",
-            roomId: entry.room_id || snap.campaign.active_room_id,
-            bookmarked: false,
-            timestampLabel: tsLabel,
-          };
-        }),
-      );
-    }
+    setEntries(
+      snap.mud.logs.map((entry, idx) => {
+        const ch = entry.channel;
+        const mappedChannel: MudLogEntry["channel"] =
+          ch === "combat_rolls" || ch === "combat"
+            ? "combat"
+            : ch === "comms_whispers" || ch === "comms"
+              ? "comms"
+              : ch === "ooc_system" || ch === "ooc"
+                ? "ooc"
+                : "ic";
+        const rawTs = entry.created_at_iso ?? entry.timestamp_label;
+        const tsLabel = rawTs
+          ? rawTs.includes("T")
+            ? rawTs.slice(11, 16)
+            : rawTs
+          : "Live";
+        return {
+          id: entry.log_id || entry.entry_id || `live_${idx}`,
+          seq: entry.event_seq ?? entry.seq ?? idx + 1,
+          channel: mappedChannel,
+          speaker: entry.speaker_name || entry.speaker || "Narrator",
+          text: entry.text,
+          language: entry.language || "Common",
+          roomId: entry.room_id || snap.campaign.active_room_id,
+          bookmarked: false,
+          timestampLabel: tsLabel,
+        };
+      }),
+    );
 
     if (snap.timepiece.pending_time_skip) {
       const ts = snap.timepiece.pending_time_skip;
@@ -793,7 +791,36 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           </p>
 
           {activeTab === "play_table" && (
-            <MudTerminal
+            <>
+              {(session.snapshot?.campaign?.adventure_outcome === "victory" ||
+                session.snapshot?.campaign?.adventure_outcome === "defeat") && (() => {
+                const outcome = session.snapshot.campaign.adventure_outcome;
+                const ending = session.snapshot.campaign.matched_ending;
+                const endingTitle =
+                  typeof ending?.title === "string" && ending.title.trim()
+                    ? ending.title
+                    : outcome === "victory"
+                      ? "Adventure Complete — Victory"
+                      : "Adventure Complete — Defeat";
+                const endingEpilogue =
+                  typeof ending?.epilogue === "string" && ending.epilogue.trim()
+                    ? ending.epilogue
+                    : outcome === "victory"
+                      ? "The party has achieved the adventure objective."
+                      : "The adventure has reached a tragic conclusion.";
+                return (
+                  <section
+                    className="hub-card"
+                    role="region"
+                    aria-label="Adventure Epilogue"
+                    data-outcome={outcome}
+                  >
+                    <h3>{endingTitle}</h3>
+                    <p>{endingEpilogue}</p>
+                  </section>
+                );
+              })()}
+              <MudTerminal
               entries={entries}
               hotbarSlots={hotbarSlots}
               timeSkip={timeSkip}
@@ -833,6 +860,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               onVoteTimeSkip={handleVoteTimeSkip}
               onScheduleConcurrent={handleScheduleConcurrent}
             />
+            </>
           )}
 
           {activeTab === "vtt_stage" && (() => {
@@ -866,6 +894,16 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
                 }}
                 onVttAction={
                   session.connectionState === "connected" ? session.callVttAction : undefined
+                }
+                onToggleReaction={
+                  session.connectionState === "connected"
+                    ? (entityId, available) => {
+                        void session.callSheetAction("toggle_reaction", {
+                          entity_id: entityId,
+                          available,
+                        });
+                      }
+                    : undefined
                 }
               />
             );

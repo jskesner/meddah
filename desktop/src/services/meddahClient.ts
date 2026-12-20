@@ -12,6 +12,7 @@ export interface MudSocketHandlers {
   onSafetyAlert?: (msg: Record<string, unknown>) => void;
   onHandshakeAck?: (msg: Record<string, unknown>) => void;
   onHandoutPopup?: (handout: Record<string, unknown>) => void;
+  onServerShutdown?: (notice: string) => void;
   onError?: (message: string) => void;
   onClose?: () => void;
 }
@@ -126,6 +127,7 @@ export class MeddahApiClient {
           type?: string;
           result?: MudTurnResult;
           handout?: Record<string, unknown>;
+          notice?: string;
           error?: string;
         };
         if (msg.type === "mud_turn" && msg.result) {
@@ -142,6 +144,8 @@ export class MeddahApiClient {
               ? msg.handout
               : (msg as Record<string, unknown>);
           handlers.onHandoutPopup?.(payload);
+        } else if (msg.type === "server_shutdown") {
+          handlers.onServerShutdown?.(msg.notice || "Server is shutting down.");
         } else if (msg.type === "error" && msg.error) {
           handlers.onError?.(msg.error);
         }

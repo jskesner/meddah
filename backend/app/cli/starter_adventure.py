@@ -25,11 +25,13 @@ from app.ruleset_vm import (
     ItemNode,
     PackageOptionSpec,
     PackagePickStepSpec,
+    ProvenanceState,
     RulesetSchema,
     ScalarValue,
     WearableLayerSpec,
     add_item,
     equip_to_node,
+    move_item,
     sync_inventory_auras_to_entity,
     wear_item,
 )
@@ -229,14 +231,21 @@ def _baseline_maps_from_ruleset(
 
 def _to_item_node(spec: RoomItemSpec, *, owner_entity_id: str | None = None) -> ItemNode:
     concealed = spec.concealable or spec.slot_accessibility == "concealed"
+    layer = spec.wearable_layer or spec.apparel_layer
     wearable = (
         WearableLayerSpec(
-            layer_id=spec.wearable_layer or "protective_armor",
-            covered_locations=(spec.wearable_slot,),
+            layer_id=layer or "protective_armor",
+            covered_locations=(spec.wearable_slot or "torso",),
             mitigation_value=spec.mitigation_value,
         )
-        if spec.wearable_slot
+        if (spec.wearable_slot or layer)
         else None
+    )
+    valid_prov: set[str] = {"legitimate", "stolen", "planted", "contraband"}
+    prov_state: ProvenanceState = (
+        spec.provenance  # type: ignore[assignment]
+        if spec.provenance in valid_prov
+        else "legitimate"
     )
     return ItemNode(
         item_id=spec.item_id,
@@ -250,10 +259,30 @@ def _to_item_node(spec: RoomItemSpec, *, owner_entity_id: str | None = None) -> 
         item_stats=dict(spec.item_stats),
         granted_actions=spec.granted_actions,
         concealable=concealed,
+        provenance_state=prov_state,
         slot_accessibility=spec.slot_accessibility or ("concealed" if concealed else "pouched"),
         owner_entity_id=owner_entity_id,
         tags=spec.tags,
     )
+
+
+def _nest_contained_items(
+    inv: InventoryGraphState,
+    item_specs: Mapping[str, RoomItemSpec],
+) -> InventoryGraphState:
+    cur = inv
+    for iid in list(cur.items):
+        spec = item_specs.get(iid)
+        if spec is None or not spec.container_id:
+            continue
+        cid = spec.container_id
+        if cid == iid or cid not in cur.items:
+            continue
+        try:
+            cur = move_item(cur, iid, cid)
+        except (ValueError, KeyError):
+            continue
+    return cur
 
 
 def _load_creation_graph(
@@ -440,12 +469,15 @@ def bootstrap_adventure_state(
         )
         placed_in_owner.add(item_id)
 
-    inventories["pc_lead"] = _apply_loadout(
-        inventories["pc_lead"],
-        adventure.pc_loadout,
+    inventories["pc_lead"] = _nest_contained_items(
+        _apply_loadout(
+            inventories["pc_lead"],
+            adventure.pc_loadout,
+            item_specs,
+            owner_entity_id="pc_lead",
+            placed_in_owner=placed_in_owner,
+        ),
         item_specs,
-        owner_entity_id="pc_lead",
-        placed_in_owner=placed_in_owner,
     )
     lead_entity = _sync_with_base_actions(ruleset, lead_entity, inventories["pc_lead"], pc_actions)
     entities: list[EntityState] = [lead_entity]
@@ -468,20 +500,24 @@ def bootstrap_adventure_state(
             if spec is not None and item_id not in placed_in_owner:
                 npc_inv = add_item(npc_inv, _to_item_node(spec, owner_entity_id=npc.entity_id))
                 placed_in_owner.add(item_id)
-        npc_inv = _apply_loadout(
-            npc_inv,
-            npc.loadout,
+        npc_inv = _nest_contained_items(
+            _apply_loadout(
+                npc_inv,
+                npc.loadout,
+                item_specs,
+                owner_entity_id=npc.entity_id,
+                placed_in_owner=placed_in_owner,
+            ),
             item_specs,
-            owner_entity_id=npc.entity_id,
-            placed_in_owner=placed_in_owner,
         )
+        merged_npc_tags = tuple(dict.fromkeys([*npc_tags, *npc.safety_tags]))
 
         npc_entity = EntityState(
             entity_id=npc.entity_id,
             name=npc.name,
             base_properties=npc_props,
             pools=npc_pools,
-            tags=npc_tags,
+            tags=merged_npc_tags,
             granted_actions=npc_actions,
             available_forms=forms_list if npc.role == "companion" else (),
             is_player_controlled=False,
@@ -500,6 +536,9 @@ def bootstrap_adventure_state(
             )
         if item.room_id is not None and not item.hidden and item.dropped_by_npc_id is None:
             item_locations[item.item_id] = item.room_id
+    inventories["__scene_stash__"] = _nest_contained_items(
+        inventories["__scene_stash__"], item_specs
+    )
 
     return entities, inventories, entity_rooms, item_locations
 

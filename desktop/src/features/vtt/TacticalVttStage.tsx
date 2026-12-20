@@ -75,6 +75,7 @@ export function TacticalVttStage({
   activeRoomId,
   onNavigateRoom,
   onVttAction,
+  onToggleReaction,
 }: {
   timeOfDay: TimeOfDaySlot;
   highContrast: boolean;
@@ -88,6 +89,7 @@ export function TacticalVttStage({
   activeRoomId?: string;
   onNavigateRoom?: (roomId: string) => void;
   onVttAction?: (action: string, params?: Record<string, unknown>) => Promise<unknown>;
+  onToggleReaction?: (entityId: string, available: boolean) => void;
 }) {
   const canUseGmPerspective =
     !seatRole || seatRole === "host" || seatRole === "gm" || seatRole === "co_gm";
@@ -263,7 +265,8 @@ export function TacticalVttStage({
               }))
             : prev.floors;
 
-        const rawExp = rawMap.exposure_type;
+        const rawExp =
+          rawMap.exposure_type === "windowed_indoor" ? "indoor_windowed" : rawMap.exposure_type;
         const nextExposure: ExposureType =
           rawExp === "deep_indoor" || rawExp === "indoor_windowed" || rawExp === "outdoor"
             ? rawExp
@@ -644,11 +647,21 @@ export function TacticalVttStage({
               [cx, cy],
             ],
           }).then((res) => {
-            const r = res as { total_distance?: number; blocked?: boolean; distance_unit?: string } | null;
+            const r = res as {
+              total_world_distance?: number;
+              total_distance?: number;
+              blocked?: boolean;
+              distance_unit?: string;
+              segments?: Array<{ blocked?: boolean }>;
+            } | null;
             if (r) {
+              const dist = r.total_world_distance ?? r.total_distance ?? 0;
+              const isBlocked =
+                r.blocked ??
+                (Array.isArray(r.segments) && r.segments.some((seg) => Boolean(seg?.blocked)));
               setPathBadge(
-                `Path: ${r.total_distance ?? 0} ${r.distance_unit ?? scene.scale.distanceUnit}${
-                  r.blocked ? " (Blocked)" : " (Clear)"
+                `Path: ${dist} ${r.distance_unit ?? scene.scale.distanceUnit}${
+                  isBlocked ? " (Blocked)" : " (Clear)"
                 }`,
               );
             }
@@ -1721,15 +1734,19 @@ export function TacticalVttStage({
               }
             : undefined
         }
-        onToggleReaction={(entityId) =>
+        onToggleReaction={(entityId) => {
+          let nextAvailable = true;
           setInitiative((prev) =>
-            prev.map((item) =>
-              item.entityId === entityId
-                ? { ...item, reactionAvailable: !item.reactionAvailable }
-                : item,
-            ),
-          )
-        }
+            prev.map((item) => {
+              if (item.entityId === entityId) {
+                nextAvailable = !item.reactionAvailable;
+                return { ...item, reactionAvailable: nextAvailable };
+              }
+              return item;
+            }),
+          );
+          onToggleReaction?.(entityId, nextAvailable);
+        }}
         onToggleDelay={(entityId) => {
           setInitiative((prev) =>
             prev.map((item) =>

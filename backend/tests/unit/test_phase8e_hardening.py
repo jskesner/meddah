@@ -521,7 +521,7 @@ def test_fow_spoiler_scrubbing_and_host_player_orthogonality(tmp_path: Path) -> 
         spec_view = cast(dict[str, object], snap_spec["filtered_seat_view"])
         assert spec_view.get("buffering") is True
         assert spec_view.get("entities") == []
-        assert cast(dict[str, object], snap_spec["vtt"])["fow_states"] == []
+        assert cast(dict[str, object], snap_spec["vtt"])["fow_states"] == {}
 
         # host_player CAN run operational studio/module/director/X-Card RPCs.
         mod_res = rt.handle_module_action(

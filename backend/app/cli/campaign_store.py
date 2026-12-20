@@ -19,6 +19,7 @@ from app.cli.models import (
     CampaignMetadata,
     CheckpointSummary,
     HeadlessSeatRole,
+    RoomNodeSpec,
     SeatRecord,
     ServerMode,
     SessionStatusSnapshot,
@@ -65,6 +66,7 @@ from app.storage import (
     import_world_package,
     safe_read_zip_entries,
 )
+from app.storage.package_manager import extract_ruleset_sidecars
 from app.world_gen import WorldOverlayEngine, WorldTemplate
 
 DEFAULT_REPO_ROOT = Path(__file__).resolve().parents[3]
@@ -658,6 +660,32 @@ class HeadlessLibraryStore:
             new_world,
             campaign_id=rt.engine.campaign.campaign_id,
         )
+        exits_by_node: dict[str, dict[str, str]] = {}
+        for edge in new_world.edges.values():
+            exits_by_node.setdefault(edge.from_node_id, {})[edge.direction_label] = edge.to_node_id
+        for nid, node in new_world.nodes.items():
+            existing = rt.engine.rooms.get(nid)
+            node_exits = exits_by_node.get(nid, {})
+            if existing is not None:
+                merged_exits = {**existing.exits, **node_exits}
+                rt.engine.rooms[nid] = existing.model_copy(
+                    update={
+                        "name": node.name,
+                        "description": node.description or existing.description,
+                        "exits": merged_exits,
+                    }
+                )
+            else:
+                rt.engine.rooms[nid] = RoomNodeSpec(
+                    room_id=nid,
+                    name=node.name,
+                    description=node.description or node.name,
+                    exits=node_exits,
+                    exposure_type=node.exposure_type or "outdoor",
+                    z_stratum=node.world_z_stratum or "z0_surface",
+                )
+        rt.dungeon_graph = rt._build_dungeon_graph()
+        rt._sync_room_maps_with_engine()
         return {"manifest": manifest.model_dump(mode="json"), "world_id": new_world.world_id}
 
     def export_ruleset_archive(
@@ -668,11 +696,18 @@ class HeadlessLibraryStore:
         redacted_compendium: bool = True,
     ) -> dict[str, object]:
         """Export a `.rpgrules` zip archive with block YAML and optional redaction."""
-        rs, _ = self.load_ruleset(ruleset_id)
+        rs, rs_path = self.load_ruleset(ruleset_id)
+        sidecars: dict[str, bytes] = {}
+        if rs_path is not None:
+            for sidecar_name in ("creation.json", "advancement.json", "compendium.json"):
+                cand = rs_path.parent / sidecar_name
+                if cand.is_file():
+                    sidecars[sidecar_name] = cand.read_bytes()
         manifest = export_ruleset_package(
             rs,
             Path(output_path),
             redacted_compendium=redacted_compendium,
+            sidecars=sidecars or None,
         )
         return {"archive_path": str(output_path), "manifest": manifest.model_dump(mode="json")}
 
@@ -683,9 +718,15 @@ class HeadlessLibraryStore:
         pkg_id = _safe_id(rs.manifest.package_id, "package_id")
         dest = self.rulesets_dir / f"{pkg_id}.json"
         dest.write_text(rs.model_dump_json(indent=2), encoding="utf-8")
+        sidecars = extract_ruleset_sidecars(Path(archive_path))
+        for fname, raw_bytes in sidecars.items():
+            safe_fname = Path(fname).name
+            if safe_fname:
+                (self.rulesets_dir / f"{pkg_id}.{safe_fname}").write_bytes(raw_bytes)
         return {
             "package_id": rs.manifest.package_id,
             "path": str(dest),
+            "sidecars": sorted(sidecars),
             "manifest": manifest.model_dump(mode="json"),
         }
 

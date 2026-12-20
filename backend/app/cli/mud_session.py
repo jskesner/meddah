@@ -31,6 +31,7 @@ from app.mud_parser import (
 )
 from app.ruleset_vm import (
     ActionBlock,
+    ActiveDisguiseState,
     DeterministicRngStream,
     DisguisePreset,
     InventoryGraphState,
@@ -75,7 +76,10 @@ from app.ruleset_vm import (
     shift_into_form,
     start_round_initiative,
     state_hash,
+    tick_active_form,
+    tick_missing_item_notices,
     transfer_scene_item,
+    trigger_event_hooks,
     unequip_node,
     vote_on_time_skip,
     wear_item,
@@ -174,6 +178,7 @@ class MudSessionEngine:
         completed_stages: Iterable[str] = (),
         triggered_hazards: Iterable[str] = (),
         adventure_outcome: Literal["active", "victory", "defeat"] = "active",
+        matched_ending: Mapping[str, object] | None = None,
     ) -> None:
         self.campaign = campaign
         self.ruleset = ruleset
@@ -217,6 +222,38 @@ class MudSessionEngine:
                 scene_seed=campaign.scene_seed,
                 entity_inventories=inventories,
             )
+            init_updates: dict[str, object] = {}
+            if self.adventure.world_clock_start_seconds > 0:
+                init_updates["elapsed_world_seconds"] = self.adventure.world_clock_start_seconds
+            if self.adventure.flow_mode != init_state.flow.mode:
+                init_updates["flow"] = init_state.flow.model_copy(
+                    update={"mode": self.adventure.flow_mode}
+                )
+            updated_entities = dict(init_state.entities)
+            updated_awareness: dict[str, dict[str, str]] = {
+                k: dict(v) for k, v in init_state.awareness_map.items()
+            }
+            for npc in self.adventure.npcs:
+                ent = updated_entities.get(npc.entity_id)
+                if ent is not None and npc.disguise_alias:
+                    updated_entities[npc.entity_id] = ent.model_copy(
+                        update={
+                            "active_disguise": ActiveDisguiseState(
+                                alias_id=f"disguise_{npc.entity_id}",
+                                presented_name=npc.disguise_alias,
+                            )
+                        }
+                    )
+                if npc.awareness_state in {"unaware", "suspecting", "detected"}:
+                    updated_awareness.setdefault(npc.entity_id, {})[active_entity_id] = (
+                        npc.awareness_state
+                    )
+            if updated_entities != init_state.entities:
+                init_updates["entities"] = updated_entities
+            if updated_awareness != init_state.awareness_map:
+                init_updates["awareness_map"] = updated_awareness
+            if init_updates:
+                init_state = init_state.model_copy(update=init_updates)
             default_rooms: dict[str, str] = dict(adv_rooms)
             if rooms is not None:
                 for rm_id, rm in self.rooms.items():
@@ -268,6 +305,9 @@ class MudSessionEngine:
         self.completed_stages: set[str] = set(completed_stages)
         self.triggered_hazards: set[str] = set(triggered_hazards)
         self.adventure_outcome: Literal["active", "victory", "defeat"] = adventure_outcome
+        self.matched_ending: dict[str, object] | None = (
+            dict(matched_ending) if matched_ending is not None else None
+        )
         self._evaluate_world_progress()
 
     def _current_room(self) -> RoomNodeSpec:
@@ -460,12 +500,41 @@ class MudSessionEngine:
                 counter_act.action_id,
                 target_id=self.active_entity_id,
                 manual_roll_mode=False,
-                bypass_reactions=True,
+                bypass_reactions=not self.interactive_reactions_enabled,
             )
         except (ValueError, KeyError, PermissionError):
             return lines
         if c_res.status == "manual_roll_required":
             return lines
+        if c_res.status == "pending_reaction" and c_res.pending_window is not None:
+            win = c_res.pending_window
+            pc_respondents = [
+                pr.target_id
+                for pr in win.prompts
+                if (
+                    self.state.entities.get(pr.target_id) is not None
+                    and self.state.entities[pr.target_id].is_player_controlled
+                )
+            ]
+            if pc_respondents:
+                self._append_events(c_res.events, c_res.state)
+                self.pending_reaction_context = {
+                    "command_raw": f"counter:{target_id}",
+                    "action_id": counter_act.action_id,
+                    "target_id": self.active_entity_id,
+                    "actor_id": target_id,
+                }
+                lines.append(
+                    f"[REACTION WINDOW] {npc_spec.name} attacks with {counter_act.label}! "
+                    f"Respond via UI or `react <reaction_id|decline>`."
+                )
+                return lines
+            auto_declines = tuple((pr.target_id, None) for pr in win.prompts)
+            c_res = resolve_pending_reaction(
+                self.ruleset,
+                c_res.state,
+                responses=auto_declines,
+            )
 
         self._append_events(c_res.events, c_res.state)
         if npc_spec.counter_narrative:
@@ -556,8 +625,20 @@ class MudSessionEngine:
             and all(s.stage_id in self.completed_stages for s in self.adventure.quest_stages)
         ):
             self.adventure_outcome = "victory"
-            notes.append(f"=== VICTORY: {self.adventure.title} ===")
-            notes.extend(self.adventure.victory_epilogue)
+            matched = self._select_matching_ending("victory")
+            self.matched_ending = matched
+            ending_title = (
+                str(matched["title"]) if matched and matched.get("title") else self.adventure.title
+            )
+            notes.append(f"=== VICTORY: {ending_title} ===")
+            if matched and matched.get("epilogue"):
+                raw_epi = matched["epilogue"]
+                if isinstance(raw_epi, str):
+                    notes.append(raw_epi)
+                elif isinstance(raw_epi, list):
+                    notes.extend(str(line) for line in raw_epi)
+            else:
+                notes.extend(self.adventure.victory_epilogue)
 
         if self.adventure_outcome == "active":
             pc_ent = self.state.entities.get(self.active_entity_id)
@@ -577,9 +658,119 @@ class MudSessionEngine:
                 pc_lost = True
             if pc_lost:
                 self.adventure_outcome = "defeat"
-                notes.append(f"=== DEFEAT: {self.adventure.title} ===")
-                notes.extend(self.adventure.defeat_epilogue)
+                matched = self._select_matching_ending("defeat")
+                self.matched_ending = matched
+                ending_title = (
+                    str(matched["title"])
+                    if matched and matched.get("title")
+                    else self.adventure.title
+                )
+                notes.append(f"=== DEFEAT: {ending_title} ===")
+                if matched and matched.get("epilogue"):
+                    raw_epi = matched["epilogue"]
+                    if isinstance(raw_epi, str):
+                        notes.append(raw_epi)
+                    elif isinstance(raw_epi, list):
+                        notes.extend(str(line) for line in raw_epi)
+                else:
+                    notes.extend(self.adventure.defeat_epilogue)
 
+        return notes
+
+    def _select_matching_ending(
+        self, outcome: Literal["victory", "defeat"]
+    ) -> dict[str, object] | None:
+        for raw in self.adventure.endings:
+            if not isinstance(raw, Mapping):
+                continue
+            raw_out = raw.get("outcome")
+            if raw_out is not None and str(raw_out).lower() != outcome:
+                continue
+            req_flags: list[str] = []
+            if isinstance(raw.get("required_flag"), str) and raw["required_flag"]:
+                req_flags.append(str(raw["required_flag"]))
+            raw_reqs = raw.get("required_flags")
+            if isinstance(raw_reqs, (list, tuple)):
+                req_flags.extend(str(f) for f in raw_reqs if f)
+            if any(f not in self.story_flags for f in req_flags):
+                continue
+            raw_forb = raw.get("forbidden_flags")
+            if isinstance(raw_forb, (list, tuple)) and any(
+                str(f) in self.story_flags for f in raw_forb if f
+            ):
+                continue
+            return dict(raw)
+        return None
+
+    def _tick_turn_durations(self, *, actor_seat_id: str | None = None) -> list[str]:
+        """Decrement condition/form/missing-notice turn durations and fire on_turn_end hooks."""
+        notes: list[str] = []
+        for eid in sorted(self.state.entities):
+            ent = self.state.entities.get(eid)
+            if ent is None:
+                continue
+            for cond_id in sorted(ent.conditions):
+                cond = ent.conditions[cond_id]
+                if cond.remaining_turns is None:
+                    continue
+                if cond.remaining_turns - 1 <= 0:
+                    evt = VmEvent(
+                        event_id=self._next_event_id(),
+                        event_type="CONDITION_CHANGED",
+                        actor_id=actor_seat_id or eid,
+                        payload={
+                            "entity_id": eid,
+                            "op": "remove",
+                            "condition_id": cond_id,
+                        },
+                    )
+                    self._apply_new_event(evt)
+                    notes.append(f"Condition '{cond_id}' expired on {ent.name}.")
+                else:
+                    evt = VmEvent(
+                        event_id=self._next_event_id(),
+                        event_type="CONDITION_CHANGED",
+                        actor_id=actor_seat_id or eid,
+                        payload={
+                            "entity_id": eid,
+                            "op": "add",
+                            "condition_id": cond_id,
+                            "duration_turns": cond.remaining_turns - 1,
+                        },
+                    )
+                    self._apply_new_event(evt)
+            ent_after = self.state.entities.get(eid)
+            if (
+                ent_after is not None
+                and ent_after.active_form is not None
+                and ent_after.active_form.remaining_turns is not None
+            ):
+                form_res = tick_active_form(
+                    self.ruleset,
+                    self.state,
+                    eid,
+                    turns=1,
+                    actor_seat_id=actor_seat_id,
+                )
+                if form_res.events:
+                    self._append_events(form_res.events, form_res.state)
+        if self.state.pending_missing_notices:
+            notice_res = tick_missing_item_notices(
+                self.ruleset,
+                self.state,
+                turns=1,
+                actor_seat_id=actor_seat_id,
+            )
+            if notice_res.events:
+                self._append_events(notice_res.events, notice_res.state)
+        hook_state, hook_events = trigger_event_hooks(
+            self.ruleset,
+            self.state,
+            event_name="on_turn_end",
+            broadcast_to_entities=True,
+        )
+        if hook_events:
+            self._append_events(hook_events, hook_state)
         return notes
 
     def _find_prop_in_room(self, token: str, room: RoomNodeSpec) -> RoomPropSpec | None:
@@ -1095,7 +1286,12 @@ class MudSessionEngine:
         if res.status == "pending_reaction" and res.pending_window is not None:
             win = res.pending_window
             pc_respondents = [
-                pr.target_id for pr in win.prompts if pr.target_id == self.active_entity_id
+                pr.target_id
+                for pr in win.prompts
+                if (
+                    self.state.entities.get(pr.target_id) is not None
+                    and self.state.entities[pr.target_id].is_player_controlled
+                )
             ]
             if not pc_respondents:
                 auto_declines = tuple((pr.target_id, None) for pr in win.prompts)
@@ -2725,6 +2921,7 @@ class MudSessionEngine:
 
     def _handle_flow_cmd(self, raw: str, tokens: list[str]) -> MudTurnResult:
         sub = tokens[1].lower() if len(tokens) > 1 else "status"
+        tick_notes: list[str] = []
         if sub == "start":
             ctxs = {
                 eid: compute_entity_view(self.ruleset, ent).to_eval_context()
@@ -2738,6 +2935,7 @@ class MudSessionEngine:
             next_flow = start_round_initiative(self.ruleset, ctxs, rng)
         elif sub in {"next", "advance"}:
             next_flow = advance_turn(self.state.flow)
+            tick_notes = self._tick_turn_durations(actor_seat_id=self.active_seat_id)
         elif sub == "delay":
             target = tokens[2] if len(tokens) >= 3 else self.active_entity_id
             next_flow = delay_turn(self.state.flow, target)
@@ -2771,6 +2969,7 @@ class MudSessionEngine:
             category="meta",
             lines=(
                 f"Flow updated: mode={f.mode}, round={f.round_number}, active={f.active_entity_id}",
+                *tick_notes,
             ),
         )
 
@@ -3292,6 +3491,7 @@ class MudSessionEngine:
                 "completed_stages": sorted(self.completed_stages),
                 "triggered_hazards": sorted(self.triggered_hazards),
                 "adventure_outcome": self.adventure_outcome,
+                "matched_ending": self.matched_ending,
             },
         }
 
@@ -3355,4 +3555,9 @@ class MudSessionEngine:
             completed_stages=_coerce_str_set(adv_map.get("completed_stages")),
             triggered_hazards=_coerce_str_set(adv_map.get("triggered_hazards")),
             adventure_outcome=outcome,
+            matched_ending=(
+                cast(Mapping[str, object], adv_map["matched_ending"])
+                if isinstance(adv_map.get("matched_ending"), Mapping)
+                else None
+            ),
         )
