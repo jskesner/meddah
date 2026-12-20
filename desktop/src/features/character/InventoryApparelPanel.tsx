@@ -6,11 +6,12 @@ import type {
 } from "./characterTypes.ts";
 
 const APPAREL_SLOTS: readonly { slot: ApparelLayerSlot; label: string }[] = [
-  { slot: "under_layer", label: "Under-Layer" },
-  { slot: "mid_layer", label: "Mid-Layer" },
-  { slot: "outer_layer", label: "Outer-Layer" },
-  { slot: "cloak_mantle", label: "Cloak / Mantle" },
-  { slot: "accessory", label: "Accessory / Focus" },
+  { slot: "skin_tattoo", label: "Skin / Tattoo" },
+  { slot: "underlayer", label: "Underlayer" },
+  { slot: "base_clothing", label: "Base Clothing" },
+  { slot: "mid_layer_vest", label: "Mid-Layer / Vest" },
+  { slot: "outer_armor_coat", label: "Outer Armor / Coat" },
+  { slot: "cloak_accessories", label: "Cloak & Accessories" },
 ];
 
 export function InventoryApparelPanel({
@@ -21,11 +22,13 @@ export function InventoryApparelPanel({
   outfitPresets = [],
   cosmeticTransmogEnabled = false,
   canToggleTransmog = false,
+  transmogOverrides = {},
   appearanceSummary,
   onWearDoff,
   onSaveOutfitPreset,
   onApplyOutfitPreset,
   onToggleTransmog,
+  onSetTransmogOverride,
 }: {
   inventory: readonly InventoryItemNode[];
   containers: readonly ContainerNode[];
@@ -34,6 +37,7 @@ export function InventoryApparelPanel({
   outfitPresets?: readonly { preset_id: string; label: string }[];
   cosmeticTransmogEnabled?: boolean;
   canToggleTransmog?: boolean;
+  transmogOverrides?: Record<string, string>;
   appearanceSummary?: {
     visible_by_location: Record<string, string>;
     active_appearance_tags: string[];
@@ -43,9 +47,14 @@ export function InventoryApparelPanel({
   onSaveOutfitPreset?: (presetId: string, label: string) => void;
   onApplyOutfitPreset?: (presetId: string) => void;
   onToggleTransmog?: (enabled: boolean) => void;
+  onSetTransmogOverride?: (location: string, itemId: string | null) => void;
 }) {
   const [presetName, setPresetName] = useState("");
+  const [transmogLoc, setTransmogLoc] = useState("torso");
+  const [transmogItemId, setTransmogItemId] = useState<string>("");
   const presetInputId = useId();
+  const transmogLocId = useId();
+  const transmogItemIdInput = useId();
   const totalWeight = inventory.reduce((sum, item) => sum + item.weight * item.quantity, 0);
   const totalCapacity = containers.reduce((sum, c) => sum + c.capacityWeight, 0);
 
@@ -107,6 +116,66 @@ export function InventoryApparelPanel({
               Apply Outfit: {preset.label}
             </button>
           ))}
+        </div>
+      )}
+
+      {cosmeticTransmogEnabled && onSetTransmogOverride && (
+        <div className="vtt-tool-subpanel" role="group" aria-label="Cosmetic Transmog Overrides">
+          <div className="vtt-controls-row">
+            <div className="control-inline">
+              <label htmlFor={transmogLocId}>Transmog Location</label>
+              <select
+                id={transmogLocId}
+                value={transmogLoc}
+                onChange={(e) => setTransmogLoc(e.target.value)}
+              >
+                <option value="head">Head</option>
+                <option value="torso">Torso</option>
+                <option value="shoulders">Shoulders</option>
+                <option value="hands">Hands</option>
+                <option value="legs">Legs</option>
+                <option value="feet">Feet</option>
+              </select>
+            </div>
+            <div className="control-inline">
+              <label htmlFor={transmogItemIdInput}>Visual Appearance Item</label>
+              <select
+                id={transmogItemIdInput}
+                value={transmogItemId}
+                onChange={(e) => setTransmogItemId(e.target.value)}
+              >
+                <option value="">Select item...</option>
+                {inventory.map((item) => (
+                  <option key={item.itemId} value={item.itemId}>
+                    {item.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={!transmogItemId}
+              onClick={() => onSetTransmogOverride(transmogLoc, transmogItemId || null)}
+            >
+              Apply Transmog Override
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              onClick={() => onSetTransmogOverride(transmogLoc, null)}
+            >
+              Clear Transmog
+            </button>
+          </div>
+          {Object.keys(transmogOverrides).length > 0 && (
+            <p className="vtt-muted-note">
+              Active overrides:{" "}
+              {Object.entries(transmogOverrides)
+                .map(([loc, iid]) => `${loc}: ${iid}`)
+                .join(", ")}
+            </p>
+          )}
         </div>
       )}
 

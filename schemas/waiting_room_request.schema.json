@@ -1,0 +1,82 @@
+{
+  "additionalProperties": false,
+  "description": "Pending or resolved guest admission entry held in the Host Waiting Room.",
+  "properties": {
+    "assigned_seat_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Assigned Seat Id"
+    },
+    "device_token": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Device Token"
+    },
+    "display_name": {
+      "minLength": 1,
+      "title": "Display Name",
+      "type": "string"
+    },
+    "invite_code": {
+      "minLength": 1,
+      "title": "Invite Code",
+      "type": "string"
+    },
+    "reason": {
+      "default": "",
+      "title": "Reason",
+      "type": "string"
+    },
+    "request_id": {
+      "minLength": 1,
+      "title": "Request Id",
+      "type": "string"
+    },
+    "requested_role": {
+      "default": "player",
+      "enum": [
+        "host",
+        "gm",
+        "co_gm",
+        "host_player",
+        "player",
+        "spectator"
+      ],
+      "title": "Requested Role",
+      "type": "string"
+    },
+    "status": {
+      "default": "pending",
+      "enum": [
+        "pending",
+        "approved",
+        "rejected",
+        "kicked",
+        "banned"
+      ],
+      "title": "Status",
+      "type": "string"
+    }
+  },
+  "required": [
+    "request_id",
+    "display_name",
+    "invite_code"
+  ],
+  "title": "WaitingRoomRequest",
+  "type": "object"
+}

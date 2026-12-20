@@ -73,7 +73,7 @@ export function ModuleManagerDrawer({
   const headingId = useId();
   const boundarySelectId = useId();
   const importProfileId = useId();
-  const [boundary, setBoundary] = useState<string>("immediate");
+  const [boundary, setBoundary] = useState<string>("next_scene_rest_or_session");
   const [statusMessage, setStatusMessage] = useState<string>("");
   const [sandboxNote, setSandboxNote] = useState<string>("");
   const [exportedProfileJson, setExportedProfileJson] = useState<string>("");
@@ -197,6 +197,20 @@ export function ModuleManagerDrawer({
             }}
           >
             Preset: Classic Tabletop
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={!isAdmin && !canToggleCampaign}
+            onClick={() => {
+              if (!onModuleAction) return;
+              void onModuleAction("apply_profile", { profile_id: "full_simulation" }).then(() =>
+                setStatusMessage("Applied Full Simulation profile."),
+              );
+            }}
+          >
+            Preset: Full Simulation
           </button>
 
           <button

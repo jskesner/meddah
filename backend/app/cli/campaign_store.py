@@ -1034,6 +1034,11 @@ class HeadlessLibraryStore:
             ),
         )
         self.lobby.update_table_policy("seat_host", next_pol)
+        if self.active_runtime is not None:
+            self.active_runtime.disable_player_facing_rolls = next_pol.disable_player_facing_rolls
+            self.active_runtime.engine.disable_player_facing_rolls = (
+                next_pol.disable_player_facing_rolls
+            )
         return self.lobby_status()
 
     def start_lobby_tunnel(self, params: Mapping[str, object]) -> dict[str, object]:

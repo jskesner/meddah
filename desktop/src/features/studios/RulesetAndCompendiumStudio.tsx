@@ -56,7 +56,15 @@ interface LiveStagingProposal {
   block_key: string;
   diff_status: string;
   decision: string;
-  confidence: number;
+  confidence_score?: number;
+  confidence?: number;
+  proposed_payload?: Record<string, unknown>;
+  existing_payload?: Record<string, unknown> | null;
+  source_citation?: {
+    source_name?: string;
+    page_number?: number | null;
+    excerpt?: string;
+  };
   notes?: string;
 }
 
@@ -1244,56 +1252,79 @@ export function RulesetAndCompendiumStudio({
                       ))}
                     </ul>
                     <ul className="drawer-list" aria-label="Staging Diff Workbench Proposals">
-                      {stagingJob.proposals.map((prop) => (
-                        <li key={prop.proposal_id} className="mud-log-row">
-                          <span>
-                            <strong>
-                              {prop.block_category}:{prop.block_key}
-                            </strong>{" "}
-                            ({prop.diff_status} · conf {Math.round(prop.confidence * 100)}% ·{" "}
-                            {prop.decision})
-                          </span>
-                          <div className="vtt-controls-row">
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              disabled={readOnly}
-                              onClick={() => void handleReviewProposal(prop.proposal_id, "accepted")}
-                            >
-                              Accept {prop.block_key}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              disabled={readOnly}
-                              onClick={() => void handleReviewProposal(prop.proposal_id, "merged")}
-                            >
-                              Merge {prop.block_key}
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              disabled={readOnly}
-                              onClick={() => {
-                                setEditingPropId(prop.proposal_id);
-                                setEditingPropJson(
-                                  JSON.stringify({ label: `${prop.block_key} Edited` }, null, 2),
-                                );
-                              }}
-                            >
-                              Edit Block ({prop.block_key})
-                            </button>
-                            <button
-                              type="button"
-                              className="btn btn-secondary"
-                              disabled={readOnly}
-                              onClick={() => void handleReviewProposal(prop.proposal_id, "skipped")}
-                            >
-                              Skip {prop.block_key}
-                            </button>
-                          </div>
-                        </li>
-                      ))}
+                      {stagingJob.proposals.map((prop) => {
+                        const conf = prop.confidence_score ?? prop.confidence ?? 0;
+                        return (
+                          <li key={prop.proposal_id} className="mud-log-row">
+                            <span>
+                              <strong>
+                                {prop.block_category}:{prop.block_key}
+                              </strong>{" "}
+                              ({prop.diff_status} · conf {Math.round(conf * 100)}% ·{" "}
+                              {prop.decision})
+                              {prop.source_citation?.source_name && (
+                                <small className="vtt-muted-note">
+                                  {" "}
+                                  [src: {prop.source_citation.source_name}
+                                  {prop.source_citation.page_number
+                                    ? ` p.${prop.source_citation.page_number}`
+                                    : ""}
+                                  ]
+                                </small>
+                              )}
+                              {prop.proposed_payload && (
+                                <small className="vtt-muted-note">
+                                  {" "}
+                                  <code>{JSON.stringify(prop.proposed_payload).slice(0, 96)}</code>
+                                </small>
+                              )}
+                            </span>
+                            <div className="vtt-controls-row">
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={readOnly}
+                                onClick={() => void handleReviewProposal(prop.proposal_id, "accepted")}
+                              >
+                                Accept {prop.block_key}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={readOnly}
+                                onClick={() => void handleReviewProposal(prop.proposal_id, "merged")}
+                              >
+                                Merge {prop.block_key}
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={readOnly}
+                                onClick={() => {
+                                  setEditingPropId(prop.proposal_id);
+                                  setEditingPropJson(
+                                    JSON.stringify(
+                                      prop.proposed_payload ?? { label: `${prop.block_key} Edited` },
+                                      null,
+                                      2,
+                                    ),
+                                  );
+                                }}
+                              >
+                                Edit Block ({prop.block_key})
+                              </button>
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={readOnly}
+                                onClick={() => void handleReviewProposal(prop.proposal_id, "skipped")}
+                              >
+                                Skip {prop.block_key}
+                              </button>
+                            </div>
+                          </li>
+                        );
+                      })}
                     </ul>
                     {editingPropId && (
                       <div className="vtt-tool-subpanel" role="region" aria-label="Edit Block JSON">

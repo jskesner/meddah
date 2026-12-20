@@ -98,12 +98,21 @@ export function HandoutsDrawer({
     if (!liveHandouts) return;
     if (liveHandouts.journals.length > 0) {
       setJournals(
-        liveHandouts.journals.map((j) => ({
-          id: j.entry_id,
-          tier: j.visibility === "gm_only" ? "gm" : j.visibility,
-          title: j.title,
-          body: j.body,
-        })),
+        liveHandouts.journals.map((j) => {
+          const rawTier: string = j.tier ?? j.visibility ?? "shared_party";
+          const mappedTier: JournalTier =
+            rawTier === "gm_only" || rawTier === "gm"
+              ? "gm"
+              : rawTier === "private_player" || rawTier === "private"
+                ? "private"
+                : "party";
+          return {
+            id: j.entry_id,
+            tier: mappedTier,
+            title: j.title,
+            body: j.markdown_body ?? j.body ?? "",
+          };
+        }),
       );
     }
     if (liveHandouts.codex.length > 0) {
@@ -112,7 +121,7 @@ export function HandoutsDrawer({
           id: c.entry_id,
           title: c.title,
           category: c.category,
-          discovered: c.discovered ?? true,
+          discovered: c.discovered_all_party ?? c.discovered ?? true,
           summary: c.summary,
         })),
       );
@@ -198,9 +207,9 @@ export function HandoutsDrawer({
                 ? liveHandouts.handouts.map((h) => ({
                     id: h.handout_id,
                     title: h.title,
-                    language: h.language || "Common",
-                    cipherText: h.body,
-                    decodedText: h.body,
+                    language: h.language_id || h.language || "Common",
+                    cipherText: h.markdown_body ?? h.body ?? "",
+                    decodedText: h.markdown_body ?? h.body ?? "",
                   }))
                 : SAMPLE_HANDOUTS
               ).map((item) => (
@@ -265,8 +274,13 @@ export function HandoutsDrawer({
                 if (onHandoutAction) {
                   void onHandoutAction("add_journal", {
                     title: noteTitle.trim(),
-                    body: noteBody.trim(),
-                    visibility: journalTier === "gm" ? "gm_only" : journalTier,
+                    markdown_body: noteBody.trim(),
+                    tier:
+                      journalTier === "gm"
+                        ? "gm_only"
+                        : journalTier === "private"
+                          ? "private_player"
+                          : "shared_party",
                   });
                 }
                 setNoteTitle("");

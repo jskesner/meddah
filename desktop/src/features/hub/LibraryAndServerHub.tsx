@@ -986,7 +986,7 @@ export function LibraryAndServerHub() {
                       <li key={req.request_id} className="panel">
                         <div className="hub-inline-row">
                           <span>
-                            <strong>{req.display_name}</strong> ({req.seat_role}) ·{" "}
+                            <strong>{req.display_name}</strong> ({req.requested_role ?? req.seat_role ?? "player"}) ·{" "}
                             <code>{req.request_id}</code>
                           </span>
                           <div className="hub-actions-row">
@@ -1030,7 +1030,7 @@ export function LibraryAndServerHub() {
                     <li key={seat.seat_id} className="panel">
                       <div className="hub-inline-row">
                         <span>
-                          <strong>{seat.display_name}</strong> [{seat.role}] (
+                          <strong>{seat.display_name}</strong> [{seat.seat_role ?? seat.role ?? "player"}] (
                           <code>{seat.seat_id}</code>)
                         </span>
                         {seat.seat_id !== "seat_host" && (

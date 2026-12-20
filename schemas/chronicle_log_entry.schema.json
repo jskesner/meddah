@@ -1,0 +1,102 @@
+{
+  "additionalProperties": false,
+  "description": "Indexed MUD log entry backing channel filtering, FTS5 search & Chronicle export.",
+  "properties": {
+    "branch_id": {
+      "default": "main",
+      "minLength": 1,
+      "title": "Branch Id",
+      "type": "string"
+    },
+    "campaign_id": {
+      "minLength": 1,
+      "title": "Campaign Id",
+      "type": "string"
+    },
+    "channel": {
+      "default": "ic_narrative",
+      "enum": [
+        "ic_narrative",
+        "combat_rolls",
+        "comms_whispers",
+        "ooc_system"
+      ],
+      "title": "Channel",
+      "type": "string"
+    },
+    "created_at_iso": {
+      "minLength": 1,
+      "title": "Created At Iso",
+      "type": "string"
+    },
+    "event_seq": {
+      "default": 0,
+      "minimum": 0,
+      "title": "Event Seq",
+      "type": "integer"
+    },
+    "gm_only": {
+      "default": false,
+      "title": "Gm Only",
+      "type": "boolean"
+    },
+    "handout_id": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "null"
+        }
+      ],
+      "default": null,
+      "title": "Handout Id"
+    },
+    "log_id": {
+      "minLength": 1,
+      "title": "Log Id",
+      "type": "string"
+    },
+    "roll_detail": {
+      "default": "",
+      "title": "Roll Detail",
+      "type": "string"
+    },
+    "room_id": {
+      "default": "",
+      "title": "Room Id",
+      "type": "string"
+    },
+    "session_id": {
+      "default": "default",
+      "minLength": 1,
+      "title": "Session Id",
+      "type": "string"
+    },
+    "speaker_name": {
+      "default": "",
+      "title": "Speaker Name",
+      "type": "string"
+    },
+    "text": {
+      "default": "",
+      "title": "Text",
+      "type": "string"
+    },
+    "visible_to_seats": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Visible To Seats",
+      "type": "array"
+    }
+  },
+  "required": [
+    "log_id",
+    "campaign_id",
+    "created_at_iso"
+  ],
+  "title": "ChronicleLogEntry",
+  "type": "object"
+}

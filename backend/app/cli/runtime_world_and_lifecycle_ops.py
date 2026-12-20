@@ -160,6 +160,7 @@ def begin_lifecycle_session(rt: SessionRuntime) -> SessionRecord:
 
 def wrap_up_lifecycle_session(rt: SessionRuntime) -> dict[str, object]:
     """Transition active session to `wrapping_up` and compile deterministic session recap."""
+    rt._flush_module_boundary("next_scene_rest_or_session")
     sync_event_store(rt)
     if rt.active_session_record is None:
         rt.active_session_record = begin_lifecycle_session(rt)

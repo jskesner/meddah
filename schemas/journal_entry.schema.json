@@ -1,0 +1,57 @@
+{
+  "additionalProperties": false,
+  "description": "Private scratchpad, shared party journal, or GM prep note with @backlinks.",
+  "properties": {
+    "author_seat_id": {
+      "minLength": 1,
+      "title": "Author Seat Id",
+      "type": "string"
+    },
+    "backlinks": {
+      "default": [],
+      "items": {
+        "type": "string"
+      },
+      "title": "Backlinks",
+      "type": "array"
+    },
+    "entry_id": {
+      "minLength": 1,
+      "title": "Entry Id",
+      "type": "string"
+    },
+    "markdown_body": {
+      "default": "",
+      "title": "Markdown Body",
+      "type": "string"
+    },
+    "tier": {
+      "default": "shared_party",
+      "enum": [
+        "private_player",
+        "shared_party",
+        "gm_only"
+      ],
+      "title": "Tier",
+      "type": "string"
+    },
+    "title": {
+      "minLength": 1,
+      "title": "Title",
+      "type": "string"
+    },
+    "updated_at_iso": {
+      "minLength": 1,
+      "title": "Updated At Iso",
+      "type": "string"
+    }
+  },
+  "required": [
+    "entry_id",
+    "author_seat_id",
+    "title",
+    "updated_at_iso"
+  ],
+  "title": "JournalEntry",
+  "type": "object"
+}

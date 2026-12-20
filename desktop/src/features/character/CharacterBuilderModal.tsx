@@ -57,6 +57,13 @@ interface CreationStepEntry {
   options?: CreationPackageOption[];
   target_properties?: string[];
   budget_points?: number;
+  base_value?: number;
+  min_value?: number;
+  max_value?: number;
+  array_values?: number[];
+  dice_formula?: string;
+  careers?: Array<{ career_id: string; label: string }>;
+  max_terms?: number;
 }
 
 export function CharacterBuilderModal({
@@ -102,6 +109,34 @@ export function CharacterBuilderModal({
   const liveSteps: readonly CreationStepEntry[] = Array.isArray(creationGraph?.steps)
     ? (creationGraph.steps as CreationStepEntry[])
     : [];
+
+  const livePreviewStats: Record<string, number> = (() => {
+    const out: Record<string, number> = {};
+    if (liveSteps.length === 0) return { ...points };
+    for (const st of liveSteps) {
+      const sel = stepSelections[st.step_id];
+      if (
+        (st.kind === "point_buy_pool" ||
+          st.kind === "array_assign" ||
+          st.kind === "random_roll_assign") &&
+        st.target_properties
+      ) {
+        const selMap =
+          sel && typeof sel === "object" && !Array.isArray(sel)
+            ? (sel as Record<string, number>)
+            : {};
+        for (let i = 0; i < st.target_properties.length; i += 1) {
+          const pid = st.target_properties[i];
+          const fallbackVal =
+            st.kind === "array_assign" && st.array_values
+              ? (st.array_values[i] ?? st.base_value ?? 10)
+              : (st.base_value ?? 10);
+          out[pid] = typeof selMap[pid] === "number" ? selMap[pid] : fallbackVal;
+        }
+      }
+    }
+    return Object.keys(out).length > 0 ? out : { ...points };
+  })();
 
   async function handleRunConceptMatch() {
     const clean = conceptPrompt.trim();
@@ -286,34 +321,37 @@ export function CharacterBuilderModal({
                 onChange={(e) => setName(e.target.value)}
               />
             </div>
-            <div className="field-group">
-              <label htmlFor={ancestryId}>Ancestry</label>
-              <select
-                id={ancestryId}
-                value={ancestry}
-                onChange={(e) => setAncestry(e.target.value)}
-              >
-                <option value="Human">Human</option>
-                <option value="Elf">Elf</option>
-                <option value="Dwarf">Dwarf</option>
-                <option value="Construct">Construct</option>
-              </select>
-            </div>
-            <div className="field-group">
-              <label htmlFor={archetypeId}>Archetype</label>
-              <select
-                id={archetypeId}
-                value={archetype}
-                onChange={(e) => setArchetype(e.target.value)}
-              >
-                <option value="Crypt Warden">Crypt Warden</option>
-                <option value="Nightblade">Nightblade</option>
-                <option value="Cipher Arcanist">Cipher Arcanist</option>
-              </select>
-            </div>
-            {liveSteps
-              .filter((st) => st.kind === "package_pick" && (st.options?.length ?? 0) > 0)
-              .map((st) => {
+            {liveSteps.length === 0 && (
+              <>
+                <div className="field-group">
+                  <label htmlFor={ancestryId}>Ancestry</label>
+                  <select
+                    id={ancestryId}
+                    value={ancestry}
+                    onChange={(e) => setAncestry(e.target.value)}
+                  >
+                    <option value="Human">Human</option>
+                    <option value="Elf">Elf</option>
+                    <option value="Dwarf">Dwarf</option>
+                    <option value="Construct">Construct</option>
+                  </select>
+                </div>
+                <div className="field-group">
+                  <label htmlFor={archetypeId}>Archetype</label>
+                  <select
+                    id={archetypeId}
+                    value={archetype}
+                    onChange={(e) => setArchetype(e.target.value)}
+                  >
+                    <option value="Crypt Warden">Crypt Warden</option>
+                    <option value="Nightblade">Nightblade</option>
+                    <option value="Cipher Arcanist">Cipher Arcanist</option>
+                  </select>
+                </div>
+              </>
+            )}
+            {liveSteps.map((st) => {
+              if (st.kind === "package_pick" && (st.options?.length ?? 0) > 0) {
                 const selectedOpt =
                   (stepSelections[st.step_id] as { option_id?: string } | undefined)?.option_id ??
                   st.options?.[0]?.option_id ??
@@ -339,7 +377,216 @@ export function CharacterBuilderModal({
                     </select>
                   </div>
                 );
-              })}
+              }
+              if (st.kind === "point_buy_pool" && (st.target_properties?.length ?? 0) > 0) {
+                const baseVal = st.base_value ?? 8;
+                const minVal = st.min_value ?? baseVal;
+                const maxVal = st.max_value ?? 18;
+                const budget = st.budget_points ?? 27;
+                const curMap =
+                  (stepSelections[st.step_id] as Record<string, number> | undefined) ?? {};
+                const spent = st.target_properties!.reduce(
+                  (acc, pid) => acc + Math.max(0, (curMap[pid] ?? baseVal) - baseVal),
+                  0,
+                );
+                return (
+                  <div key={st.step_id} className="vtt-tool-subpanel" role="group" aria-label={st.label}>
+                    <strong>
+                      {st.label} (Remaining: {budget - spent})
+                    </strong>
+                    {st.target_properties!.map((pid) => {
+                      const val = curMap[pid] ?? baseVal;
+                      return (
+                        <div key={pid} className="mud-log-row">
+                          <span>
+                            {pid.toUpperCase()}: {val}
+                          </span>
+                          <div className="vtt-badge-row">
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={() =>
+                                setStepSelections((prev) => ({
+                                  ...prev,
+                                  [st.step_id]: {
+                                    ...curMap,
+                                    [pid]: Math.max(minVal, val - 1),
+                                  },
+                                }))
+                              }
+                            >
+                              - {pid}
+                            </button>
+                            <button
+                              type="button"
+                              className="btn btn-secondary"
+                              onClick={() =>
+                                setStepSelections((prev) => ({
+                                  ...prev,
+                                  [st.step_id]: {
+                                    ...curMap,
+                                    [pid]: Math.min(maxVal, val + 1),
+                                  },
+                                }))
+                              }
+                            >
+                              + {pid}
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
+                  </div>
+                );
+              }
+              if (st.kind === "array_assign" && (st.target_properties?.length ?? 0) > 0) {
+                const arrVals = st.array_values ?? [15, 14, 13, 12, 10, 8];
+                const curMap =
+                  (stepSelections[st.step_id] as Record<string, number> | undefined) ?? {};
+                return (
+                  <div key={st.step_id} className="vtt-tool-subpanel" role="group" aria-label={st.label}>
+                    <strong>{st.label}</strong>
+                    {st.target_properties!.map((pid, idx) => (
+                      <div key={pid} className="field-group">
+                        <label htmlFor={`arr-${st.step_id}-${pid}`}>{pid.toUpperCase()}</label>
+                        <select
+                          id={`arr-${st.step_id}-${pid}`}
+                          value={String(curMap[pid] ?? arrVals[idx] ?? arrVals[0] ?? 10)}
+                          onChange={(e) =>
+                            setStepSelections((prev) => ({
+                              ...prev,
+                              [st.step_id]: {
+                                ...curMap,
+                                [pid]: Number(e.target.value),
+                              },
+                            }))
+                          }
+                        >
+                          {arrVals.map((v, vi) => (
+                            <option key={`${pid}-${vi}-${v}`} value={String(v)}>
+                              {v}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              if (st.kind === "random_roll_assign" && (st.target_properties?.length ?? 0) > 0) {
+                const curMap =
+                  (stepSelections[st.step_id] as Record<string, number> | undefined) ?? {};
+                return (
+                  <div key={st.step_id} className="vtt-tool-subpanel" role="group" aria-label={st.label}>
+                    <div className="vtt-controls-row">
+                      <strong>
+                        {st.label} ({st.dice_formula ?? "3d6"})
+                      </strong>
+                      <button
+                        type="button"
+                        className="btn btn-secondary"
+                        onClick={() => {
+                          const generated: Record<string, number> = {};
+                          st.target_properties!.forEach((pid, i) => {
+                            generated[pid] = 10 + ((i * 3 + name.length) % 7);
+                          });
+                          setStepSelections((prev) => ({
+                            ...prev,
+                            [st.step_id]: generated,
+                          }));
+                        }}
+                      >
+                        Roll Values ({st.step_id})
+                      </button>
+                    </div>
+                    {st.target_properties!.map((pid) => (
+                      <div key={pid} className="field-group">
+                        <label htmlFor={`roll-${st.step_id}-${pid}`}>{pid.toUpperCase()}</label>
+                        <input
+                          id={`roll-${st.step_id}-${pid}`}
+                          type="number"
+                          value={curMap[pid] ?? st.base_value ?? 10}
+                          onChange={(e) =>
+                            setStepSelections((prev) => ({
+                              ...prev,
+                              [st.step_id]: {
+                                ...curMap,
+                                [pid]: Number(e.target.value),
+                              },
+                            }))
+                          }
+                        />
+                      </div>
+                    ))}
+                  </div>
+                );
+              }
+              if (st.kind === "lifepath_chain" && (st.careers?.length ?? 0) > 0) {
+                const curLife =
+                  (stepSelections[st.step_id] as
+                    | { career_id?: string; terms?: number }
+                    | undefined) ?? {};
+                const careerId = curLife.career_id ?? st.careers![0].career_id;
+                const terms = curLife.terms ?? 1;
+                return (
+                  <div key={st.step_id} className="vtt-tool-subpanel" role="group" aria-label={st.label}>
+                    <strong>{st.label}</strong>
+                    <div className="field-group">
+                      <label htmlFor={`lp-career-${st.step_id}`}>Career</label>
+                      <select
+                        id={`lp-career-${st.step_id}`}
+                        value={careerId}
+                        onChange={(e) =>
+                          setStepSelections((prev) => ({
+                            ...prev,
+                            [st.step_id]: { career_id: e.target.value, terms },
+                          }))
+                        }
+                      >
+                        {st.careers!.map((c) => (
+                          <option key={c.career_id} value={c.career_id}>
+                            {c.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field-group">
+                      <label htmlFor={`lp-terms-${st.step_id}`}>Terms</label>
+                      <input
+                        id={`lp-terms-${st.step_id}`}
+                        type="number"
+                        min={1}
+                        max={st.max_terms ?? 6}
+                        value={terms}
+                        onChange={(e) =>
+                          setStepSelections((prev) => ({
+                            ...prev,
+                            [st.step_id]: {
+                              career_id: careerId,
+                              terms: Math.max(1, Number(e.target.value) || 1),
+                            },
+                          }))
+                        }
+                      />
+                    </div>
+                  </div>
+                );
+              }
+              return null;
+            })}
+            <div
+              className="vtt-inspector-card"
+              role="region"
+              aria-label="Live Stat Preview"
+              data-testid="builder-live-stat-preview"
+            >
+              <strong>Live Stat Preview</strong>
+              <p>
+                {Object.entries(livePreviewStats)
+                  .map(([k, v]) => `${k.toUpperCase()}: ${v}`)
+                  .join(" · ")}
+              </p>
+            </div>
             <button
               type="button"
               className="btn btn-primary"
@@ -348,7 +595,7 @@ export function CharacterBuilderModal({
                   name: name.trim() || "Rowan",
                   ancestry,
                   archetype,
-                  statsPatch: points,
+                  statsPatch: livePreviewStats,
                   mode,
                   selections: stepSelections,
                 });
