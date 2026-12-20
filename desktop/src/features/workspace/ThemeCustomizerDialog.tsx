@@ -50,7 +50,7 @@ export function ThemeCustomizerDialog({
   function handleApplyEdits() {
     const next: MeddahThemeDefinition = {
       ...activeTheme,
-      id: "obsidian_grimdark",
+      id: activeTheme.id,
       name: `${activeTheme.name} (Custom)`,
       tokens: {
         ...activeTheme.tokens,
