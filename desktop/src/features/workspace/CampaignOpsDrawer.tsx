@@ -35,6 +35,10 @@ export function CampaignOpsDrawer({
   const campCapId = useId();
   const policySelectId = useId();
   const archivePathId = useId();
+  const priceProviderId = useId();
+  const priceModelId = useId();
+  const priceInputId = useId();
+  const priceOutputId = useId();
 
   const [forkBranchId, setForkBranchId] = useState("what_if_alt");
   const [forkLabel, setForkLabel] = useState("Alternative Timeline");
@@ -43,6 +47,12 @@ export function CampaignOpsDrawer({
   const [overrunPolicy, setOverrunPolicy] = useState<
     "ask_each_time" | "pause_and_fallback" | "warn_and_continue"
   >("warn_and_continue");
+  const [priceProvider, setPriceProvider] = useState("custom");
+  const [priceModel, setPriceModel] = useState("default");
+  const [priceInputUsd, setPriceInputUsd] = useState("0.50");
+  const [priceOutputUsd, setPriceOutputUsd] = useState("1.50");
+  const [backups, setBackups] = useState<Array<{ path: string; name?: string; size_bytes?: number }>>([]);
+  const [diagnosticsJson, setDiagnosticsJson] = useState("");
   const [archivePath, setArchivePath] = useState("");
   const [opsStatus, setOpsStatus] = useState("");
   const [wrapUpRecap, setWrapUpRecap] = useState("");
@@ -78,6 +88,7 @@ export function CampaignOpsDrawer({
   }
 
   const branches = timeline?.branches ?? [];
+  const interrupted = lifecycle?.interrupted_sessions ?? [];
   const reports = lifecycle?.reports ?? [];
   const summary = usage?.summary;
 
@@ -156,7 +167,87 @@ export function CampaignOpsDrawer({
             >
               Verify WAL Recovery
             </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={readOnly}
+              onClick={async () => {
+                const res = await runRpc(
+                  "session.list_backups",
+                  {},
+                  "Loaded rolling session backups",
+                );
+                if (res && Array.isArray(res.backups)) {
+                  setBackups(
+                    res.backups.map((b) => {
+                      if (typeof b === "string") {
+                        return { path: b, name: b.split("/").pop() || b };
+                      }
+                      const obj = b as Record<string, unknown>;
+                      const p = String(obj.backup_path ?? obj.path ?? "");
+                      return {
+                        path: p,
+                        name: typeof obj.name === "string" ? obj.name : p.split("/").pop() || p,
+                        size_bytes: typeof obj.size_bytes === "number" ? obj.size_bytes : undefined,
+                      };
+                    }),
+                  );
+                }
+              }}
+            >
+              Refresh Backups
+            </button>
           </div>
+          {interrupted.length > 0 && (
+            <ul className="drawer-list" aria-label="Interrupted Sessions">
+              {interrupted.map((rec) => (
+                <li key={rec.session_id} className="mud-log-row">
+                  <span>
+                    Interrupted: <strong>{rec.session_id}</strong> ({rec.phase})
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={readOnly}
+                    onClick={() =>
+                      void runRpc(
+                        "session.resume_interrupted",
+                        { session_id: rec.session_id },
+                        `Resumed interrupted session '${rec.session_id}'`,
+                      )
+                    }
+                  >
+                    Resume Interrupted Session
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
+          {backups.length > 0 && (
+            <ul className="drawer-list" aria-label="Rolling Backups">
+              {backups.map((bk) => (
+                <li key={bk.path} className="mud-log-row">
+                  <span>
+                    <strong>{bk.name ?? bk.path}</strong>
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={readOnly}
+                    onClick={() =>
+                      void runRpc(
+                        "session.restore_backup",
+                        { backup_path: bk.path },
+                        `Restored backup '${bk.name ?? bk.path}'`,
+                      )
+                    }
+                  >
+                    Restore Backup
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
           <div className="vtt-controls-row">
             <div className="control-inline">
               <label htmlFor={rewindInputId}>Rewind to Event Seq</label>
@@ -322,6 +413,106 @@ export function CampaignOpsDrawer({
               Save Usage Budget
             </button>
           </div>
+          <div className="vtt-controls-row">
+            <div className="control-inline">
+              <label htmlFor={priceProviderId}>Provider</label>
+              <input
+                id={priceProviderId}
+                type="text"
+                disabled={readOnly}
+                value={priceProvider}
+                onChange={(e) => setPriceProvider(e.target.value)}
+              />
+            </div>
+            <div className="control-inline">
+              <label htmlFor={priceModelId}>Model</label>
+              <input
+                id={priceModelId}
+                type="text"
+                disabled={readOnly}
+                value={priceModel}
+                onChange={(e) => setPriceModel(e.target.value)}
+              />
+            </div>
+            <div className="control-inline">
+              <label htmlFor={priceInputId}>Input USD / 1M</label>
+              <input
+                id={priceInputId}
+                type="number"
+                step="0.01"
+                min={0}
+                disabled={readOnly}
+                value={priceInputUsd}
+                onChange={(e) => setPriceInputUsd(e.target.value)}
+              />
+            </div>
+            <div className="control-inline">
+              <label htmlFor={priceOutputId}>Output USD / 1M</label>
+              <input
+                id={priceOutputId}
+                type="number"
+                step="0.01"
+                min={0}
+                disabled={readOnly}
+                value={priceOutputUsd}
+                onChange={(e) => setPriceOutputUsd(e.target.value)}
+              />
+            </div>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={readOnly}
+              onClick={() =>
+                void runRpc(
+                  "usage.set_price",
+                  {
+                    provider: priceProvider.trim() || "custom",
+                    model: priceModel.trim() || "default",
+                    category: "llm",
+                    input_usd_per_1m_tokens: Number.parseFloat(priceInputUsd) || 0,
+                    output_usd_per_1m_tokens: Number.parseFloat(priceOutputUsd) || 0,
+                  },
+                  `Saved model price (${priceProvider}/${priceModel})`,
+                )
+              }
+            >
+              Save Model Price
+            </button>
+          </div>
+        </div>
+
+        <div className="drawer-section">
+          <h2>Diagnostics Bundle</h2>
+          <div className="vtt-controls-row">
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={readOnly}
+              onClick={async () => {
+                const res = await runRpc(
+                  "system.diagnostics",
+                  {},
+                  "Exported sanitized diagnostics bundle",
+                );
+                if (res) {
+                  setDiagnosticsJson(JSON.stringify(res, null, 2));
+                }
+              }}
+            >
+              Export Sanitized Diagnostics
+            </button>
+          </div>
+          {diagnosticsJson && (
+            <pre
+              className="theme-export-preview"
+              data-testid="diagnostics-bundle-preview"
+              role="region"
+              aria-label="Sanitized Diagnostics Bundle"
+              tabIndex={0}
+            >
+              <code>{diagnosticsJson}</code>
+            </pre>
+          )}
         </div>
 
         <div className="drawer-section">
@@ -385,6 +576,37 @@ export function CampaignOpsDrawer({
               }
             >
               Export .rpgrules
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={readOnly || !archivePath.trim()}
+              onClick={() =>
+                void runRpc(
+                  "package.stage_import_ruleset",
+                  {
+                    archive_path: archivePath.trim(),
+                    target_ruleset_id: rulesetId || undefined,
+                  },
+                  "Staged .rpgrules archive into Diff Workbench",
+                )
+              }
+            >
+              Stage .rpgrules into Diff Workbench
+            </button>
+            <button
+              type="button"
+              className="btn btn-secondary"
+              disabled={readOnly || !archivePath.trim()}
+              onClick={() =>
+                void runRpc(
+                  "package.import_world",
+                  { archive_path: archivePath.trim() },
+                  "Imported .rpgworld package",
+                )
+              }
+            >
+              Import .rpgworld
             </button>
           </div>
         </div>

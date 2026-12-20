@@ -30,6 +30,7 @@ export function LibraryAndServerHub() {
   const [remoteToken, setRemoteToken] = useState("");
   const [inviteCode, setInviteCode] = useState(session.prefillInviteCode || "");
   const [guestName, setGuestName] = useState("Guest Player");
+  const [rememberDevice, setRememberDevice] = useState(true);
 
   // Campaigns & Sessions state
   const [newCampaignId, setNewCampaignId] = useState("");
@@ -74,6 +75,7 @@ export function LibraryAndServerHub() {
   const remoteTokenId = useId();
   const inviteCodeId = useId();
   const guestNameId = useId();
+  const rememberDeviceId = useId();
 
   const campIdInputId = useId();
   const campNameInputId = useId();
@@ -384,19 +386,56 @@ export function LibraryAndServerHub() {
                         />
                       </div>
                     </div>
+                    <div className="field-check">
+                      <input
+                        id={rememberDeviceId}
+                        type="checkbox"
+                        checked={rememberDevice}
+                        onChange={(e) => setRememberDevice(e.target.checked)}
+                      />
+                      <label htmlFor={rememberDeviceId}>
+                        Remember this device for fast reconnect
+                      </label>
+                    </div>
                     <div className="hub-actions-row">
                       <button
                         type="button"
                         className="btn btn-secondary"
                         onClick={() =>
                           void session
-                            .joinViaInvite(remoteUrl, inviteCode, guestName)
+                            .joinViaInvite(remoteUrl, inviteCode, guestName, { rememberDevice })
                             .then(() => notify("Submitted lobby invite handshake."))
                             .catch((err) => notify(String(err)))
                         }
                       >
                         Join via Invite Code
                       </button>
+                      {session.savedGuestSession && (
+                        <>
+                          <button
+                            type="button"
+                            className="btn btn-primary"
+                            onClick={() =>
+                              void session
+                                .reconnectSavedGuest()
+                                .then(() => notify("Reconnected saved guest device."))
+                                .catch((err) => notify(String(err)))
+                            }
+                          >
+                            Reconnect Saved Guest Device
+                          </button>
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            onClick={() => {
+                              session.clearSavedGuest();
+                              notify("Forgot saved guest device.");
+                            }}
+                          >
+                            Forget Device
+                          </button>
+                        </>
+                      )}
                     </div>
                     {session.connectionState === "waiting_room" && (
                       <p role="status">

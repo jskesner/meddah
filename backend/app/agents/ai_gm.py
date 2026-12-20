@@ -212,12 +212,18 @@ class AiGmOrchestrator:
         chronology: ChronologySnapshot | None = None,
         target_id: str | None = None,
         session_id: str | None = None,
+        safety_directive: str = "",
     ) -> AiGmTurnResult:
         """Run one bounded AI GM turn with ADR-0057 validation, retry & deterministic fallback."""
         if actor_id not in state.entities:
             raise KeyError(f"Unknown actor entity '{actor_id}'")
 
         micro = assemble_micro_prompt(context_sections, self._budget_cfg)
+        prompt_with_safety = (
+            f"[SAFETY DIRECTIVES]\n{safety_directive.strip()}\n\n{micro.prompt_text}"
+            if safety_directive.strip()
+            else micro.prompt_text
+        )
         schema = AiGmProposalEnvelope.model_json_schema()
         rejected: list[str] = []
         retries_used = 0
@@ -232,7 +238,7 @@ class AiGmOrchestrator:
                 {
                     "actor_id": actor_id,
                     "player_input": f"{player_input}{retry_note}",
-                    "micro_prompt": micro.prompt_text,
+                    "micro_prompt": prompt_with_safety,
                 },
                 model_family=self._fallback.router.config.model.split(":", 1)[0],
             )

@@ -702,6 +702,8 @@ class HeadlessLibraryStore:
         seat_role: SeatRole = "gm",
         channel: str | None = None,
         language: str | None = None,
+        expected_event_seq: int | None = None,
+        now_ms: int | None = None,
     ) -> dict[str, object]:
         """Execute a MUD command through the unified SessionRuntime & persist WAL state."""
         rt = self.ensure_active_runtime()
@@ -711,6 +713,8 @@ class HeadlessLibraryStore:
             seat_role=seat_role,
             channel=channel,
             language=language,
+            expected_event_seq=expected_event_seq,
+            now_ms=now_ms,
         )
         self._persist_active_engine()
         return res.model_dump(mode="json")
@@ -722,9 +726,48 @@ class HeadlessLibraryStore:
         self._active_engine = self._load_engine_from_disk(campaign_id)
         rt = self._rebuild_active_runtime()
         if rt is not None:
+            if rt.engine.event_log:
+                rt.event_store.create_rolling_backup(self.backups_dir, reason="session_start")
             rt.begin_lifecycle_session()
         self._persist_active_engine()
         return self.session_status()
+
+    def list_rolling_backups(self) -> list[dict[str, object]]:
+        """List rolling zip backups in backups_dir sorted newest-first."""
+        if not self.backups_dir.is_dir():
+            return []
+        zips = sorted(
+            self.backups_dir.glob("*.zip"),
+            key=lambda p: (p.stat().st_mtime, p.name),
+            reverse=True,
+        )
+        return [
+            {
+                "filename": p.name,
+                "path": str(p),
+                "size_bytes": p.stat().st_size,
+            }
+            for p in zips
+        ]
+
+    def restore_session_backup(self, backup_path: Path) -> dict[str, object]:
+        """Restore a rolling zip backup into the active campaign & verify WAL replay."""
+        rt = self.ensure_active_runtime()
+        report = CampaignEventStore.restore_from_backup(
+            Path(backup_path),
+            rt.campaign_dir,
+            rt.engine.ruleset,
+        )
+        rt.engine.state = rt.event_store.load_state(rt.engine.ruleset)
+        rt.engine.event_log = list(rt.event_store.list_events())
+        rt._synced_event_count = len(rt.engine.event_log)
+        rt.recovery_report = report
+        rt._sync_room_maps_with_engine()
+        self._persist_active_engine()
+        return {
+            "recovery_report": report.model_dump(mode="json"),
+            "event_seq": rt.engine.state.event_seq,
+        }
 
     def switch_session(self, campaign_id: str) -> SessionStatusSnapshot:
         """Checkpoint the current active campaign and hot-swap cleanly to another campaign."""
@@ -1116,11 +1159,15 @@ class HeadlessLibraryStore:
     def process_lobby_handshake(self, params: Mapping[str, object]) -> dict[str, object]:
         """Run Phase 5A version/hash handshake & waiting-room admission flow."""
         self._lobby_seq += 1
+        remember_req = bool(params.get("remember_device", False))
+        incoming_dev_tok = str(params["device_token"]) if params.get("device_token") else None
+        if remember_req and not incoming_dev_tok:
+            incoming_dev_tok = f"mdh_dev_{secrets.token_urlsafe(18)}"
         req = HandshakeRequest(
             protocol_version=str(params.get("protocol_version", "1.0")),
             client_kind="web" if params.get("client_kind") != "desktop" else "desktop",
             invite_code=str(params["invite_code"]) if params.get("invite_code") else None,
-            device_token=str(params["device_token"]) if params.get("device_token") else None,
+            device_token=incoming_dev_tok,
             seat_id=str(params["seat_id"]) if params.get("seat_id") else None,
             display_name=str(params.get("display_name", "Guest")),
             ruleset_hash=str(params["ruleset_hash"]) if params.get("ruleset_hash") else None,
@@ -1145,20 +1192,33 @@ class HeadlessLibraryStore:
             current_event_seq=seq,
             now_epoch_seconds=self._lobby_seq,
         )
-        out: dict[str, object] = {"handshake": resp.model_dump(mode="json")}
+        out: dict[str, object] = {
+            "handshake": resp.model_dump(mode="json"),
+            "ruleset_hash": r_hash,
+            "ruleset_download_url": "/api/v1/ruleset/active.rpgrules",
+        }
         if resp.accepted and resp.status == "connected" and resp.seat_id is not None:
             tok = f"mdh_seat_{secrets.token_urlsafe(18)}"
             self._lobby_seat_tokens[_hash_token(tok)] = resp.seat_id
+            seat_rec = self.lobby.seats[resp.seat_id]
+            if remember_req and incoming_dev_tok:
+                seat_rec = seat_rec.model_copy(
+                    update={"remembered_device": True, "device_token": incoming_dev_tok}
+                )
+                seat_rec = self.lobby.register_seat(seat_rec)
             if (
                 resp.seat_role == "player"
                 and self._active_runtime is not None
-                and not self.lobby.seats[resp.seat_id].controlled_entity_ids
+                and not seat_rec.controlled_entity_ids
             ):
                 self._active_runtime.bind_seat_entity(
                     resp.seat_id,
                     entity_name=req.display_name,
                 )
+                seat_rec = self.lobby.seats[resp.seat_id]
             out["seat_token"] = tok
+            if seat_rec.device_token:
+                out["device_token"] = seat_rec.device_token
         return out
 
     def approve_waiting_request(self, params: Mapping[str, object]) -> dict[str, object]:
@@ -1171,12 +1231,17 @@ class HeadlessLibraryStore:
         ents = (
             tuple(str(x) for x in raw_ents) if isinstance(raw_ents, (list, tuple)) else ("pc_lead",)
         )
+        remember_req = bool(params.get("remember_device", False))
         seat = self.lobby.approve_waiting_request(
             "seat_host",
             req_id,
             controlled_entity_ids=ents,
-            remember_device=bool(params.get("remember_device", False)),
+            remember_device=remember_req,
         )
+        if remember_req and not seat.device_token:
+            dev_tok = f"mdh_dev_{secrets.token_urlsafe(18)}"
+            seat = seat.model_copy(update={"remembered_device": True, "device_token": dev_tok})
+            seat = self.lobby.register_seat(seat)
         if (
             not explicit_entities
             and seat.seat_role == "player"
@@ -1189,7 +1254,10 @@ class HeadlessLibraryStore:
             seat = self.lobby.seats[seat.seat_id]
         tok = f"mdh_seat_{secrets.token_urlsafe(18)}"
         self._lobby_seat_tokens[_hash_token(tok)] = seat.seat_id
-        return {"seat": seat.model_dump(mode="json"), "seat_token": tok}
+        out: dict[str, object] = {"seat": seat.model_dump(mode="json"), "seat_token": tok}
+        if seat.device_token:
+            out["device_token"] = seat.device_token
+        return out
 
     def reject_waiting_request(self, request_id: str, reason: str = "") -> dict[str, object]:
         """Reject a pending guest in the waiting room."""

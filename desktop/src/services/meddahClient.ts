@@ -1,10 +1,17 @@
 import type { BootstrapResponse, HealthResponse, MudTurnResult } from "./types.ts";
 
+export interface MudSocketHandshakeInfo {
+  protocol_version?: string;
+  ruleset_hash?: string | null;
+}
+
 export interface MudSocketHandlers {
   onOpen?: () => void;
   onTurn: (turn: MudTurnResult) => void;
   onSnapshotUpdated?: (msg: Record<string, unknown>) => void;
   onSafetyAlert?: (msg: Record<string, unknown>) => void;
+  onHandshakeAck?: (msg: Record<string, unknown>) => void;
+  onHandoutPopup?: (handout: Record<string, unknown>) => void;
   onError?: (message: string) => void;
   onClose?: () => void;
 }
@@ -69,6 +76,18 @@ export class MeddahApiClient {
     return parsed.result as T;
   }
 
+  async downloadActiveRulesetArchive(): Promise<Blob> {
+    const headers: Record<string, string> = {};
+    if (this.token) {
+      headers.Authorization = `Bearer ${this.token}`;
+    }
+    const resp = await fetch(`${this.baseUrl}/api/v1/ruleset/active.rpgrules`, { headers });
+    if (!resp.ok) {
+      throw new Error(`Ruleset archive download failed (HTTP ${resp.status})`);
+    }
+    return resp.blob();
+  }
+
   buildWsUrl(): string {
     let origin = this.baseUrl;
     if (!origin && typeof window !== "undefined") {
@@ -79,17 +98,34 @@ export class MeddahApiClient {
     return `${wsOrigin}/ws/mud${qs}`;
   }
 
-  openMudSocket(handlers: MudSocketHandlers): WebSocket | null {
+  openMudSocket(
+    handlers: MudSocketHandlers,
+    handshakeInfo?: MudSocketHandshakeInfo,
+  ): WebSocket | null {
     if (typeof WebSocket === "undefined") {
       return null;
     }
     const ws = new WebSocket(this.buildWsUrl());
-    ws.onopen = () => handlers.onOpen?.();
+    ws.onopen = () => {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: "handshake",
+            protocol_version: handshakeInfo?.protocol_version ?? "1.0",
+            ruleset_hash: handshakeInfo?.ruleset_hash ?? null,
+          }),
+        );
+      } catch {
+        // ignore send errors on immediate close
+      }
+      handlers.onOpen?.();
+    };
     ws.onmessage = (evt) => {
       try {
         const msg = JSON.parse(String(evt.data)) as {
           type?: string;
           result?: MudTurnResult;
+          handout?: Record<string, unknown>;
           error?: string;
         };
         if (msg.type === "mud_turn" && msg.result) {
@@ -98,6 +134,14 @@ export class MeddahApiClient {
           handlers.onSnapshotUpdated?.(msg as Record<string, unknown>);
         } else if (msg.type === "xcard_paused") {
           handlers.onSafetyAlert?.(msg as Record<string, unknown>);
+        } else if (msg.type === "handshake_ack") {
+          handlers.onHandshakeAck?.(msg as Record<string, unknown>);
+        } else if (msg.type === "handout_popup") {
+          const payload =
+            msg.handout && typeof msg.handout === "object"
+              ? msg.handout
+              : (msg as Record<string, unknown>);
+          handlers.onHandoutPopup?.(payload);
         } else if (msg.type === "error" && msg.error) {
           handlers.onError?.(msg.error);
         }

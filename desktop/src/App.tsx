@@ -171,6 +171,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const isGmRole =
     session.seatRole === "host" || session.seatRole === "gm" || session.seatRole === "co_gm";
   const isConnectedNonGm = session.connectionState === "connected" && !isGmRole;
+  const canUseCampaignOps =
+    session.connectionState !== "connected" || isGmRole || session.seatRole === "host_player";
+  const isSpoilerShielded = session.snapshot?.filtered_seat_view?.spoiler_shielded ?? true;
   const activeTheme = customTheme ?? BUILTIN_THEMES[themeId];
 
   useEffect(() => {
@@ -669,9 +672,28 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
           <button type="button" className="btn btn-secondary" onClick={() => setModulesOpen(true)}>
             Modules
           </button>
-          {!isConnectedNonGm && (
+          {canUseCampaignOps && (
             <button type="button" className="btn btn-secondary" onClick={() => setOpsOpen(true)}>
               Campaign Ops
+            </button>
+          )}
+          {session.connectionState === "connected" && session.seatRole === "host_player" && (
+            <button
+              type="button"
+              className="btn btn-secondary"
+              aria-pressed={!isSpoilerShielded}
+              onClick={() => {
+                const nextPeek = isSpoilerShielded;
+                const sid = session.snapshot?.filtered_seat_view?.seat_id ?? "seat_host";
+                void session
+                  .callRpc("lobby.update_seat", {
+                    seat_id: sid,
+                    spoiler_peek_enabled: nextPeek,
+                  })
+                  .then(() => session.refreshSnapshot());
+              }}
+            >
+              {isSpoilerShielded ? "Spoiler Peek: Shielded" : "Spoiler Peek: Peeking"}
             </button>
           )}
           <button type="button" className="btn btn-secondary" onClick={() => setSafetyOpen(true)}>
@@ -1005,14 +1027,39 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
         usage={session.snapshot?.usage}
         readOnly={
           session.connectionState === "connected" &&
-          (!session.isAdmin || session.snapshot?.studios?.gm_access === false)
+          !(session.isAdmin || isGmRole || session.seatRole === "host_player")
         }
         onCallRpc={
-          session.connectionState === "connected" && session.isAdmin ? session.callRpc : undefined
+          session.connectionState === "connected" &&
+          (session.isAdmin || isGmRole || session.seatRole === "host_player")
+            ? session.callRpc
+            : undefined
         }
         onRefreshSnapshot={session.refreshSnapshot}
         onClose={() => setOpsOpen(false)}
       />
+      {session.activePopupHandout && (
+        <dialog open aria-label="Handout Reveal" className="a11y-dialog">
+          <div className="a11y-dialog-body">
+            <header className="a11y-dialog-header">
+              <h1>{session.activePopupHandout.title}</h1>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => session.dismissPopupHandout()}
+              >
+                Dismiss
+              </button>
+            </header>
+            <p>{session.activePopupHandout.markdown_body ?? session.activePopupHandout.body ?? ""}</p>
+            {session.activePopupHandout.media_sha256 && (
+              <p className="vtt-muted-note">
+                Includes attached media ({session.activePopupHandout.media_mime || "binary"}).
+              </p>
+            )}
+          </div>
+        </dialog>
+      )}
       <KeybindingsDialog
         open={keybindingsOpen}
         bindings={keybindings}

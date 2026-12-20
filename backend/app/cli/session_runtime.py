@@ -429,6 +429,7 @@ class SessionRuntime:
         self.seat_language_profiles: dict[str, ListenerLanguageProfile] = {}
         self._log_language_meta: dict[str, dict[str, object]] = {}
         self._pending_custom_confirmations: dict[str, tuple[str, str | None]] = {}
+        self._pending_reaction_opened_ms: dict[str, int] = {}
         self.last_turn_ws_meta: dict[str, object] | None = None
         self.mediums: dict[str, CommunicationMediumBlock] = self._build_default_mediums()
         self.pending_character_imports: dict[str, dict[str, object]] = {}
@@ -1318,8 +1319,35 @@ class SessionRuntime:
         seat_role: SeatRole = "gm",
         channel: str | None = None,
         language: str | None = None,
+        expected_event_seq: int | None = None,
+        now_ms: int | None = None,
     ) -> MudTurnResult:
         """Execute a MUD turn scoped to the seat's controlled entity with aliases & comms."""
+        if expected_event_seq is not None and expected_event_seq < self.engine.state.event_seq:
+            cur_rm = self.engine.entity_rooms.get(
+                self.engine.active_entity_id, self.engine.adventure.start_room_id
+            )
+            return self.engine._make_turn_result(
+                raw=raw_command.strip(),
+                category="meta",
+                lines=(
+                    f"Rejected stale command (expected seq {expected_event_seq}, "
+                    f"current {self.engine.state.event_seq}).",
+                ),
+                error=(f"stale_event_seq:{expected_event_seq}<{self.engine.state.event_seq}"),
+            ).model_copy(update={"current_room_id": cur_rm})
+        if now_ms is not None:
+            cur_rm = self.engine.entity_rooms.get(
+                self.engine.active_entity_id, self.engine.adventure.start_room_id
+            )
+            if cur_rm in self.split_party_engine.rooms:
+                self.split_party_engine.check_reaction_timeout(cur_rm, now_ms)
+            pending = self.engine.state.pending_reaction
+            if pending is not None:
+                opened = self._pending_reaction_opened_ms.setdefault(pending.window_id, now_ms)
+                if now_ms - opened >= pending.timeout_seconds * 1000:
+                    self._pending_reaction_opened_ms.pop(pending.window_id, None)
+                    self.engine.resolve_reaction("react decline", "decline", seat_id=seat_id)
         prev_active = self.engine.active_entity_id
         actor_eid = resolve_seat_actor_entity_id(self, seat_id, seat_role)
         swap_active = (
@@ -2838,13 +2866,21 @@ class SessionRuntime:
             },
             "director": phase4_sections["director"],
             "dialogue": phase4_sections["dialogue"],
-            "timeline": self.list_timeline_state() if is_gm_view else {"active_branch_id": "main"},
+            "timeline": (
+                self.list_timeline_state()
+                if (is_gm_view or seat.seat_role == "host_player")
+                else {"active_branch_id": "main"}
+            ),
             "lifecycle": (
                 self.list_session_reports()
-                if is_gm_view
+                if (is_gm_view or seat.seat_role == "host_player")
                 else {"sessions": [], "interrupted_sessions": [], "reports": []}
             ),
-            "usage": self.get_usage_summary() if is_gm_view else {"summary": None},
+            "usage": (
+                self.get_usage_summary()
+                if (is_gm_view or seat.seat_role == "host_player")
+                else {"summary": None}
+            ),
             "filtered_seat_view": (
                 spectator_delayed_view.model_dump(mode="json")
                 if spectator_delayed_view is not None
@@ -3890,25 +3926,111 @@ class SessionRuntime:
                 vis_raw = "all_party"
             elif vis_raw in {"gm", "gm_only"}:
                 vis_raw = "gm_only"
+            media_sha = ""
+            media_mime = str(params.get("media_mime") or "")
+            raw_b64 = params.get("media_base64")
+            if isinstance(raw_b64, str) and raw_b64.strip():
+                raw_bytes = base64.b64decode(raw_b64.strip())
+                media_sha = self.event_store.store_media_bytes(raw_bytes)
+            raw_allowed = params.get("allowed_seat_ids", ())
+            allowed_seats = (
+                tuple(str(s) for s in raw_allowed)
+                if isinstance(raw_allowed, Sequence) and not isinstance(raw_allowed, (str, bytes))
+                else ()
+            )
             blk = self.handout_store.upsert_handout(
                 HandoutBlock(
                     handout_id=hid,
                     title=str(params.get("title", hid)),
                     kind=cast(HandoutKind, str(params.get("kind", "document"))),
                     markdown_body=str(body_val),
+                    media_sha256=media_sha,
+                    media_mime=media_mime,
                     language_id=str(lang_raw) if lang_raw else None,
                     visibility_mode=cast(HandoutVisibilityMode, vis_raw),
+                    allowed_seat_ids=allowed_seats,
+                    attached_room_id=(
+                        str(params["attached_room_id"]) if params.get("attached_room_id") else None
+                    ),
+                    attached_entity_id=(
+                        str(params["attached_entity_id"])
+                        if params.get("attached_entity_id")
+                        else None
+                    ),
+                    attached_quest_id=(
+                        str(params["attached_quest_id"])
+                        if params.get("attached_quest_id")
+                        else None
+                    ),
                 )
             )
-            return {"handout": blk.model_dump(mode="json")}
+            return {
+                "handout": blk.model_dump(mode="json"),
+                "pop_up": bool(params.get("pop_up", False)),
+            }
 
         if action == "reveal_handout":
-            self.handout_store.set_visibility(
+            updated_ho, _ev = self.handout_store.set_visibility(
                 str(params["handout_id"]),
                 "all_party",
+                pop_up=bool(params.get("pop_up", False)),
                 actor_seat_id=seat_id,
             )
-            return {"revealed": True}
+            return {"revealed": True, "handout": updated_ho.model_dump(mode="json")}
+
+        if action in {"show_handout", "whisper_handout"}:
+            if not is_gm_view:
+                raise PermissionError(f"Handout action '{action}' requires Host/GM permission.")
+            hid = str(params["handout_id"])
+            raw_allowed = params.get("allowed_seat_ids") or (
+                [str(params["seat_id"])] if params.get("seat_id") else []
+            )
+            allowed_seats = (
+                tuple(str(s) for s in raw_allowed)
+                if isinstance(raw_allowed, Sequence) and not isinstance(raw_allowed, (str, bytes))
+                else ()
+            )
+            vis_mode: HandoutVisibilityMode = (
+                "selected_seats" if action == "whisper_handout" else "all_party"
+            )
+            pop_up = bool(params.get("pop_up", True))
+            updated_ho, vis_ev = self.handout_store.set_visibility(
+                hid,
+                vis_mode,
+                allowed_seat_ids=allowed_seats,
+                pop_up=pop_up,
+                actor_seat_id=seat_id,
+            )
+            return {
+                "handout": updated_ho.model_dump(mode="json"),
+                "event": vis_ev.model_dump(mode="json"),
+                "pop_up": pop_up,
+                "visibility_mode": vis_mode,
+                "allowed_seat_ids": list(allowed_seats),
+            }
+
+        if action == "get_handout_media":
+            hid = str(params["handout_id"])
+            visible_ho = next(
+                (
+                    h
+                    for h in self.handout_store.list_handouts_for_seat(
+                        seat_id=seat_id, is_gm=is_gm_view
+                    )
+                    if h.handout_id == hid
+                ),
+                None,
+            )
+            if visible_ho is None:
+                raise PermissionError(f"Handout '{hid}' is not visible to seat '{seat_id}'.")
+            if not visible_ho.media_sha256:
+                return {"handout_id": hid, "media_mime": "", "media_base64": ""}
+            raw_bytes = self.event_store.read_media_bytes(visible_ho.media_sha256)
+            return {
+                "handout_id": hid,
+                "media_mime": visible_ho.media_mime,
+                "media_base64": base64.b64encode(raw_bytes).decode("ascii"),
+            }
 
         if action == "add_journal":
             tier_map: dict[str, JournalTier] = {
@@ -4016,7 +4138,12 @@ class SessionRuntime:
         read_only_actions = {"query_deeds", "session_recap"}
         if seat_role == "spectator" and action not in read_only_actions:
             raise PermissionError("Spectator seats are read-only.")
-        gm_only_actions = {"fate_oracle", "meaning_table", "run_linter", "tick_ambient"}
+        oracle_actions = {"fate_oracle", "meaning_table"}
+        gm_only_actions = {"run_linter", "tick_ambient"}
+        if action in oracle_actions and seat_role not in {"host", "gm", "co_gm", "host_player"}:
+            raise PermissionError(
+                f"Director action '{action}' requires Host/GM/Co-GM/Host-Player permission."
+            )
         if action in gm_only_actions and seat_role not in {"host", "gm", "co_gm"}:
             raise PermissionError(f"Director action '{action}' requires Host/GM/Co-GM permission.")
         if action == "fate_oracle":

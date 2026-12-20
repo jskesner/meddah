@@ -71,10 +71,27 @@ export function HandoutsDrawer({
   const titleId = useId();
   const noteTitleId = useId();
   const noteBodyId = useId();
+  const hoTitleId = useId();
+  const hoBodyId = useId();
+  const hoRoomId = useId();
+  const hoEntityId = useId();
+  const hoQuestId = useId();
+  const hoMediaFileId = useId();
+  const whisperSeatId = useId();
   const { announce } = useAccessibility();
 
   const [tab, setTab] = useState<HandoutDrawerTab>("handouts");
   const [fluentCipher, setFluentCipher] = useState(false);
+  const [handoutStatus, setHandoutStatus] = useState("");
+  const [newHoTitle, setNewHoTitle] = useState("");
+  const [newHoBody, setNewHoBody] = useState("");
+  const [attachRoomId, setAttachRoomId] = useState("");
+  const [attachEntityId, setAttachEntityId] = useState("");
+  const [attachQuestId, setAttachQuestId] = useState("");
+  const [newMediaBase64, setNewMediaBase64] = useState("");
+  const [newMediaMime, setNewMediaMime] = useState("");
+  const [whisperTargetSeat, setWhisperTargetSeat] = useState("seat_player_1");
+  const [mediaPreviews, setMediaPreviews] = useState<Record<string, { mime: string; dataUrl: string }>>({});
   const [journalTier, setJournalTier] = useState<JournalTier>("party");
   const [journals, setJournals] = useState<JournalEntryItem[]>([
     {
@@ -191,6 +208,11 @@ export function HandoutsDrawer({
 
         {tab === "handouts" && (
           <div className="drawer-section">
+            {handoutStatus && (
+              <p role="status" data-testid="handout-status">
+                {handoutStatus}
+              </p>
+            )}
             <div className="field-check">
               <input
                 id="handout-fluency-toggle"
@@ -202,6 +224,133 @@ export function HandoutsDrawer({
                 Character Fluent in High Ashfall Cipher
               </label>
             </div>
+            {seatRole === "gm" && (
+              <form
+                className="a11y-field-grid panel"
+                aria-label="Create Handout"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  if (!newHoTitle.trim()) return;
+                  const payload: Record<string, unknown> = {
+                    handout_id: `ho_${Date.now()}`,
+                    title: newHoTitle.trim(),
+                    markdown_body: newHoBody.trim(),
+                    visibility_mode: "gm_only",
+                  };
+                  if (attachRoomId.trim()) payload.attached_room_id = attachRoomId.trim();
+                  if (attachEntityId.trim()) payload.attached_entity_id = attachEntityId.trim();
+                  if (attachQuestId.trim()) payload.attached_quest_id = attachQuestId.trim();
+                  if (newMediaBase64 && newMediaMime) {
+                    payload.media_base64 = newMediaBase64;
+                    payload.media_mime = newMediaMime;
+                  }
+                  if (onHandoutAction) {
+                    void onHandoutAction("create_handout", payload)
+                      .then(() => {
+                        setHandoutStatus(`Created handout '${newHoTitle.trim()}'.`);
+                        announce(`Created handout ${newHoTitle.trim()}`);
+                      })
+                      .catch((err) => setHandoutStatus(err instanceof Error ? err.message : String(err)));
+                  } else {
+                    setHandoutStatus(`Created handout '${newHoTitle.trim()}' (offline preview).`);
+                  }
+                  setNewHoTitle("");
+                  setNewHoBody("");
+                  setAttachRoomId("");
+                  setAttachEntityId("");
+                  setAttachQuestId("");
+                  setNewMediaBase64("");
+                  setNewMediaMime("");
+                }}
+              >
+                <div className="field-group">
+                  <label htmlFor={hoTitleId}>Handout Title</label>
+                  <input
+                    id={hoTitleId}
+                    type="text"
+                    value={newHoTitle}
+                    onChange={(e) => setNewHoTitle(e.target.value)}
+                    placeholder="Bloodstained Ledger"
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor={hoBodyId}>Handout Body (Markdown)</label>
+                  <input
+                    id={hoBodyId}
+                    type="text"
+                    value={newHoBody}
+                    onChange={(e) => setNewHoBody(e.target.value)}
+                    placeholder="Text or cipher clues..."
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor={hoRoomId}>Attach Room ID</label>
+                  <input
+                    id={hoRoomId}
+                    type="text"
+                    value={attachRoomId}
+                    onChange={(e) => setAttachRoomId(e.target.value)}
+                    placeholder="room_vault"
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor={hoEntityId}>Attach Entity ID</label>
+                  <input
+                    id={hoEntityId}
+                    type="text"
+                    value={attachEntityId}
+                    onChange={(e) => setAttachEntityId(e.target.value)}
+                    placeholder="npc_archivist"
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor={hoQuestId}>Attach Quest ID</label>
+                  <input
+                    id={hoQuestId}
+                    type="text"
+                    value={attachQuestId}
+                    onChange={(e) => setAttachQuestId(e.target.value)}
+                    placeholder="quest_litany"
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor={hoMediaFileId}>Optional Image/Audio Attachment</label>
+                  <input
+                    id={hoMediaFileId}
+                    type="file"
+                    accept="image/*,audio/*"
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (!file) {
+                        setNewMediaBase64("");
+                        setNewMediaMime("");
+                        return;
+                      }
+                      setNewMediaMime(file.type || "application/octet-stream");
+                      const reader = new FileReader();
+                      reader.onload = () => {
+                        const result = typeof reader.result === "string" ? reader.result : "";
+                        const commaIdx = result.indexOf(",");
+                        setNewMediaBase64(commaIdx >= 0 ? result.slice(commaIdx + 1) : result);
+                      };
+                      reader.readAsDataURL(file);
+                    }}
+                  />
+                </div>
+                <div className="field-group">
+                  <label htmlFor={whisperSeatId}>Whisper Target Seat ID</label>
+                  <input
+                    id={whisperSeatId}
+                    type="text"
+                    value={whisperTargetSeat}
+                    onChange={(e) => setWhisperTargetSeat(e.target.value)}
+                  />
+                </div>
+                <button type="submit" className="btn btn-primary" disabled={!newHoTitle.trim()}>
+                  Create Handout
+                </button>
+              </form>
+            )}
             <ul className="drawer-list" aria-label="Shared Handouts">
               {(liveHandouts && liveHandouts.handouts.length > 0
                 ? liveHandouts.handouts.map((h) => ({
@@ -210,18 +359,124 @@ export function HandoutsDrawer({
                     language: h.language_id || h.language || "Common",
                     cipherText: h.markdown_body ?? h.body ?? "",
                     decodedText: h.markdown_body ?? h.body ?? "",
+                    mediaSha256: h.media_sha256 ?? "",
+                    mediaMime: h.media_mime ?? "",
+                    attachedRoomId: h.attached_room_id ?? "",
+                    attachedEntityId: h.attached_entity_id ?? "",
+                    attachedQuestId: h.attached_quest_id ?? "",
                   }))
-                : SAMPLE_HANDOUTS
-              ).map((item) => (
-                <li key={item.id} className="panel">
-                  <strong>{item.title}</strong> ({item.language})
-                  <p>
-                    {item.language !== "Common" && !fluentCipher
-                      ? item.cipherText
-                      : item.decodedText}
-                  </p>
-                </li>
-              ))}
+                : SAMPLE_HANDOUTS.map((s) => ({
+                    ...s,
+                    mediaSha256: "",
+                    mediaMime: "",
+                    attachedRoomId: "",
+                    attachedEntityId: "",
+                    attachedQuestId: "",
+                  }))
+              ).map((item) => {
+                const preview = mediaPreviews[item.id];
+                const attachments = [
+                  item.attachedRoomId ? `Room: ${item.attachedRoomId}` : "",
+                  item.attachedEntityId ? `Entity: ${item.attachedEntityId}` : "",
+                  item.attachedQuestId ? `Quest: ${item.attachedQuestId}` : "",
+                ].filter(Boolean);
+                return (
+                  <li key={item.id} className="panel">
+                    <strong>{item.title}</strong> ({item.language})
+                    <p>
+                      {item.language !== "Common" && !fluentCipher
+                        ? item.cipherText
+                        : item.decodedText}
+                    </p>
+                    {attachments.length > 0 && (
+                      <p className="vtt-muted-note">Attached: {attachments.join(" · ")}</p>
+                    )}
+                    {item.mediaSha256 && (
+                      <div className="vtt-controls-row">
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={async () => {
+                            if (!onHandoutAction) return;
+                            try {
+                              const res = (await onHandoutAction("get_handout_media", {
+                                handout_id: item.id,
+                              })) as { media_mime?: string; media_base64?: string };
+                              if (res.media_base64 && res.media_mime) {
+                                setMediaPreviews((prev) => ({
+                                  ...prev,
+                                  [item.id]: {
+                                    mime: res.media_mime!,
+                                    dataUrl: `data:${res.media_mime!};base64,${res.media_base64!}`,
+                                  },
+                                }));
+                              }
+                            } catch (err) {
+                              setHandoutStatus(err instanceof Error ? err.message : String(err));
+                            }
+                          }}
+                        >
+                          Load Media Preview
+                        </button>
+                      </div>
+                    )}
+                    {preview && preview.mime.startsWith("image/") && (
+                      <img src={preview.dataUrl} alt={item.title} style={{ maxWidth: "100%" }} />
+                    )}
+                    {preview && preview.mime.startsWith("audio/") && (
+                      <audio controls src={preview.dataUrl} aria-label={`${item.title} audio`} />
+                    )}
+                    {seatRole === "gm" && (
+                      <div className="vtt-controls-row">
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => {
+                            if (onHandoutAction) {
+                              void onHandoutAction("show_handout", {
+                                handout_id: item.id,
+                                pop_up: true,
+                              })
+                                .then(() => setHandoutStatus(`Shown '${item.title}' to party.`))
+                                .catch((err) =>
+                                  setHandoutStatus(err instanceof Error ? err.message : String(err)),
+                                );
+                            } else {
+                              setHandoutStatus(`Shown '${item.title}' to party (offline preview).`);
+                            }
+                          }}
+                        >
+                          Show to Party (Pop-Up)
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => {
+                            const target = whisperTargetSeat.trim() || "seat_player_1";
+                            if (onHandoutAction) {
+                              void onHandoutAction("whisper_handout", {
+                                handout_id: item.id,
+                                allowed_seat_ids: [target],
+                                pop_up: true,
+                              })
+                                .then(() => setHandoutStatus(`Whispered '${item.title}' to ${target}.`))
+                                .catch((err) =>
+                                  setHandoutStatus(err instanceof Error ? err.message : String(err)),
+                                );
+                            } else {
+                              setHandoutStatus(
+                                `Whispered '${item.title}' to ${target} (offline preview).`,
+                              );
+                            }
+                          }}
+                        >
+                          Whisper to Seat
+                        </button>
+                      </div>
+                    )}
+                  </li>
+                );
+              })}
             </ul>
           </div>
         )}

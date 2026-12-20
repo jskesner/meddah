@@ -24,6 +24,31 @@ export type SeatRoleId =
   | "player"
   | "spectator";
 
+export interface SavedGuestSession {
+  serverUrl: string;
+  deviceToken: string;
+  displayName: string;
+  inviteCode?: string;
+  savedAtIso: string;
+}
+
+export interface HandoutPopupPayload {
+  handout_id: string;
+  title: string;
+  markdown_body?: string;
+  body?: string;
+  language_id?: string | null;
+  media_sha256?: string;
+  media_mime?: string;
+}
+
+export interface RulesetSyncStatus {
+  compatible: boolean;
+  ruleset_mismatch: boolean;
+  ruleset_hash: string | null;
+  reason?: string;
+}
+
 export interface HealthResponse {
   status: string;
   version: string;
@@ -448,6 +473,12 @@ export interface SessionSnapshot {
       body?: string;
       visibility_mode?: string;
       revealed_to_seats?: string[];
+      media_sha256?: string;
+      media_mime?: string;
+      attached_room_id?: string | null;
+      attached_entity_id?: string | null;
+      attached_quest_id?: string | null;
+      allowed_seat_ids?: string[];
     }>;
     journals: Array<{
       entry_id: string;
