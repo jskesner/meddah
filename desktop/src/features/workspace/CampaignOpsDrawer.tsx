@@ -56,6 +56,7 @@ export function CampaignOpsDrawer({
   const [archivePath, setArchivePath] = useState("");
   const [opsStatus, setOpsStatus] = useState("");
   const [wrapUpRecap, setWrapUpRecap] = useState("");
+  const [compilingRecap, setCompilingRecap] = useState(false);
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -308,20 +309,28 @@ export function CampaignOpsDrawer({
             <button
               type="button"
               className="btn btn-primary"
-              disabled={readOnly}
+              disabled={readOnly || compilingRecap}
               onClick={async () => {
-                const res = await runRpc(
-                  "session.wrap_up",
-                  {},
-                  "Compiled session wrap-up checkpoint & recap",
-                );
-                if (res && typeof res.recap === "string") {
-                  setWrapUpRecap(res.recap);
+                setCompilingRecap(true);
+                try {
+                  const res = await runRpc(
+                    "session.wrap_up",
+                    {},
+                    "Compiled session wrap-up checkpoint & recap",
+                  );
+                  if (res && typeof res.recap === "string") {
+                    setWrapUpRecap(res.recap);
+                  }
+                } finally {
+                  setCompilingRecap(false);
                 }
               }}
             >
               Wrap Up &amp; Compile Recap
             </button>
+            {compilingRecap && (
+              <progress aria-label="Compiling session report" />
+            )}
             <button
               type="button"
               className="btn btn-secondary"
@@ -347,9 +356,14 @@ export function CampaignOpsDrawer({
             <ul className="drawer-list" aria-label="Session Report Bundles">
               {reports.map((rep) => (
                 <li key={rep.session_id} className="mud-log-row">
-                  <span>
-                    <strong>{rep.session_id}</strong> · cp {rep.checkpoint_id}
-                  </span>
+                  <details>
+                    <summary>
+                      <strong>{rep.session_id}</strong> · cp {rep.checkpoint_id}
+                    </summary>
+                    <pre className="theme-export-preview">
+                      <code>{JSON.stringify(rep, null, 2)}</code>
+                    </pre>
+                  </details>
                 </li>
               ))}
             </ul>

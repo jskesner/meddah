@@ -1,3 +1,4 @@
+import { useId, useState } from "react";
 import type { TimeOfDaySlot, TimepieceSkin } from "../../themes/types.ts";
 
 const SKIN_GLYPH: Record<TimepieceSkin, string> = {
@@ -33,7 +34,10 @@ export function TimepieceWidget({
   chronology?: Record<string, unknown> | null;
   onProposeQuickSkip: () => void;
 }) {
+  const [calendarOpen, setCalendarOpen] = useState(false);
+  const calTitleId = useId();
   const deepIndoor = timeOfDay === "deep_indoor";
+  const timepieceMasked = Boolean(chronology?.timepiece_masked);
   const formatted = formatWorldClock(elapsedWorldSeconds);
 
   const monthName = typeof chronology?.month_name === "string" ? chronology.month_name : null;
@@ -68,34 +72,116 @@ export function TimepieceWidget({
           <span aria-hidden="true">&#9201;</span>
           <span>{SKIN_GLYPH[skin]}</span>
         </span>
-        <span className="timepiece-readout">
-          {monthName && dayOfMonth !== null && year !== null
-            ? `${monthName} ${dayOfMonth}, Year ${year} · ${formatted}`
-            : formatted}
-        </span>
+        {timepieceMasked ? (
+          <span className="status-pill" data-testid="timepiece-masked-badge">
+            Timepiece Masked (Deep Underground / Isolated)
+          </span>
+        ) : (
+          <span className="timepiece-readout">
+            {monthName && dayOfMonth !== null && year !== null
+              ? `${monthName} ${dayOfMonth}, Year ${year} · ${formatted}`
+              : formatted}
+          </span>
+        )}
       </div>
       <p className="timepiece-sub">
         Elapsed: <code>{elapsedWorldSeconds}s</code> · Lighting:{" "}
-        <strong>{deepIndoor ? "Deep Indoor (Neutral Masked)" : timeBand ?? timeOfDay}</strong>
+        <strong>{deepIndoor || timepieceMasked ? "Deep Indoor (Neutral Masked)" : timeBand ?? timeOfDay}</strong>
         {highContrast ? " (WCAG High-Contrast Clamped)" : ""}
       </p>
-      {(seasonName || weatherState || moonPhases.length > 0 || activeFestivals.length > 0) && (
-        <p className="timepiece-sub" data-testid="timepiece-chronology-hud">
-          {seasonName ? `Season: ${seasonName}` : ""}
-          {weatherState ? ` · Weather: ${weatherState}` : ""}
-          {moonPhases.length > 0
-            ? ` · Moons: ${moonPhases.map(([m, p]) => `${m}=${p}`).join(", ")}`
-            : ""}
-          {cyclicalEntries.length > 0
-            ? ` · Cycles: ${cyclicalEntries.map(([k, v]) => `${k}=${v}`).join(", ")}`
-            : ""}
-          {activeFestivals.length > 0 ? ` · Festivals: ${activeFestivals.join(", ")}` : ""}
-          {timepieceStyle && timepieceStyle !== "theme_default" ? ` · Style: ${timepieceStyle}` : ""}
-        </p>
+      {!timepieceMasked &&
+        (seasonName || weatherState || moonPhases.length > 0 || activeFestivals.length > 0) && (
+          <p className="timepiece-sub" data-testid="timepiece-chronology-hud">
+            {seasonName ? `Season: ${seasonName}` : ""}
+            {weatherState ? ` · Weather: ${weatherState}` : ""}
+            {moonPhases.length > 0
+              ? ` · Moons: ${moonPhases.map(([m, p]) => `${m}=${p}`).join(", ")}`
+              : ""}
+            {cyclicalEntries.length > 0
+              ? ` · Cycles: ${cyclicalEntries.map(([k, v]) => `${k}=${v}`).join(", ")}`
+              : ""}
+            {activeFestivals.length > 0 ? ` · Festivals: ${activeFestivals.join(", ")}` : ""}
+            {timepieceStyle && timepieceStyle !== "theme_default" ? ` · Style: ${timepieceStyle}` : ""}
+          </p>
+        )}
+      <div className="vtt-controls-row">
+        <button type="button" className="btn btn-secondary" onClick={onProposeQuickSkip}>
+          Propose +10m Time Skip
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => setCalendarOpen(true)}
+        >
+          Calendar
+        </button>
+      </div>
+
+      {calendarOpen && (
+        <dialog
+          open
+          aria-labelledby={calTitleId}
+          aria-label="World Calendar and Cycles"
+          className="a11y-dialog"
+        >
+          <div className="a11y-dialog-body">
+            <header className="a11y-dialog-header">
+              <h2 id={calTitleId}>World Calendar and Cycles</h2>
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={() => setCalendarOpen(false)}
+              >
+                Close Calendar
+              </button>
+            </header>
+            <dl className="a11y-field-grid">
+              <div>
+                <dt>Date</dt>
+                <dd>
+                  {timepieceMasked
+                    ? "Masked (underground / isolated)"
+                    : monthName && dayOfMonth !== null && year !== null
+                      ? `${monthName} ${dayOfMonth}, Year ${year}`
+                      : formatted}
+                </dd>
+              </div>
+              <div>
+                <dt>Season</dt>
+                <dd>{seasonName ?? "Unspecified"}</dd>
+              </div>
+              <div>
+                <dt>Weather</dt>
+                <dd>{weatherState ?? "Clear"}</dd>
+              </div>
+              <div>
+                <dt>Moons</dt>
+                <dd>
+                  {moonPhases.length > 0
+                    ? moonPhases.map(([m, p]) => `${m}: ${p}`).join(", ")
+                    : "None tracked"}
+                </dd>
+              </div>
+              <div>
+                <dt>Cyclical States</dt>
+                <dd>
+                  {cyclicalEntries.length > 0
+                    ? cyclicalEntries.map(([k, v]) => `${k}: ${v}`).join(", ")
+                    : "None tracked"}
+                </dd>
+              </div>
+              <div>
+                <dt>Active Festivals</dt>
+                <dd>{activeFestivals.length > 0 ? activeFestivals.join(", ") : "None today"}</dd>
+              </div>
+              <div>
+                <dt>Timepiece Style</dt>
+                <dd>{timepieceStyle ?? skin}</dd>
+              </div>
+            </dl>
+          </div>
+        </dialog>
       )}
-      <button type="button" className="btn btn-secondary" onClick={onProposeQuickSkip}>
-        Propose +10m Time Skip
-      </button>
     </section>
   );
 }

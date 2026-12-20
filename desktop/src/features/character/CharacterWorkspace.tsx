@@ -943,6 +943,35 @@ export function CharacterWorkspace({
           type="button"
           className="btn btn-secondary"
           onClick={() => {
+            if (onSheetAction) {
+              void onSheetAction("export_sheet_text", { format: "html" }).then((res) => {
+                const typed = res as { content?: string };
+                setExportedSheetText(typed.content ?? "");
+              });
+            } else {
+              setExportedSheetText(`<h1>${sheet.name}</h1><p>Defense: ${totalDefense}</p>`);
+            }
+          }}
+        >
+          Export HTML Sheet
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
+            if (window.meddahDesktop?.printToPDF) {
+              void window.meddahDesktop.printToPDF({ defaultFilename: `${sheet.name}-sheet.pdf` });
+            } else if (typeof window.print === "function") {
+              window.print();
+            }
+          }}
+        >
+          Print / Save PDF Sheet
+        </button>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          onClick={() => {
             if (!onSheetAction) return;
             void onSheetAction("export_character_package", {}).then((res) => {
               const typed = res as { archive_base64?: string; filename?: string };

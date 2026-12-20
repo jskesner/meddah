@@ -38,6 +38,8 @@ export function CampaignSetupWizard({
   worldStarters,
   gpuInfo,
   onRunGpuCheck,
+  onTestProvider,
+  onOpenCharacterBuilder,
   hasSidecarBridge = false,
   isConnected = false,
   onComplete,
@@ -48,6 +50,8 @@ export function CampaignSetupWizard({
   worldStarters?: readonly { id: string; label: string }[];
   gpuInfo?: GpuCheckResult | null;
   onRunGpuCheck?: () => Promise<void>;
+  onTestProvider?: (tier: OnboardingConfig["hardwareTier"]) => Promise<string>;
+  onOpenCharacterBuilder?: () => void;
   hasSidecarBridge?: boolean;
   isConnected?: boolean;
   onComplete: (config: OnboardingConfig) => void;
@@ -67,6 +71,14 @@ export function CampaignSetupWizard({
   const { announce } = useAccessibility();
   const [step, setStep] = useState(1);
   const [config, setConfig] = useState<OnboardingConfig>(DEFAULT_CONFIG);
+  const [pingStatus, setPingStatus] = useState("");
+  const [showTutorial, setShowTutorial] = useState(false);
+
+  const totalVramGb = Number(
+    (gpuInfo?.gpu_report as { total_vram_gb?: number } | undefined)?.total_vram_gb ?? 0,
+  );
+  const recommendedOllamaModel =
+    totalVramGb >= 16 ? "qwen2.5:14b" : totalVramGb >= 8 ? "qwen2.5:7b" : "llama3.2:3b";
 
   useEffect(() => {
     if (availableRulesets && availableRulesets.length > 0 && !config.rulesetId) {
@@ -204,7 +216,37 @@ export function CampaignSetupWizard({
                   Detect GPU Tier
                 </button>
               )}
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={async () => {
+                  if (config.hardwareTier === "tier_a") {
+                    setPingStatus("Tier A Zero-AI mode active (no external ping needed).");
+                    return;
+                  }
+                  if (onTestProvider) {
+                    try {
+                      const msg = await onTestProvider(config.hardwareTier);
+                      setPingStatus(msg);
+                    } catch (err) {
+                      setPingStatus(err instanceof Error ? err.message : String(err));
+                    }
+                    return;
+                  }
+                  setPingStatus(`Provider ping check ready for ${config.hardwareTier}.`);
+                }}
+              >
+                Test Provider Ping
+              </button>
+              <span className="status-pill" data-testid="ollama-model-recommendation">
+                Recommended Ollama Model: {recommendedOllamaModel}
+              </span>
             </div>
+            {pingStatus && (
+              <p role="status" data-testid="provider-ping-status">
+                {pingStatus}
+              </p>
+            )}
             {!isConnected && hasSidecarBridge && (
               <p className="vtt-muted-note">
                 Offline Electron mode: launching will auto-start the bundled Python sidecar.
@@ -357,6 +399,32 @@ export function CampaignSetupWizard({
                 <strong>{config.worldStarter}</strong> ({config.rulesetId || "unselected"} ·{" "}
                 {config.hardwareTier})
               </p>
+              <div className="vtt-controls-row">
+                {onOpenCharacterBuilder && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    onClick={onOpenCharacterBuilder}
+                  >
+                    Open Character Builder
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className="btn btn-secondary"
+                  aria-expanded={showTutorial}
+                  onClick={() => setShowTutorial((v) => !v)}
+                >
+                  {showTutorial ? "Hide Quick-Start Tutorial" : "Interactive Quick-Start Tutorial"}
+                </button>
+              </div>
+              {showTutorial && (
+                <ul className="drawer-list" aria-label="Quick-Start Tutorial Checklist">
+                  <li>1. Type <code>look</code> in the MUD Terminal to survey your starting room.</li>
+                  <li>2. Open the VTT tab to inspect lighting, cover, and multi-floor walls.</li>
+                  <li>3. Use the Character tab to review pools, layered gear, and capabilities.</li>
+                </ul>
+              )}
             </div>
           </div>
         )}

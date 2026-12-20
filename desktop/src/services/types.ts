@@ -810,8 +810,19 @@ export interface ElectronDesktopBridge {
     stop: () => Promise<{ running: boolean; logs: string[] }>;
     status: () => Promise<SidecarStatus>;
   };
+  secrets?: {
+    set: (key: string, value: string) => Promise<{ key: string; stored: boolean }>;
+    get: (key: string) => Promise<string | null>;
+    delete: (key: string) => Promise<boolean>;
+    list: () => Promise<string[]>;
+  };
   pickDirectory?: () => Promise<string | null>;
   pickFile?: (filters?: FileDialogFilter[]) => Promise<string | null>;
+  printToPDF?: (options?: {
+    defaultFilename?: string;
+    returnBase64?: boolean;
+  }) => Promise<{ saved: boolean; path?: string | null; base64?: string }>;
+  openCaptchaWindow?: (url: string) => Promise<{ html: string; url: string }>;
 }
 
 declare global {

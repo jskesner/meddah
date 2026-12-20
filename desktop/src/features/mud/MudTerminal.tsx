@@ -44,6 +44,9 @@ export function MudTerminal({
   pendingBlunderWarning,
   pendingAbandonments,
   hintStage,
+  capabilities,
+  customCommands,
+  onReorderHotbar,
   onSubmitManualRoll,
   onCancelManualRoll,
   onRespondReaction,
@@ -59,6 +62,9 @@ export function MudTerminal({
   timeSkip: TimeSkipProposalState | null;
   commsChannels?: readonly { id: CommsChannelId; label: string }[];
   languages?: readonly string[];
+  capabilities?: readonly { action_id: string; label?: string }[];
+  customCommands?: readonly { verb: string }[];
+  onReorderHotbar?: (slots: HotbarSlot[]) => void;
   pendingManualRoll?: {
     action_id: string;
     formula?: string;
@@ -136,6 +142,7 @@ export function MudTerminal({
   const [history, setHistory] = useState<string[]>([]);
   const [historyCursor, setHistoryCursor] = useState<number>(-1);
   const [activityInput, setActivityInput] = useState("");
+  const [draggedHotbarIdx, setDraggedHotbarIdx] = useState<number | null>(null);
 
   const searchId = useId();
   const formatId = useId();
@@ -143,9 +150,40 @@ export function MudTerminal({
   const commsId = useId();
   const langId = useId();
   const cmdId = useId();
+  const cmdListId = useId();
   const activityId = useId();
   const manualRollId = useId();
   const rulesOracleId = useId();
+
+  const autocompleteVerbs = Array.from(
+    new Set([
+      "look",
+      "go",
+      "inspect",
+      "take",
+      "use",
+      "talk",
+      "say",
+      "whisper",
+      "shout",
+      "help",
+      "rest",
+      ...Object.keys(aliases ?? {}),
+      ...(customCommands ?? []).map((c) => c.verb),
+      ...(capabilities ?? []).map((c) => `use ${c.action_id}`),
+    ]),
+  ).sort();
+
+  function reorderHotbar(fromIdx: number, toIdx: number) {
+    if (!onReorderHotbar || fromIdx === toIdx) return;
+    if (fromIdx < 0 || toIdx < 0 || fromIdx >= hotbarSlots.length || toIdx >= hotbarSlots.length) {
+      return;
+    }
+    const next = [...hotbarSlots];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    onReorderHotbar(next.map((slot, i) => ({ ...slot, slotNumber: i + 1 })));
+  }
 
   async function runDirectorCall(action: string, params: Record<string, unknown>, fallbackMsg: string) {
     if (!onDirectorAction) {
@@ -243,6 +281,7 @@ export function MudTerminal({
             <option value="markdown">Markdown</option>
             <option value="html">HTML</option>
             <option value="jsonl">JSONL Archive</option>
+            <option value="pdf">Printable PDF</option>
           </select>
         </div>
 
@@ -262,6 +301,16 @@ export function MudTerminal({
           type="button"
           className="btn btn-secondary"
           onClick={async () => {
+            if (chronicleFormat === "pdf") {
+              setChroniclePreview(exportChronicle(entries, "pdf", chronicleMode));
+              if (window.meddahDesktop?.printToPDF) {
+                void window.meddahDesktop.printToPDF({ defaultFilename: "meddah-chronicle.pdf" });
+              } else if (typeof window.print === "function") {
+                window.print();
+              }
+              announce("Prepared printable PDF chronicle export");
+              return;
+            }
             if (onHandoutAction) {
               try {
                 const res = (await onHandoutAction("export_chronicle", {
@@ -750,8 +799,22 @@ export function MudTerminal({
               : entry.channel === "ooc"
                 ? "mud-entry-system"
                 : "mud-entry-narrator";
+          const derivedProsody: "whisper" | "shout" | "normal" =
+            entry.prosody ??
+            (/\bwhispers?\b|\[whisper\]/i.test(entry.text)
+              ? "whisper"
+              : /\bshouts?\b|\[shout\]/i.test(entry.text)
+                ? "shout"
+                : "normal");
+          const hasRollCard =
+            Boolean(entry.rollBreakdown) ||
+            (entry.channel === "combat" && /\broll[:\s]|\[1d|\d+d\d+/i.test(entry.text));
           return (
-            <li key={entry.id} className={`mud-log-row ${channelClass}`}>
+            <li
+              key={entry.id}
+              className={`mud-log-row ${channelClass}`}
+              data-prosody={derivedProsody}
+            >
               <div className="mud-log-content">
                 <span className="mud-meta">
                   [{entry.timestampLabel}] {entry.speaker}
@@ -762,21 +825,38 @@ export function MudTerminal({
                     return <span key={idx}>{seg.value}</span>;
                   }
                   const cmdPrefix =
-                    seg.linkType === "exit" ? `go ${seg.targetId}` : `inspect ${seg.targetId}`;
+                    seg.linkType === "exit"
+                      ? `go ${seg.targetId}`
+                      : seg.linkType === "capability"
+                        ? `use ${seg.targetId}`
+                        : `inspect ${seg.targetId}`;
+                  const tipText =
+                    seg.linkType === "capability"
+                      ? `Invoke capability '${seg.targetId}'`
+                      : seg.linkType === "exit"
+                        ? `Travel via exit '${seg.targetId}'`
+                        : `Inspect ${seg.linkType} '${seg.targetId}'`;
                   return (
                     <button
                       key={idx}
                       type="button"
                       className={`hypertext-chip hypertext-${seg.linkType}`}
+                      title={tipText}
                       onClick={() => {
                         onSubmitCommand(cmdPrefix, "say", language);
-                        announce(`Inspected ${seg.label}`);
+                        announce(`${seg.linkType === "capability" ? "Used" : "Inspected"} ${seg.label}`);
                       }}
                     >
                       {seg.label}
                     </button>
                   );
                 })}
+                {hasRollCard && (
+                  <details className="roll-card">
+                    <summary>Roll Breakdown</summary>
+                    <p>{entry.rollBreakdown ?? entry.text}</p>
+                  </details>
+                )}
               </div>
               <button
                 type="button"
@@ -810,17 +890,54 @@ export function MudTerminal({
       </ul>
 
       <div className="hotbar-row" role="group" aria-label="Pinned Quick-Action Hotbar">
-        {hotbarSlots.map((slot) => (
-          <button
+        {hotbarSlots.map((slot, idx) => (
+          <div
             key={slot.slotNumber}
-            type="button"
-            className="hotbar-btn"
-            onClick={() => dispatchCommand(slot.command)}
+            className="hotbar-slot-wrap"
+            draggable={Boolean(onReorderHotbar)}
+            onDragStart={() => setDraggedHotbarIdx(idx)}
+            onDragOver={(e) => {
+              if (onReorderHotbar) e.preventDefault();
+            }}
+            onDrop={() => {
+              if (draggedHotbarIdx !== null) {
+                reorderHotbar(draggedHotbarIdx, idx);
+                setDraggedHotbarIdx(null);
+              }
+            }}
           >
-            <span className="hotbar-key">[{slot.slotNumber}]</span>
-            <span>{slot.label}</span>
-            {slot.costLabel && <span className="hotbar-cost">{slot.costLabel}</span>}
-          </button>
+            <button
+              type="button"
+              className="hotbar-btn"
+              onClick={() => dispatchCommand(slot.command)}
+            >
+              <span className="hotbar-key">[{slot.slotNumber}]</span>
+              <span>{slot.label}</span>
+              {slot.costLabel && <span className="hotbar-cost">{slot.costLabel}</span>}
+            </button>
+            {onReorderHotbar && (
+              <>
+                <button
+                  type="button"
+                  className="btn-bookmark"
+                  aria-label={`Shift slot ${slot.slotNumber} left`}
+                  disabled={idx === 0}
+                  onClick={() => reorderHotbar(idx, idx - 1)}
+                >
+                  ◀
+                </button>
+                <button
+                  type="button"
+                  className="btn-bookmark"
+                  aria-label={`Shift slot ${slot.slotNumber} right`}
+                  disabled={idx === hotbarSlots.length - 1}
+                  onClick={() => reorderHotbar(idx, idx + 1)}
+                >
+                  ▶
+                </button>
+              </>
+            )}
+          </div>
         ))}
       </div>
 
@@ -862,10 +979,21 @@ export function MudTerminal({
           <input
             id={cmdId}
             type="text"
+            list={cmdListId}
             value={commandInput}
             placeholder="look, go north, say Watch the gate..."
             onChange={(e) => setCommandInput(e.target.value)}
             onKeyDown={(e) => {
+              if (e.key === "Tab" && commandInput.trim()) {
+                const match = autocompleteVerbs.find((v) =>
+                  v.toLowerCase().startsWith(commandInput.trim().toLowerCase()),
+                );
+                if (match) {
+                  e.preventDefault();
+                  setCommandInput(match);
+                }
+                return;
+              }
               if (e.key === "ArrowUp" && history.length > 0) {
                 e.preventDefault();
                 const nextIdx = Math.min(history.length - 1, historyCursor + 1);
@@ -884,6 +1012,11 @@ export function MudTerminal({
               }
             }}
           />
+          <datalist id={cmdListId}>
+            {autocompleteVerbs.map((verb) => (
+              <option key={verb} value={verb} />
+            ))}
+          </datalist>
         </div>
 
         <button type="submit" className="btn btn-primary">

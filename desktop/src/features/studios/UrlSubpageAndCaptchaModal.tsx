@@ -151,6 +151,24 @@ export function UrlSubpageAndCaptchaModal({
             >
               Resume Browser Capture
             </button>
+            {typeof window !== "undefined" && window.meddahDesktop?.openCaptchaWindow && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                disabled={readOnly}
+                onClick={() => {
+                  void window.meddahDesktop
+                    ?.openCaptchaWindow?.(pausedUrl)
+                    .then((res) => {
+                      if (res?.html) {
+                        onResumeBrowserCapture(res.url || pausedUrl, res.html);
+                      }
+                    });
+                }}
+              >
+                Open Browser Verification Window (Option A)
+              </button>
+            )}
           </div>
 
           <div className="vtt-tool-subpanel">

@@ -7,7 +7,16 @@ export type AoeShape = "circle" | "cone" | "line" | "cube" | "ring";
 export type FactionDisposition = "ally" | "hostile" | "neutral";
 export type AwarenessState = "unaware" | "suspecting" | "detected";
 export type VttPerspective = "player" | "gm";
-export type VttToolMode = "select" | "caliper" | "aoe" | "ruler" | "ping" | "annotate";
+export type VttToolMode = "select" | "caliper" | "aoe" | "ruler" | "ping" | "annotate" | "draw";
+export type ExposureType = "outdoor" | "indoor_windowed" | "deep_indoor";
+
+export interface VttFreehandStroke {
+  strokeId: string;
+  kind: "freehand" | "arrow";
+  color: string;
+  points: Array<{ x: number; y: number }>;
+  floorId?: string;
+}
 export type FlowMode = "round_initiative" | "popcorn_spotlight" | "freeform";
 
 export interface SpatialScaleConfig {
@@ -140,6 +149,7 @@ export interface VttSceneState {
   pings: readonly MapPingEvent[];
   annotations: readonly MapAnnotation[];
   exploredCells: readonly string[];
+  exposureType?: ExposureType;
 }
 
 export const SCALE_PRESET_CONFIGS: Record<ScalePreset, Partial<SpatialScaleConfig>> = {

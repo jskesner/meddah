@@ -15,6 +15,7 @@ from typing import TextIO, cast
 from app.cli.campaign_store import HeadlessLibraryStore
 from app.cli.gpu_and_service import install_systemd_service, run_gpu_check
 from app.cli.models import AiProviderChoice, MudTurnResult, ServerMode
+from app.cli.secrets_store import HeadlessSecretsStore
 from app.cli.server_daemon import HeadlessRpcClient, MeddahHeadlessServer, WsMudClient
 from app.cli.starter_adventure import load_adventure_for_ruleset
 
@@ -357,6 +358,29 @@ def build_parser() -> argparse.ArgumentParser:
     p_gpu = sub.add_parser("gpu-check", help="Detect NVIDIA/AMD/Vulkan GPU & Ollama profile")
     p_gpu.add_argument("--setup-rocm", action="store_true")
 
+    # meddah validate (top-level alias for ruleset validate)
+    p_val = sub.add_parser("validate", help="Validate a ruleset JSON or .rpgrules bundle")
+    p_val.add_argument("path")
+
+    # meddah install-systemd (top-level alias for service install-systemd)
+    p_sysd_top = sub.add_parser("install-systemd", help="Generate systemd unit file")
+    p_sysd_top.add_argument("--user", action="store_true")
+    p_sysd_top.add_argument("--output", default=None)
+    p_sysd_top.add_argument("--host", default="0.0.0.0")
+    p_sysd_top.add_argument("--port", type=int, default=8420)
+
+    # meddah secrets {set,get,list,delete}
+    p_sec = sub.add_parser("secrets", help="Manage encrypted headless secrets.enc vault")
+    sec_sub = p_sec.add_subparsers(dest="subcommand", required=True)
+    p_sec_set = sec_sub.add_parser("set")
+    p_sec_set.add_argument("key")
+    p_sec_set.add_argument("value")
+    p_sec_get = sec_sub.add_parser("get")
+    p_sec_get.add_argument("key")
+    sec_sub.add_parser("list")
+    p_sec_del = sec_sub.add_parser("delete")
+    p_sec_del.add_argument("key")
+
     return parser
 
 
@@ -411,7 +435,9 @@ def main(
             _emit(out_stream, report.model_dump(mode="json"), as_json=True)
             return 0
 
-        if args.command == "service" and args.subcommand == "install-systemd":
+        if (args.command == "service" and args.subcommand == "install-systemd") or (
+            args.command == "install-systemd"
+        ):
             dest = install_systemd_service(
                 data_dir=Path(args.data_dir),
                 output_path=Path(args.output) if args.output else None,
@@ -422,7 +448,29 @@ def main(
             _emit(out_stream, {"systemd_unit": str(dest)}, as_json=as_json)
             return 0
 
+        if args.command == "secrets":
+            store = _build_store(args)
+            vault = HeadlessSecretsStore(store.config_dir)
+            if args.subcommand == "set":
+                vault.set_secret(str(args.key), str(args.value))
+                _emit(out_stream, {"key": str(args.key), "status": "stored"}, as_json=as_json)
+            elif args.subcommand == "get":
+                val = vault.get_secret(str(args.key))
+                if val is None:
+                    raise KeyError(f"Secret '{args.key}' not found.")
+                _emit(out_stream, {"key": str(args.key), "value": val}, as_json=as_json)
+            elif args.subcommand == "list":
+                _emit(out_stream, {"keys": vault.list_keys()}, as_json=as_json)
+            elif args.subcommand == "delete":
+                removed = vault.delete_secret(str(args.key))
+                _emit(out_stream, {"key": str(args.key), "deleted": removed}, as_json=as_json)
+            return 0
+
         rpc = _make_rpc(args)
+
+        if args.command == "validate":
+            _emit(out_stream, rpc.call("ruleset.validate", {"path": args.path}), as_json=as_json)
+            return 0
 
         if args.command == "campaign":
             if args.subcommand == "list":
