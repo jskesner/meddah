@@ -26,9 +26,18 @@ export function LibraryAndServerHub() {
   const [serverMode, setServerMode] = useState<ServerMode>("table");
   const [aiProvider, setAiProvider] = useState("none");
 
-  const [remoteUrl, setRemoteUrl] = useState("http://127.0.0.1:8765");
+  const [remoteUrl, setRemoteUrl] = useState(
+    () => session.serverUrl || "http://127.0.0.1:8765",
+  );
+  const [remoteUrlEdited, setRemoteUrlEdited] = useState(false);
   const [remoteToken, setRemoteToken] = useState("");
   const [rememberTokenInKeychain, setRememberTokenInKeychain] = useState(false);
+
+  useEffect(() => {
+    if (!remoteUrlEdited && session.serverUrl) {
+      setRemoteUrl(session.serverUrl);
+    }
+  }, [remoteUrlEdited, session.serverUrl]);
 
   useEffect(() => {
     if (typeof window === "undefined" || !window.meddahDesktop?.secrets) return;
@@ -331,7 +340,10 @@ export function LibraryAndServerHub() {
                         id={remoteUrlId}
                         type="url"
                         value={remoteUrl}
-                        onChange={(e) => setRemoteUrl(e.target.value)}
+                        onChange={(e) => {
+                          setRemoteUrlEdited(true);
+                          setRemoteUrl(e.target.value);
+                        }}
                         placeholder="http://127.0.0.1:8765"
                       />
                     </div>

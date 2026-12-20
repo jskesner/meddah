@@ -19,7 +19,14 @@ from app.media import (
     TtsBackendKind,
 )
 from app.multiplayer import RoomLocationTag, SeatRecord
-from app.ruleset_vm import EntityState, ScalarValue, SeatRole
+from app.ruleset_vm import (
+    DEFAULT_BODY_LOCATIONS,
+    DEFAULT_WEARABLE_LAYERS,
+    EntityState,
+    InventoryGraphState,
+    ScalarValue,
+    SeatRole,
+)
 from app.ruleset_vm.vm import VmEvent
 
 if TYPE_CHECKING:
@@ -197,6 +204,29 @@ def bind_or_spawn_seat_entity(
                 payload={"entity": new_ent.model_dump(mode="json")},
             )
         )
+        if target_eid not in rt.engine.state.entity_inventories:
+            inv_cfg = rt.engine.ruleset.inventory_config
+            init_inv = (
+                InventoryGraphState(
+                    attachment_nodes=inv_cfg.attachment_nodes
+                    or InventoryGraphState().attachment_nodes,
+                    layer_order=inv_cfg.layer_order or DEFAULT_WEARABLE_LAYERS,
+                    body_locations=inv_cfg.body_locations or DEFAULT_BODY_LOCATIONS,
+                )
+                if inv_cfg is not None
+                else InventoryGraphState()
+            )
+            next_invs = dict(rt.engine.state.entity_inventories)
+            next_invs[target_eid] = init_inv
+            rt.engine.state = rt.engine.state.model_copy(update={"entity_inventories": next_invs})
+            rt.engine.initial_state = rt.engine.initial_state.model_copy(
+                update={
+                    "entity_inventories": {
+                        **rt.engine.initial_state.entity_inventories,
+                        target_eid: init_inv,
+                    }
+                }
+            )
         rt.engine.entity_rooms[target_eid] = target_room
 
     existing_seat = rt.lobby.seats.get(seat_id)
@@ -414,7 +444,7 @@ def handle_media_action(
     seat_role: SeatRole = "player",
 ) -> dict[str, object]:
     """Dispatch progressive image, TTS & AudioDirector controls cleanly (per-seat prefs)."""
-    is_gm = seat_role in {"host", "gm", "co_gm"}
+    is_gm = seat_role in {"host", "gm", "co_gm", "host_player"}
     seat_prefs = rt._seat_media_prefs.setdefault(seat_id, {})
 
     if action == "status":

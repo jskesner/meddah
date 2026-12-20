@@ -348,7 +348,24 @@ export interface SessionSnapshot {
       proposer_seat_id?: string;
       status: string;
       votes?: Record<string, string>;
-      concurrent_activities?: Array<{ seat_id?: string; actor?: string; activity: string }>;
+      concurrent_activities?:
+        | Array<{
+            seat_id?: string;
+            entity_id?: string;
+            actor?: string;
+            activity?: string;
+            activity_label?: string;
+          }>
+        | Record<
+            string,
+            {
+              seat_id?: string;
+              entity_id?: string;
+              actor?: string;
+              activity?: string;
+              activity_label?: string;
+            }
+          >;
     } | null;
   };
   vtt: {

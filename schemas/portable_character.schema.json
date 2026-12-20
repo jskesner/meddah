@@ -567,6 +567,14 @@
           "title": "Is Player Controlled",
           "type": "boolean"
         },
+        "item_granted_actions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Item Granted Actions",
+          "type": "array"
+        },
         "name": {
           "minLength": 1,
           "title": "Name",

@@ -1104,6 +1104,17 @@ class RulesetStudioService:
                     }
                 )
             )
+        rt.engine.campaign = rt.engine.campaign.model_copy(
+            update={
+                "ruleset_id": new_rs.manifest.package_id,
+                "ruleset_hash": new_rs.content_hash(),
+            }
+        )
+        camp_meta_file = rt.campaign_dir / "campaign.json"
+        if camp_meta_file.is_file():
+            camp_meta_file.write_text(
+                rt.engine.campaign.model_dump_json(indent=2), encoding="utf-8"
+            )
         self.store._persist_active_engine()
         return {
             "checkpoint": checkpoint.model_dump(mode="json"),

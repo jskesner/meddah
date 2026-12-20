@@ -777,10 +777,14 @@ def sync_inventory_auras_to_entity(
 ) -> EntityState:
     """Return updated EntityState carrying active item passive auras, stats & granted actions."""
     aura_mods, granted = compute_active_auras(graph)
+    prev_item_actions = set(entity.item_granted_actions)
+    preserved_actions = [a for a in entity.granted_actions if a not in prev_item_actions]
+    merged_actions = tuple(dict.fromkeys([*preserved_actions, *granted]))
     return entity.model_copy(
         update={
             "aura_modifiers": aura_mods,
-            "granted_actions": granted,
+            "granted_actions": merged_actions,
+            "item_granted_actions": granted,
             "equipped_slots": compute_equipped_slots(graph, slot_aliases=slot_aliases),
         }
     )

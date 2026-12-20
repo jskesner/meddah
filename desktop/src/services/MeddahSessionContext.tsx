@@ -422,7 +422,12 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         const h = await anonClient.health();
         setHealth(h);
         const hs = await anonClient.rpc<{
-          handshake: { status: string; waiting_request_id?: string | null; reason?: string };
+          handshake: {
+            accepted?: boolean;
+            status: string;
+            waiting_request_id?: string | null;
+            reason?: string;
+          };
           seat_token?: string;
           device_token?: string | null;
         }>("lobby.handshake", {
@@ -473,8 +478,15 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
           attachSocket(seatClient, cacheKey);
           return;
         }
-        setWaitingRequestId(hs.handshake.waiting_request_id ?? null);
-        setConnectionState("waiting_room");
+        if (hs.handshake.accepted === false || hs.handshake.status === "rejected") {
+          throw new Error(hs.handshake.reason || "Invite handshake rejected by server.");
+        }
+        if (hs.handshake.waiting_request_id) {
+          setWaitingRequestId(hs.handshake.waiting_request_id);
+          setConnectionState("waiting_room");
+          return;
+        }
+        throw new Error(hs.handshake.reason || "Server did not issue a seat token or waiting ID.");
       } catch (err) {
         setConnectionState("error");
         setErrorMessage(err instanceof Error ? err.message : String(err));
@@ -547,6 +559,79 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
       active = false;
     };
   }, []);
+
+  // Poll server while queued in waiting room so Host approval auto-connects the guest.
+  useEffect(() => {
+    if (connectionState !== "waiting_room" || !waitingRequestId || !serverUrl) return;
+    let cancelled = false;
+    const poll = async () => {
+      try {
+        const anonClient = new MeddahApiClient(serverUrl);
+        const res = await anonClient.rpc<{
+          status: string;
+          seat_token?: string;
+          device_token?: string | null;
+          reason?: string;
+        }>("lobby.waiting_status", { request_id: waitingRequestId });
+        if (cancelled) return;
+        if (res.status === "approved" && res.seat_token) {
+          if (res.device_token) {
+            const saved: SavedGuestSession = {
+              serverUrl: serverUrl.trim(),
+              deviceToken: res.device_token,
+              displayName: savedGuestSession?.displayName || "Guest Player",
+              inviteCode: savedGuestSession?.inviteCode || "",
+              savedAtIso: new Date().toISOString(),
+            };
+            if (typeof window !== "undefined" && window.meddahDesktop?.secrets) {
+              try {
+                await window.meddahDesktop.secrets.set("guest_device_token", res.device_token);
+                saveStoredJson(STORAGE_KEYS.guestSession, { ...saved, deviceToken: "" });
+              } catch {
+                saveStoredJson(STORAGE_KEYS.guestSession, saved);
+              }
+            } else {
+              saveStoredJson(STORAGE_KEYS.guestSession, saved);
+            }
+            setSavedGuestSession(saved);
+          }
+          const seatClient = new MeddahApiClient(serverUrl, res.seat_token);
+          const synced = await syncWithClient(seatClient, false);
+          if (cancelled) return;
+          clientRef.current = seatClient;
+          setToken(res.seat_token);
+          setWaitingRequestId(null);
+          if (!synced.sessionStatus.active_campaign_id) {
+            setSeatRole("player");
+          }
+          setConnectionState("connected");
+          const cacheKey = `${serverUrl.trim()}::${synced.sessionStatus.active_campaign_id ?? "default"}`;
+          attachSocket(seatClient, cacheKey);
+        } else if (res.status === "rejected") {
+          setWaitingRequestId(null);
+          setConnectionState("error");
+          setErrorMessage(res.reason || "Host declined your request to join.");
+        }
+      } catch {
+        // Keep polling on transient network blips while waiting
+      }
+    };
+    const timer = setInterval(() => {
+      void poll();
+    }, 1500);
+    return () => {
+      cancelled = true;
+      clearInterval(timer);
+    };
+  }, [
+    attachSocket,
+    connectionState,
+    savedGuestSession?.displayName,
+    savedGuestSession?.inviteCode,
+    serverUrl,
+    syncWithClient,
+    waitingRequestId,
+  ]);
 
   // Same-origin detection when served via `meddah serve --serve-web-client` (skipped in Vitest).
   useEffect(() => {

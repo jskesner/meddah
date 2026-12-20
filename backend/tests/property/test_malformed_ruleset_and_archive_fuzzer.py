@@ -14,7 +14,11 @@ from hypothesis import strategies as st
 from pydantic import ValidationError
 
 from app.ingestion.balance_simulator import lint_ruleset_schema
-from app.ingestion.deterministic_ingestor import DocumentParseError, safe_extract_ruleset_archive
+from app.ingestion.deterministic_ingestor import (
+    DocumentParseError,
+    IngestionValidationError,
+    safe_extract_ruleset_archive,
+)
 from app.ruleset_vm import RulesetSchema
 from app.storage import import_ruleset_package
 
@@ -155,6 +159,7 @@ def test_fuzz_zip_slip_and_bad_utf8_archives_never_escape(
     for fn in (safe_extract_ruleset_archive, import_ruleset_package):
         with contextlib.suppress(
             DocumentParseError,
+            IngestionValidationError,
             ValidationError,
             ValueError,
             zipfile.BadZipFile,

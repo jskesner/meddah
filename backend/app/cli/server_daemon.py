@@ -534,6 +534,8 @@ def dispatch_rpc_method(
         return store.revoke_lobby_invite(str(args["invite_code"]))
     if method == "lobby.handshake":
         return store.process_lobby_handshake(args)
+    if method == "lobby.waiting_status":
+        return store.poll_waiting_request(str(args.get("request_id", "")))
     if method == "lobby.approve_request":
         return store.approve_waiting_request(args)
     if method == "lobby.reject_request":
@@ -632,12 +634,14 @@ def dispatch_rpc_method(
         is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
             m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
         )
-        return rt.handle_vtt_action(
+        out = rt.handle_vtt_action(
             str(args["action"]),
             args,
             seat_id=seat_id,
             is_gm_view=is_gm_view,
         )
+        store._persist_active_engine()
+        return out
 
     if method == "sheet.action":
         if seat_role == "spectator":
@@ -688,12 +692,17 @@ def dispatch_rpc_method(
 
     if method == "studio.action":
         rt = store.ensure_active_runtime()
-        return rt.handle_studio_action(str(args["action"]), args, seat_role=seat_role)
+        out = rt.handle_studio_action(str(args["action"]), args, seat_role=seat_role)
+        store._persist_active_engine()
+        return out
 
     if method == "safety.action":
+        action_name = str(args["action"])
+        if seat_role == "spectator" and action_name != "status":
+            raise PermissionError("Spectator seats are read-only.")
         rt = store.ensure_active_runtime()
         out = rt.handle_safety_action(
-            str(args["action"]),
+            action_name,
             args,
             seat_id=seat_id,
             seat_role=seat_role,
@@ -702,18 +711,24 @@ def dispatch_rpc_method(
         return out
 
     if method == "media.action":
+        action_name = str(args["action"])
+        if seat_role == "spectator" and action_name != "status":
+            raise PermissionError("Spectator seats are read-only.")
         rt = store.ensure_active_runtime()
         return rt.handle_media_action(
-            str(args["action"]),
+            action_name,
             args,
             seat_id=seat_id,
             seat_role=seat_role,
         )
 
     if method == "module.action":
+        action_name = str(args["action"])
+        if seat_role == "spectator" and action_name not in {"list", "sandbox_preview"}:
+            raise PermissionError("Spectator seats are read-only.")
         rt = store.ensure_active_runtime()
         out = rt.handle_module_action(
-            str(args["action"]),
+            action_name,
             args,
             seat_id=seat_id,
             seat_role=seat_role,
@@ -1080,7 +1095,7 @@ class MeddahHeadlessServer:
                 "media.action",
                 "multiplayer.status",
             }
-            if rpc_method == "lobby.handshake":
+            if rpc_method in {"lobby.handshake", "lobby.waiting_status"}:
                 authed, seat_id, seat_role = True, "guest_handshake", "player"
             elif is_unix:
                 authed, seat_id, seat_role = True, "seat_host", self._host_seat_role()
@@ -1314,6 +1329,32 @@ class MeddahHeadlessServer:
         for dead in dead_writers:
             self._ws_clients.pop(dead, None)
 
+    def _is_seat_active(self, seat_id: str, seat_role: str) -> bool:
+        if seat_id == "seat_host":
+            return True
+        if seat_id in self.store.lobby.seats:
+            seat = self.store.lobby.seats[seat_id]
+            if seat.banned:
+                return False
+            if seat.device_token and seat.device_token in self.store.lobby.banned_device_tokens:
+                return False
+            return seat_id in self.store._lobby_seat_tokens.values()
+        rec = self.store.list_seats()
+        return any(s.seat_id == seat_id and s.status == "approved" for s in rec)
+
+    async def _disconnect_seat_sockets(self, target_seat_id: str) -> None:
+        to_close: list[asyncio.StreamWriter] = []
+        for ws_writer, (sid, _srole) in list(self._ws_clients.items()):
+            if sid == target_seat_id:
+                to_close.append(ws_writer)
+        for ws_writer in to_close:
+            self._ws_clients.pop(ws_writer, None)
+            with contextlib.suppress(OSError):
+                ws_writer.write(_encode_ws_frame(b"", opcode=0x8, mask=False))
+                await ws_writer.drain()
+            with contextlib.suppress(OSError):
+                ws_writer.close()
+
     async def _maybe_broadcast_after_http_rpc(
         self,
         method: str,
@@ -1322,15 +1363,27 @@ class MeddahHeadlessServer:
         *,
         source_seat_id: str,
     ) -> None:
+        if method in {"lobby.kick_seat", "lobby.ban_seat", "seat.kick", "seat.revoke"}:
+            target_sid = str(params.get("seat_id") or params.get("target") or "")
+            if target_sid:
+                await self._disconnect_seat_sockets(target_sid)
         if not self._ws_clients:
             return
         if method == "safety.action" and params.get("action") == "trigger_xcard":
-            await self._broadcast_ws_event(
-                event_type="xcard_paused",
-                source_seat_id=source_seat_id,
-                room_id=None,
-                payload={"xcard": result},
-            )
+            if isinstance(result, Mapping) and bool(result.get("paused", False)):
+                await self._broadcast_ws_event(
+                    event_type="xcard_paused",
+                    source_seat_id=source_seat_id,
+                    room_id=None,
+                    payload={"xcard": result},
+                )
+            else:
+                await self._broadcast_ws_event(
+                    event_type="snapshot_updated",
+                    source_seat_id=source_seat_id,
+                    room_id=None,
+                    payload={"method": method},
+                )
             return
         if (
             method == "handout.action"
@@ -1436,6 +1489,15 @@ class MeddahHeadlessServer:
                 if opcode != 0x1:
                     continue
 
+                if not self._is_seat_active(seat_id, seat_role):
+                    err = json.dumps(
+                        {"type": "error", "error": "Seat has been disconnected or revoked."}
+                    ).encode("utf-8")
+                    with contextlib.suppress(OSError):
+                        writer.write(_encode_ws_frame(err, opcode=0x1, mask=False))
+                        writer.write(_encode_ws_frame(b"", opcode=0x8, mask=False))
+                        await writer.drain()
+                    break
                 msg = json.loads(payload.decode("utf-8"))
                 if msg.get("type") == "handshake":
                     client_ver = str(msg.get("protocol_version", "1.0"))

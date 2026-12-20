@@ -1061,8 +1061,11 @@ def dispatch_phase4_director_action(
         raise PermissionError(f"Director action '{action}' requires Host/GM/Co-GM permission.")
 
     if action == "stunt_propose":
+        from app.cli.runtime_multiplayer_and_media_ops import resolve_seat_actor_entity_id
+
         rt._stunt_counter += 1
-        actor = rt.engine.state.entities[rt.engine.active_entity_id]
+        actor_eid = resolve_seat_actor_entity_id(rt, seat_id, seat_role)
+        actor = rt.engine.state.entities[actor_eid]
         tgt = str(params["target_entity_id"]) if params.get("target_entity_id") else None
         dc = max(1, int_val(params.get("obstacle_dc"), 12))
         prop = match_freeform_intent(
@@ -1080,8 +1083,11 @@ def dispatch_phase4_director_action(
         prompt_id = str(params.get("prompt_id") or "").strip()
         prop = rt.pending_roll_prompts.pop(prompt_id, None)
         if prop is None:
+            from app.cli.runtime_multiplayer_and_media_ops import resolve_seat_actor_entity_id
+
             rt._stunt_counter += 1
-            actor = rt.engine.state.entities[rt.engine.active_entity_id]
+            actor_eid = resolve_seat_actor_entity_id(rt, seat_id, seat_role)
+            actor = rt.engine.state.entities[actor_eid]
             prop = match_freeform_intent(
                 rt.engine.ruleset,
                 actor,
@@ -1133,14 +1139,11 @@ def dispatch_phase4_director_action(
         )
         apply_dialogue_outcome(rt, reply.outcome)
         out = reply.model_dump(mode="json")
-        if isinstance(out.get("response_text"), str):
-            out["response_text"] = rt.safety_pipeline.filter_narrative_output(
-                out["response_text"], prefer_substitution=True
-            ).output_text
-        if isinstance(out.get("text"), str):
-            out["text"] = rt.safety_pipeline.filter_narrative_output(
-                out["text"], prefer_substitution=True
-            ).output_text
+        for txt_key in ("reply_text", "response_text", "text"):
+            if isinstance(out.get(txt_key), str):
+                out[txt_key] = rt.safety_pipeline.filter_narrative_output(
+                    str(out[txt_key]), prefer_substitution=True
+                ).output_text
         return out
 
     if action == "dialogue_ask_freeform":
@@ -1154,17 +1157,16 @@ def dispatch_phase4_director_action(
         )
         apply_dialogue_outcome(rt, reply.outcome)
         out = reply.model_dump(mode="json")
-        if isinstance(out.get("response_text"), str):
-            out["response_text"] = rt.safety_pipeline.filter_narrative_output(
-                out["response_text"], prefer_substitution=True
-            ).output_text
-        if isinstance(out.get("text"), str):
-            out["text"] = rt.safety_pipeline.filter_narrative_output(
-                out["text"], prefer_substitution=True
-            ).output_text
+        for txt_key in ("reply_text", "response_text", "text"):
+            if isinstance(out.get(txt_key), str):
+                out[txt_key] = rt.safety_pipeline.filter_narrative_output(
+                    str(out[txt_key]), prefer_substitution=True
+                ).output_text
         return out
 
     if action == "dialogue_social_contest":
+        from app.cli.runtime_multiplayer_and_media_ops import resolve_seat_actor_entity_id
+
         npc_id = str(params["npc_id"])
         act_raw = str(params.get("social_action", "persuade"))
         social_act: DialogueSocialAction = (
@@ -1173,26 +1175,24 @@ def dispatch_phase4_director_action(
             else "persuade"
         )
         clock_id = str(params["clock_id"]) if params.get("clock_id") else None
+        actor_eid = resolve_seat_actor_entity_id(rt, seat_id, seat_role)
         reply, new_state, evts = rt.dialogue_broker.attempt_social_contest(
             npc_id,
             social_act,
             ruleset=rt.engine.ruleset,
             state=rt.engine.state,
-            actor_id=rt.engine.active_entity_id,
+            actor_id=actor_eid,
             clock_id=clock_id,
         )
         rt.engine.state = new_state
         rt.engine.event_log.extend(evts)
         apply_dialogue_outcome(rt, reply.outcome)
         out = {**reply.model_dump(mode="json"), "emitted_events": len(evts)}
-        if isinstance(out.get("response_text"), str):
-            out["response_text"] = rt.safety_pipeline.filter_narrative_output(
-                out["response_text"], prefer_substitution=True
-            ).output_text
-        if isinstance(out.get("text"), str):
-            out["text"] = rt.safety_pipeline.filter_narrative_output(
-                out["text"], prefer_substitution=True
-            ).output_text
+        for txt_key in ("reply_text", "response_text", "text"):
+            if isinstance(out.get(txt_key), str):
+                out[txt_key] = rt.safety_pipeline.filter_narrative_output(
+                    str(out[txt_key]), prefer_substitution=True
+                ).output_text
         return out
 
     if action == "rules_oracle_query":
@@ -1280,7 +1280,9 @@ def dispatch_phase4_director_action(
             world=world_now,
             overlay=rt.world_overlay.overlay,
         )
-        auto_accept = bool(params.get("accept", False)) or seat_role in {"host", "gm", "co_gm"}
+        auto_accept = seat_role in {"host", "gm", "co_gm", "host_player"} and bool(
+            params.get("accept", True)
+        )
         if auto_accept:
             rt.quests[quest_obj.quest_id] = quest_obj
             rt.world_overlay = WorldOverlayEngine(
@@ -1968,7 +1970,17 @@ def _run_cogm_domain(
                 for n in rt.engine.adventure.npcs
                 if rt.engine.entity_rooms.get(n.entity_id) == cur_rm
             ]
-            npc_id = in_rm[0] if in_rm else rt.engine.adventure.npcs[0].entity_id
+            npc_id = (
+                in_rm[0]
+                if in_rm
+                else (rt.engine.adventure.npcs[0].entity_id if rt.engine.adventure.npcs else "")
+            )
+        if not npc_id:
+            return {
+                "domain": dom,
+                "error": "No NPCs defined in current adventure.",
+                "suggestion": None,
+            }
         resp = rt.gm_director.handle_dialogue(
             rt.dialogue_broker,
             npc_id,
