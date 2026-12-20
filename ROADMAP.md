@@ -41,7 +41,7 @@ phases:
   - id: P6
     name: Desktop Shell, Unified Web Client, Hypertext MUD, 2.5D VTT, Timepiece/LUT & Visual Studios
     mvp: true
-    status: In Progress
+    status: Done
     target_release: v0.6.0
     spec: ./docs/design/tech_spec_04_multiplayer_ui_and_vtt.md
   - id: P7

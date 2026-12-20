@@ -51,6 +51,46 @@ function resolveChromiumBin() {
   return null;
 }
 
+async function stopProcessAndWait(proc, timeoutMs = 3000) {
+  if (!proc || proc.exitCode !== null || proc.signalCode !== null) {
+    return;
+  }
+  await new Promise((resolve) => {
+    let settled = false;
+    const finish = () => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      proc.removeListener("exit", finish);
+      resolve();
+    };
+    const timer = setTimeout(() => {
+      try {
+        proc.kill("SIGKILL");
+      } catch {
+        // ignore if already exited
+      }
+      finish();
+    }, timeoutMs);
+    proc.once("exit", finish);
+    try {
+      if (!proc.killed) {
+        proc.kill("SIGTERM");
+      }
+    } catch {
+      finish();
+    }
+  });
+}
+
+function safeRemoveDir(dirPath) {
+  try {
+    fs.rmSync(dirPath, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
+  } catch {
+    // Ignore transient temp-dir cleanup errors on runner teardown.
+  }
+}
+
 async function waitForHttp(url, timeoutMs = 15000) {
   const deadline = Date.now() + timeoutMs;
   let lastErr = null;
@@ -386,10 +426,8 @@ async function runBrowserFlow(baseUrl, adminToken) {
     );
   } finally {
     if (cdp) cdp.close();
-    if (!browserProc.killed) {
-      browserProc.kill("SIGTERM");
-    }
-    fs.rmSync(profileDir, { recursive: true, force: true });
+    await stopProcessAndWait(browserProc);
+    safeRemoveDir(profileDir);
     if (stderrChunks.length > 0 && process.env.MEDDAH_E2E_VERBOSE) {
       console.error(stderrChunks.join(""));
     }
@@ -512,10 +550,8 @@ async function main() {
     console.error("E2E Server Logs:\n" + serverLogs.join(""));
     throw err;
   } finally {
-    if (!serverProc.killed) {
-      serverProc.kill("SIGTERM");
-    }
-    fs.rmSync(dataDir, { recursive: true, force: true });
+    await stopProcessAndWait(serverProc);
+    safeRemoveDir(dataDir);
   }
 }
 

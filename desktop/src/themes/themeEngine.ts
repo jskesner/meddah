@@ -66,6 +66,10 @@ export function applyThemeToDocument(
   root.dataset.cvdMode = accessibility.cvdMode;
   root.dataset.highContrast = String(accessibility.highContrast);
   root.dataset.reducedMotion = String(accessibility.reducedMotion);
+  root.dataset.scanlines = String(
+    Boolean(theme.effects.scanlines && !accessibility.highContrast && !accessibility.reducedMotion),
+  );
+  root.dataset.paperGrain = String(Boolean(theme.effects.paperGrain && !accessibility.highContrast));
   root.style.colorScheme = theme.colorScheme;
 
   root.style.setProperty("--surface", tokens.surface);

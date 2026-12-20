@@ -9,6 +9,8 @@
     "dev": "vite",
     "build": "tsc --noEmit && vite build",
     "typecheck": "tsc --noEmit",
+    "lint": "node scripts/lint_desktop.mjs",
+    "format:check": "node scripts/lint_desktop.mjs --format-check",
     "test": "vitest run",
     "test:e2e": "node e2e/run_web_e2e.mjs",
     "electron:start": "npx electron electron/main.cjs",
