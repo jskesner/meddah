@@ -1,0 +1,36 @@
+{
+  "appId": "org.meddah.desktop",
+  "productName": "Meddah",
+  "directories": {
+    "output": "release"
+  },
+  "files": [
+    "dist/**/*",
+    "electron/**/*",
+    "package.json"
+  ],
+  "extraResources": [
+    {
+      "from": "../backend/app",
+      "to": "backend/app"
+    }
+  ],
+  "linux": {
+    "target": [
+      "AppImage",
+      "deb"
+    ],
+    "category": "Game"
+  },
+  "mac": {
+    "target": [
+      "dmg"
+    ],
+    "category": "public.app-category.games"
+  },
+  "win": {
+    "target": [
+      "nsis"
+    ]
+  }
+}

@@ -771,6 +771,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
                   | undefined
               }
               hintStage={session.snapshot?.director?.hint_stage}
+              capabilities={session.snapshot?.character?.capabilities}
+              customCommands={session.snapshot?.mud?.custom_commands}
+              onReorderHotbar={setHotbarSlots}
               onDirectorAction={
                 session.connectionState === "connected" ? session.callDirectorAction : undefined
               }

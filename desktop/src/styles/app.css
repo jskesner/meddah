@@ -892,6 +892,43 @@
     border: 1px solid var(--border);
     border-radius: var(--radius-panel);
   }
+
+  .roll-card {
+    margin-block-start: 0.25rem;
+    font-size: 0.9em;
+  }
+
+  [data-prosody="whisper"] {
+    font-style: italic;
+    opacity: 0.88;
+  }
+
+  [data-prosody="shout"] {
+    font-weight: 700;
+    letter-spacing: 0.02em;
+  }
+
+  .hotbar-slot-wrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.15rem;
+  }
+}
+
+@media print {
+  .app-header,
+  .app-footer,
+  .mud-command-bar,
+  .hotbar-row,
+  .vtt-toolbar,
+  button {
+    display: none !important;
+  }
+
+  body {
+    background: #fff !important;
+    color: #000 !important;
+  }
 }
 
 @layer utilities {

@@ -5,13 +5,13 @@ import type {
   MudLogEntry,
 } from "./mudTypes.ts";
 
-export type HypertextLinkType = "entity" | "item" | "exit";
+export type HypertextLinkType = "entity" | "item" | "exit" | "capability";
 
 export type HypertextSegment =
   | { kind: "text"; value: string }
   | { kind: "link"; linkType: HypertextLinkType; targetId: string; label: string };
 
-const HYPERTEXT_TOKEN_RE = /\[\[(entity|item|exit):([^|\]]+)\|([^\]]+)\]\]/g;
+const HYPERTEXT_TOKEN_RE = /\[\[(entity|item|exit|capability):([^|\]]+)\|([^\]]+)\]\]/g;
 
 export function parseHypertextSegments(text: string): HypertextSegment[] {
   const segments: HypertextSegment[] = [];
@@ -109,7 +109,7 @@ export function exportChronicle(
       .join("\n")}\n`;
   }
 
-  if (format === "html") {
+  if (format === "html" || format === "pdf") {
     const items = scoped
       .map((entry) => {
         const cleanText = escapeHtml(stripHypertextMarkup(entry.text));
@@ -117,6 +117,9 @@ export function exportChronicle(
         return `  <li><strong>${meta}</strong> ${cleanText}</li>`;
       })
       .join("\n");
+    if (format === "pdf") {
+      return `<!doctype html><html><head><meta charset="utf-8"/><style>@media print { body { color: #000; background: #fff; font-family: Georgia, serif; } }</style></head><body><article data-chronicle-mode="${mode}">\n<h1>Meddah Campaign Chronicle</h1>\n<ul>\n${items}\n</ul>\n</article></body></html>\n`;
+    }
     return `<article data-chronicle-mode="${mode}">\n<h1>Meddah Campaign Chronicle</h1>\n<ul>\n${items}\n</ul>\n</article>\n`;
   }
 

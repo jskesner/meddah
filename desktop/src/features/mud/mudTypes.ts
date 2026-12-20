@@ -13,6 +13,8 @@ export interface MudLogEntry {
   bookmarked: boolean;
   bookmarkTag?: string;
   timestampLabel: string;
+  rollBreakdown?: string;
+  prosody?: "whisper" | "shout" | "normal";
 }
 
 export interface HotbarSlot {
@@ -39,5 +41,5 @@ export interface TimeSkipProposalState {
   concurrentActivities: ConcurrentActivityEntry[];
 }
 
-export type ChronicleFormat = "markdown" | "html" | "jsonl";
+export type ChronicleFormat = "markdown" | "html" | "jsonl" | "pdf";
 export type ChronicleMode = "clean_narrative" | "full_transcript";

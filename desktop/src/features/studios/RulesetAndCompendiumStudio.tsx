@@ -1816,17 +1816,35 @@ export function RulesetAndCompendiumStudio({
 
           if (tabId === "ide_tools") {
             return (
-              <RulesetIdeToolsPanel
-                rulesetId={selectedLibraryRulesetId || liveStudios?.ruleset_id}
-                availableProperties={stats}
-                readOnly={readOnly}
-                onLibraryRpc={onLibraryRpc}
-                onInsertPrimitive={(_kind, snippet) => setNewStatName(snippet)}
-                onApplyExampleTemplate={(ex) => {
-                  setWizParadigm(ex.paradigm);
-                  setFormulaStr(ex.formula_example);
-                }}
-              />
+              <>
+                <section className="panel drawer-section" aria-label="Visual Ruleset Block Graph">
+                  <h4>Visual Ruleset Block Graph</h4>
+                  <p className="vtt-muted-note">
+                    Properties ({stats.length}) → Resource Pools → Resolutions → Actions → Conditions
+                  </p>
+                  <ul className="drawer-list">
+                    {stats.map((stName) => (
+                      <li key={stName} className="mud-log-row">
+                        <span>
+                          <strong>Property:</strong> {stName}
+                        </span>
+                        <span className="status-pill">→ feeds Resolution Formulas</span>
+                      </li>
+                    ))}
+                  </ul>
+                </section>
+                <RulesetIdeToolsPanel
+                  rulesetId={selectedLibraryRulesetId || liveStudios?.ruleset_id}
+                  availableProperties={stats}
+                  readOnly={readOnly}
+                  onLibraryRpc={onLibraryRpc}
+                  onInsertPrimitive={(_kind, snippet) => setNewStatName(snippet)}
+                  onApplyExampleTemplate={(ex) => {
+                    setWizParadigm(ex.paradigm);
+                    setFormulaStr(ex.formula_example);
+                  }}
+                />
+              </>
             );
           }
 

@@ -21,12 +21,14 @@ import {
   type AoeShape,
   type AoeStencilSpec,
   type DiagonalMetric,
+  type ExposureType,
   type FactionDisposition,
   type FlowMode,
   type FogCellState,
   type GridTopology,
   type ScalePreset,
   type TurnInitiativeEntry,
+  type VttFreehandStroke,
   type VttPerspective,
   type VttSceneState,
   type VttToolMode,
@@ -57,6 +59,7 @@ const TOOL_OPTIONS: readonly { id: VttToolMode; label: string }[] = [
   { id: "ruler", label: "Ruler" },
   { id: "ping", label: "Ping" },
   { id: "annotate", label: "Sticky Pin" },
+  { id: "draw", label: "Draw" },
 ];
 
 export function TacticalVttStage({
@@ -123,11 +126,29 @@ export function TacticalVttStage({
   const [pinLabel, setPinLabel] = useState("Watch Choke");
   const [pinGmOnly, setPinGmOnly] = useState(false);
 
+  // Camera zoom/pan, freehand draw & live tactical RPC badge states
+  const [zoom, setZoom] = useState(1);
+  const [panX, setPanX] = useState(0);
+  const [panY, setPanY] = useState(0);
+  const [drawKind, setDrawKind] = useState<"freehand" | "arrow">("freehand");
+  const [strokes, setStrokes] = useState<VttFreehandStroke[]>([]);
+  const [activeStrokePoints, setActiveStrokePoints] = useState<Array<{ x: number; y: number }>>([]);
+  const [rulerStart, setRulerStart] = useState<{ x: number; y: number } | null>(null);
+  const [pathCells, setPathCells] = useState<Array<{ x: number; y: number }>>([]);
+  const [pathBadge, setPathBadge] = useState("");
+  const [aoeServerBadge, setAoeServerBadge] = useState("");
+  const [coverBadge, setCoverBadge] = useState("");
+  const [exposureType, setExposureType] = useState<ExposureType>(
+    timeOfDay === "deep_indoor" ? "deep_indoor" : "outdoor",
+  );
+
   const { announce } = useAccessibility();
   const gridId = useId();
   const presetSelectId = useId();
   const topoSelectId = useId();
   const metricSelectId = useId();
+  const exposureSelectId = useId();
+  const drawKindSelectId = useId();
   const caliperDistId = useId();
   const caliperUnitId = useId();
   const aoeShapeId = useId();
@@ -242,6 +263,15 @@ export function TacticalVttStage({
               }))
             : prev.floors;
 
+        const rawExp = rawMap.exposure_type;
+        const nextExposure: ExposureType =
+          rawExp === "deep_indoor" || rawExp === "indoor_windowed" || rawExp === "outdoor"
+            ? rawExp
+            : prev.exposureType ?? "outdoor";
+        if (rawExp === "deep_indoor" || rawExp === "indoor_windowed" || rawExp === "outdoor") {
+          setExposureType(rawExp);
+        }
+
         return {
           ...prev,
           sceneId: String(rawMap.scene_id ?? prev.sceneId),
@@ -253,6 +283,7 @@ export function TacticalVttStage({
           lights: mappedLights,
           tokens: mappedTokens,
           annotations: liveAnns,
+          exposureType: nextExposure,
           cellElevations: (rawMap.cell_elevations as Record<string, number>) ?? {},
           difficultCells: Array.isArray(rawMap.difficult_cells)
             ? (rawMap.difficult_cells as string[])
@@ -424,14 +455,24 @@ export function TacticalVttStage({
     scene.walls.find((w) => w.wallId === "wall_crypt_door") ??
     scene.walls.find((w) => w.doorState !== "none");
   const cryptDoorOpen = cryptDoorWall?.doorState === "open";
-  const lutClamped = highContrast || timeOfDay === "deep_indoor";
+  const lutClamped = highContrast || timeOfDay === "deep_indoor" || exposureType === "deep_indoor";
   const effectiveLutLabel = highContrast
     ? "Neutral Clamped (High Contrast)"
-    : timeOfDay === "deep_indoor"
+    : exposureType === "deep_indoor" || timeOfDay === "deep_indoor"
       ? "Neutral Masked (Deep Indoor)"
-      : `Active (${timeOfDay})`;
+      : `Active (${exposureType})`;
 
-  const tokensList = useMemo(() => Object.values(scene.tokens), [scene.tokens]);
+  const tokensList = useMemo(
+    () =>
+      Object.values(scene.tokens).filter(
+        (t) =>
+          scene.activeFloorId === "floor_0" ||
+          !t.floorId ||
+          t.floorId === scene.activeFloorId ||
+          scene.floors.length <= 1,
+      ),
+    [scene.tokens, scene.activeFloorId, scene.floors.length],
+  );
   const observerTokenIds = useMemo(() => {
     const allies = tokensList.filter((t) => t.factionDisposition === "ally").map((t) => t.entityId);
     if (scene.tokens.npc_scout && !allies.includes("npc_scout")) {
@@ -567,6 +608,79 @@ export function TacticalVttStage({
     if (toolMode === "aoe") {
       setAoeOrigin({ x: cx, y: cy });
       setStatusMessage(`Moved ${aoeShape} AoE origin to (${cx}, ${cy}).`);
+      if (onVttAction && !isSpectator) {
+        void onVttAction("evaluate_aoe", {
+          shape: aoeShape,
+          origin_x: cx,
+          origin_y: cy,
+          origin_z: scene.cellElevations[`${cx},${cy}`] ?? 0,
+          radius: aoeRadius,
+          direction_deg: aoeDirectionDeg,
+          wall_clipped: aoeWallClipped,
+        }).then((res) => {
+          const hits = (res as { hit_token_ids?: string[] } | null)?.hit_token_ids;
+          if (Array.isArray(hits)) {
+            setAoeServerBadge(`Server AoE: ${hits.length} hit (${hits.join(", ") || "none"})`);
+          }
+        });
+      }
+      return;
+    }
+    if (toolMode === "ruler") {
+      if (!rulerStart) {
+        setRulerStart({ x: cx, y: cy });
+        setPathCells([{ x: cx, y: cy }]);
+        setStatusMessage(`Ruler start set at (${cx}, ${cy}). Select destination cell.`);
+      } else {
+        const start = rulerStart;
+        setPathCells([start, { x: cx, y: cy }]);
+        setRulerStart(null);
+        const actor = primaryToken;
+        if (actor && onVttAction && !isSpectator) {
+          void onVttAction("trace_path", {
+            token_id: actor.entityId,
+            waypoints: [
+              [start.x, start.y],
+              [cx, cy],
+            ],
+          }).then((res) => {
+            const r = res as { total_distance?: number; blocked?: boolean; distance_unit?: string } | null;
+            if (r) {
+              setPathBadge(
+                `Path: ${r.total_distance ?? 0} ${r.distance_unit ?? scene.scale.distanceUnit}${
+                  r.blocked ? " (Blocked)" : " (Clear)"
+                }`,
+              );
+            }
+          });
+        } else {
+          const d = compute3dDistance(scene.scale, start.x, start.y, 0, cx, cy, 0);
+          setPathBadge(`Path: ${d.distance3dWorld} ${d.distanceUnit}`);
+        }
+      }
+      return;
+    }
+    if (toolMode === "draw") {
+      if (drawKind === "arrow") {
+        if (activeStrokePoints.length === 0) {
+          setActiveStrokePoints([{ x: cx, y: cy }]);
+          setStatusMessage(`Arrow start set at (${cx}, ${cy}). Click destination cell.`);
+        } else {
+          const stroke: VttFreehandStroke = {
+            strokeId: `stk_${strokes.length + 1}`,
+            kind: "arrow",
+            color: "#38bdf8",
+            points: [activeStrokePoints[0], { x: cx, y: cy }],
+            floorId: scene.activeFloorId,
+          };
+          setStrokes((prev) => [...prev, stroke]);
+          setActiveStrokePoints([]);
+          setStatusMessage(`Added arrow from (${stroke.points[0].x},${stroke.points[0].y}) to (${cx},${cy}).`);
+        }
+      } else {
+        setActiveStrokePoints((prev) => [...prev, { x: cx, y: cy }]);
+        setStatusMessage(`Added freehand point (${cx}, ${cy}). Click Finish Stroke to save.`);
+      }
       return;
     }
     if (toolMode === "ping") {
@@ -843,6 +957,126 @@ export function TacticalVttStage({
           >
             Ping Cursor
           </button>
+          <span className="status-pill" data-testid="vtt-camera-readout">
+            Zoom: {Math.round(zoom * 100)}% ({panX},{panY})
+          </span>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setZoom((z) => Math.min(2.5, Number((z + 0.25).toFixed(2))))}
+          >
+            Zoom +
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => setZoom((z) => Math.max(0.5, Number((z - 0.25).toFixed(2))))}
+          >
+            Zoom -
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              setZoom(1);
+              setPanX(0);
+              setPanY(0);
+            }}
+          >
+            Reset Camera
+          </button>
+          <div className="control-inline">
+            <label htmlFor={exposureSelectId}>Exposure LUT</label>
+            <select
+              id={exposureSelectId}
+              value={exposureType}
+              onChange={(e) => {
+                const next = e.target.value as ExposureType;
+                setExposureType(next);
+                setScene((prev) => ({ ...prev, exposureType: next }));
+              }}
+            >
+              <option value="outdoor">Outdoor</option>
+              <option value="indoor_windowed">Indoor Windowed</option>
+              <option value="deep_indoor">Deep Indoor (Masked)</option>
+            </select>
+          </div>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isSpectator || !primaryToken}
+            onClick={() => {
+              if (!primaryToken) return;
+              const nextElev = scene.cellElevations[`${cursor.x},${cursor.y}`] ?? primaryToken.zElevation;
+              setScene((prev) => ({
+                ...prev,
+                tokens: {
+                  ...prev.tokens,
+                  [primaryToken.entityId]: {
+                    ...primaryToken,
+                    x: cursor.x,
+                    y: cursor.y,
+                    zElevation: nextElev,
+                  },
+                },
+              }));
+              setStatusMessage(`Moved ${primaryToken.perceivedName} to (${cursor.x}, ${cursor.y}).`);
+              if (onVttAction) {
+                void onVttAction("move_token", {
+                  token_id: primaryToken.entityId,
+                  x: cursor.x,
+                  y: cursor.y,
+                  z_elevation: nextElev,
+                });
+              }
+            }}
+          >
+            Move Token Here
+          </button>
+          <button
+            type="button"
+            className="btn btn-secondary"
+            disabled={isSpectator || !primaryToken}
+            onClick={() => {
+              if (!primaryToken) return;
+              const target =
+                tokensList.find((t) => t.factionDisposition === "hostile") ??
+                tokensList.find((t) => t.entityId !== primaryToken.entityId);
+              if (!target) {
+                setCoverBadge("Cover: no target");
+                return;
+              }
+              if (onVttAction) {
+                void onVttAction("evaluate_cover", {
+                  attacker_id: primaryToken.entityId,
+                  target_id: target.entityId,
+                }).then((res) => {
+                  const grade = String((res as { cover_grade?: string } | null)?.cover_grade ?? "none");
+                  setCoverBadge(`Cover (${target.perceivedName}): ${grade}`);
+                });
+              } else {
+                const localCov = evaluateCover(scene, primaryToken.entityId, target.entityId);
+                setCoverBadge(`Cover (${target.perceivedName}): ${localCov.coverGrade}`);
+              }
+            }}
+          >
+            Evaluate Cover
+          </button>
+          {pathBadge && (
+            <span className="status-pill" data-testid="vtt-path-badge">
+              {pathBadge}
+            </span>
+          )}
+          {aoeServerBadge && (
+            <span className="status-pill" data-testid="vtt-aoe-badge">
+              {aoeServerBadge}
+            </span>
+          )}
+          {coverBadge && (
+            <span className="status-pill" data-testid="vtt-cover-badge">
+              {coverBadge}
+            </span>
+          )}
           {canUseGmPerspective && (
             <button
               type="button"
@@ -1035,6 +1269,36 @@ export function TacticalVttStage({
               .join(", ") || "none"}
             )
           </span>
+          <button
+            type="button"
+            className="btn btn-primary"
+            onClick={() => {
+              if (onVttAction && !isSpectator) {
+                void onVttAction("evaluate_aoe", {
+                  shape: aoeShape,
+                  origin_x: aoeOrigin.x,
+                  origin_y: aoeOrigin.y,
+                  origin_z: scene.cellElevations[`${aoeOrigin.x},${aoeOrigin.y}`] ?? 0,
+                  radius: aoeRadius,
+                  direction_deg: aoeDirectionDeg,
+                  wall_clipped: aoeWallClipped,
+                }).then((res) => {
+                  const hits = (res as { hit_token_ids?: string[] } | null)?.hit_token_ids;
+                  if (Array.isArray(hits)) {
+                    setAoeServerBadge(
+                      `Server AoE: ${hits.length} hit (${hits.join(", ") || "none"})`,
+                    );
+                  }
+                });
+              } else {
+                setAoeServerBadge(
+                  `AoE: ${aoeEval.hitTokenIds.length} hit (${aoeEval.hitTokenIds.join(", ") || "none"})`,
+                );
+              }
+            }}
+          >
+            Evaluate AoE
+          </button>
           {Array.isArray((liveVtt?.aoe_preview as { hit_token_ids?: string[] } | undefined)?.hit_token_ids) && (
             <span className="status-pill">
               Server AoE Hits:{" "}
@@ -1042,6 +1306,61 @@ export function TacticalVttStage({
                 "none"}
             </span>
           )}
+        </div>
+      )}
+
+      {toolMode === "draw" && (
+        <div className="vtt-tool-subpanel" role="region" aria-label="Freehand and Arrow Draw Controls">
+          <div className="control-inline">
+            <label htmlFor={drawKindSelectId}>Stroke Kind</label>
+            <select
+              id={drawKindSelectId}
+              value={drawKind}
+              onChange={(e) => {
+                setDrawKind(e.target.value as "freehand" | "arrow");
+                setActiveStrokePoints([]);
+              }}
+            >
+              <option value="freehand">Freehand Path</option>
+              <option value="arrow">Tactical Arrow</option>
+            </select>
+          </div>
+          {drawKind === "freehand" && activeStrokePoints.length >= 2 && (
+            <button
+              type="button"
+              className="btn btn-primary"
+              onClick={() => {
+                setStrokes((prev) => [
+                  ...prev,
+                  {
+                    strokeId: `stk_${prev.length + 1}`,
+                    kind: "freehand",
+                    color: "#f59e0b",
+                    points: activeStrokePoints,
+                    floorId: scene.activeFloorId,
+                  },
+                ]);
+                setActiveStrokePoints([]);
+                setStatusMessage("Saved freehand stroke.");
+              }}
+            >
+              Finish Stroke
+            </button>
+          )}
+          <button
+            type="button"
+            className="btn btn-secondary"
+            onClick={() => {
+              setStrokes([]);
+              setActiveStrokePoints([]);
+              setStatusMessage("Cleared all drawings.");
+            }}
+          >
+            Clear Drawings
+          </button>
+          <span className="status-pill" data-testid="vtt-draw-count">
+            Drawings: {strokes.length}
+          </span>
         </div>
       )}
 
@@ -1124,8 +1443,27 @@ export function TacticalVttStage({
       >
         <PixiCanvasOverlay
           scene={scene}
+          fogStates={fogInfo.gridStates}
           affectedCells={aoeEval.affectedCells}
           stencil={activeStencil}
+          strokes={strokes}
+          pathCells={pathCells}
+          rulerLine={
+            pathCells.length >= 2
+              ? {
+                  x1: pathCells[0].x,
+                  y1: pathCells[0].y,
+                  x2: pathCells[pathCells.length - 1].x,
+                  y2: pathCells[pathCells.length - 1].y,
+                }
+              : null
+          }
+          zoom={zoom}
+          panX={panX}
+          panY={panY}
+          lutTintColor={lutTintColor}
+          highContrast={highContrast}
+          activeFloorId={scene.activeFloorId}
         />
         <div
           className="vtt-lut-overlay"

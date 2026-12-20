@@ -615,6 +615,46 @@ export function WorldAndDirectorStudio({
                   </div>
                 </div>
 
+                {liveNpcs.length > 0 && (
+                  <div className="panel" aria-label="NPC and Faction Relationship Matrix">
+                    <h4>NPC &amp; Faction Relationship Matrix</h4>
+                    <table>
+                      <thead>
+                        <tr>
+                          <th scope="col">NPC</th>
+                          <th scope="col">Disposition</th>
+                          <th scope="col">Topics</th>
+                          <th scope="col">Adjust</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {liveNpcs.map((n) => (
+                          <tr key={n.npc_id}>
+                            <td>{n.name}</td>
+                            <td>{n.disposition_tier}</td>
+                            <td>{n.topics.length}</td>
+                            <td>
+                              <button
+                                type="button"
+                                className="btn btn-secondary"
+                                disabled={readOnly || !onStudioAction}
+                                onClick={() =>
+                                  void onStudioAction?.("dialogue_adjust_disposition", {
+                                    npc_id: n.npc_id,
+                                    delta: 1,
+                                  })
+                                }
+                              >
+                                +1 Trust
+                              </button>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+
                 <ul className="drawer-list">
                   {topics.map((chip, idx) => {
                     const unlocked =
