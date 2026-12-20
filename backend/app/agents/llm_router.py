@@ -234,11 +234,17 @@ class AnthropicHttpTransport:
         if base.endswith("11434") or not base:
             base = "https://api.anthropic.com"
         url = f"{base}/v1/messages"
+        prompt_text = request.prompt_text
+        if request.json_schema is not None:
+            schema_txt = json.dumps(request.json_schema, sort_keys=True)
+            prompt_text = (
+                f"{prompt_text}\n\nRespond ONLY with valid JSON matching schema:\n{schema_txt}"
+            )
         payload: dict[str, object] = {
             "model": config.model,
             "max_tokens": 1024,
             "temperature": config.temperature,
-            "messages": [{"role": "user", "content": request.prompt_text}],
+            "messages": [{"role": "user", "content": prompt_text}],
         }
         headers = {
             "Content-Type": "application/json",
@@ -275,11 +281,16 @@ class GeminiHttpTransport:
         url = f"{base}/models/{config.model}:generateContent"
         if config.api_key:
             url = f"{url}?key={config.api_key}"
+        prompt_text = request.prompt_text
         gen_cfg: dict[str, object] = {"temperature": config.temperature}
         if request.json_schema is not None:
             gen_cfg["responseMimeType"] = "application/json"
+            schema_txt = json.dumps(request.json_schema, sort_keys=True)
+            prompt_text = (
+                f"{prompt_text}\n\nRespond ONLY with valid JSON matching schema:\n{schema_txt}"
+            )
         payload: dict[str, object] = {
-            "contents": [{"parts": [{"text": request.prompt_text}]}],
+            "contents": [{"parts": [{"text": prompt_text}]}],
             "generationConfig": gen_cfg,
         }
         req = urllib.request.Request(

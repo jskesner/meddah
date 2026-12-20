@@ -837,6 +837,16 @@ def apply_tier_up(
     grant = next((t for t in spec.tiers if t.tier == target_tier), None)
     if grant is None:
         raise KeyError(f"Unknown advancement tier {target_tier}.")
+    raw_cur_tier = entity.base_properties.get(tier_prop_id, 1)
+    cur_tier = (
+        int(raw_cur_tier)
+        if isinstance(raw_cur_tier, (int, float)) and not isinstance(raw_cur_tier, bool)
+        else 1
+    )
+    if target_tier <= cur_tier:
+        raise ValueError(
+            f"Entity is already at tier {cur_tier} (cannot re-apply tier {target_tier})."
+        )
     if not milestone and entity.pools.get(xp_pool_id, 0) < grant.xp_required:
         raise ValueError(
             f"Insufficient XP ({entity.pools.get(xp_pool_id, 0)} < {grant.xp_required})."

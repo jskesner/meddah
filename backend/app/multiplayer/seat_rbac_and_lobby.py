@@ -262,10 +262,18 @@ class LobbyManager:
             seat = self.seats[req.seat_id]
             if seat.kicked or seat.banned:
                 return None
-            if (
-                seat.device_token is None
-                or req.device_token == seat.device_token
-                or (req.invite_code and req.invite_code in self.invites)
+            is_privileged = seat.is_server_admin or seat.seat_role in {
+                "host",
+                "gm",
+                "co_gm",
+                "host_player",
+            }
+            if is_privileged:
+                if seat.device_token is not None and req.device_token == seat.device_token:
+                    return seat
+                return None
+            if (seat.device_token is not None and req.device_token == seat.device_token) or (
+                req.invite_code and req.invite_code in self.invites
             ):
                 return seat
         return None

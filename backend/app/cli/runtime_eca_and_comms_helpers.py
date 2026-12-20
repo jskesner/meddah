@@ -33,6 +33,7 @@ from app.ruleset_vm import (
     resolve_randomizer,
 )
 from app.safety import BUILTIN_TRIGGER_TAXONOMY, SafetyBoundaryKind, TriggerBoundaryEntry
+from app.storage import ChronicleLogEntry
 from app.storage.event_store import utc_now_iso
 from app.world_gen import WorldOverlayEngine, tick_faction_clock
 
@@ -564,8 +565,29 @@ def resolve_shout_turn(
                 )
     prop = resolve_shout_propagation(actor_name, speech_body or "...", cur_room_id, edges)
     lines: list[str] = [prop.room_text]
+    active_sid = (
+        rt.active_session_record.session_id if rt.active_session_record is not None else "default"
+    )
+    active_bid = rt.event_store.get_pins().active_branch_id
     for adj_id, bleed_txt in sorted(prop.adjacent_bleed.items()):
         lines.append(f"[{adj_id}] {bleed_txt}")
+        rt._log_counter += 1
+        rt.chronicle_store.append_log(
+            ChronicleLogEntry(
+                log_id=f"log_{rt._log_counter:06d}_{rt.engine.state.event_seq}",
+                campaign_id=rt.engine.campaign.campaign_id,
+                session_id=active_sid,
+                branch_id=active_bid,
+                event_seq=rt.engine.state.event_seq,
+                channel="comms_whispers",
+                speaker_name=actor_name,
+                room_id=adj_id,
+                text=bleed_txt,
+                created_at_iso=utc_now_iso(seq=rt._log_counter),
+            )
+        )
+        if adj_id in rt.split_party_engine.rooms:
+            rt.split_party_engine.rooms[adj_id].room_log.append(bleed_txt)
 
     ent = rt.engine.state.entities.get(actor_eid)
     if ent is not None and is_pillar_active(rt.engine.ruleset, "stealth"):

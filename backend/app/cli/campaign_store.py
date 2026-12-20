@@ -764,6 +764,7 @@ class HeadlessLibraryStore:
             return
         if self._active_runtime is not None and self._active_runtime.engine is self._active_engine:
             self._active_runtime.sync_event_store()
+            self._active_runtime._save_runtime_state()
         cid = self._active_engine.campaign.campaign_id
         cdir = self._campaign_dir(cid)
         cdir.mkdir(parents=True, exist_ok=True)
@@ -973,7 +974,12 @@ class HeadlessLibraryStore:
             self._active_runtime.chronicle_store.rewind_logs(cid, after_event_seq=target_event_seq)
             self._active_runtime.deed_ledger.rewind_deeds(cid, after_event_seq=target_event_seq)
         cp = self._active_engine.rewind_to_event(target_event_seq)
-        self._rebuild_active_runtime()
+        rebuilt = self._rebuild_active_runtime()
+        if rebuilt is not None:
+            from app.cli.session_director_ops import sync_adventure_quest_stages
+
+            sync_adventure_quest_stages(rebuilt)
+            rebuilt._save_runtime_state()
         self._persist_active_engine()
         return cp
 
