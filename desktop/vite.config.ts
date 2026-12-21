@@ -2,9 +2,20 @@
 import react from "@vitejs/plugin-react";
 import { defineConfig } from "vite";
 
+const PROD_CSP_META = `<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self' data:; connect-src 'self' http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:* https: wss:; object-src 'none'; base-uri 'self';" />`;
+
 export default defineConfig({
   base: "./",
-  plugins: [react()],
+  plugins: [
+    react(),
+    {
+      name: "meddah-prod-csp",
+      apply: "build",
+      transformIndexHtml(html) {
+        return html.replace("</head>", `    ${PROD_CSP_META}\n  </head>`);
+      },
+    },
+  ],
   build: {
     target: "esnext",
     outDir: "dist",

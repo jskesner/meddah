@@ -41,6 +41,7 @@ function resolvePythonBinary(repoRoot, env = process.env) {
  *   aiProvider?: string,
  *   campaign?: string,
  *   ruleset?: string,
+ *   webClientDir?: string,
  * }} [options]
  * @returns {{ args: string[], host: string, port: number, serverMode: string, aiProvider: string, dataDir: string, launchMode: string }}
  */
@@ -73,6 +74,9 @@ function buildServeArgs(options = {}) {
     aiProvider,
     "--serve-web-client",
   ];
+  if (options.webClientDir && options.webClientDir.trim()) {
+    args.push("--web-client-dir", options.webClientDir.trim());
+  }
   if (options.campaign && options.campaign.trim()) {
     args.push("--campaign", options.campaign.trim());
   }
@@ -143,12 +147,31 @@ function probeHealth(port) {
 class SidecarManager {
   /**
    * @param {string} repoRoot
+   * @param {{ defaultDataDir?: string, webClientDir?: string, isPackaged?: boolean }} [options]
    */
-  constructor(repoRoot) {
+  constructor(repoRoot, options = {}) {
     this.repoRoot = repoRoot;
+    this.defaultDataDir =
+      (options.defaultDataDir && options.defaultDataDir.trim()) ||
+      path.join(repoRoot, "data");
+    this.webClientDir = (options.webClientDir && options.webClientDir.trim()) || "";
+    this.isPackaged = Boolean(options.isPackaged);
     this.child = null;
     this.logs = [];
     this.meta = null;
+  }
+
+  /**
+   * Resolve sidecar data directory consistently across dev & packaged Electron.
+   * @param {string | undefined} rawOption
+   * @returns {string}
+   */
+  resolveDataDir(rawOption) {
+    const trimmed = typeof rawOption === "string" ? rawOption.trim() : "";
+    if (!trimmed || (this.isPackaged && trimmed === "./data")) {
+      return this.defaultDataDir;
+    }
+    return path.isAbsolute(trimmed) ? trimmed : path.resolve(this.repoRoot, trimmed);
   }
 
   _appendLogs(rawText) {
@@ -216,14 +239,16 @@ class SidecarManager {
     this.logs = [];
 
     const backendDir = path.join(this.repoRoot, "backend");
-    const rawDataDir =
-      (options.dataDir && options.dataDir.trim()) ||
-      path.join(this.repoRoot, "data");
-    const resolvedDataDir = path.isAbsolute(rawDataDir)
-      ? rawDataDir
-      : path.resolve(backendDir, rawDataDir);
+    const resolvedDataDir = this.resolveDataDir(options.dataDir);
+    fs.mkdirSync(resolvedDataDir, { recursive: true });
+    const webClientDir =
+      this.webClientDir && fs.existsSync(this.webClientDir) ? this.webClientDir : undefined;
 
-    const built = buildServeArgs({ ...options, dataDir: resolvedDataDir });
+    const built = buildServeArgs({
+      ...options,
+      dataDir: resolvedDataDir,
+      webClientDir,
+    });
     const adminToken = ensureLocalAdminToken(resolvedDataDir);
     const pythonBin = resolvePythonBinary(this.repoRoot, process.env);
 

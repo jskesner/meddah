@@ -209,17 +209,19 @@ export function HandoutsDrawer({
                 {handoutStatus}
               </p>
             )}
-            <div className="field-check">
-              <input
-                id="handout-fluency-toggle"
-                type="checkbox"
-                checked={fluentCipher}
-                onChange={(e) => setFluentCipher(e.target.checked)}
-              />
-              <label htmlFor="handout-fluency-toggle">
-                Character Fluent in High Ashfall Cipher
-              </label>
-            </div>
+            {!liveHandouts && (
+              <div className="field-check">
+                <input
+                  id="handout-fluency-toggle"
+                  type="checkbox"
+                  checked={fluentCipher}
+                  onChange={(e) => setFluentCipher(e.target.checked)}
+                />
+                <label htmlFor="handout-fluency-toggle">
+                  Character Fluent in High Ashfall Cipher
+                </label>
+              </div>
+            )}
             {seatRole === "gm" && (
               <form
                 className="a11y-field-grid panel"

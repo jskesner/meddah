@@ -87,6 +87,15 @@ export function LibraryAndServerHub() {
   const [pvpCovertPolicy, setPvpCovertPolicy] = useState(
     session.lobbyStatus?.policy.pvp_covert_policy || "disabled",
   );
+  useEffect(() => {
+    const lobby = session.lobbyStatus;
+    if (!lobby) return;
+    setLobbyTier(lobby.connection.tier || "lan_direct");
+    setPublicUrl(lobby.connection.public_url || "");
+    setRequireWaitingRoom(Boolean(lobby.connection.require_waiting_room));
+    setSpectatorDelay(String(lobby.connection.spectator_delay_seconds ?? 0));
+    setPvpCovertPolicy(lobby.policy.pvp_covert_policy || "disabled");
+  }, [session.lobbyStatus]);
   const [inviteRole, setInviteRole] = useState<SeatRoleId>("player");
   const [inviteMaxUses, setInviteMaxUses] = useState("1");
   const [rotatedToken, setRotatedToken] = useState<string | null>(null);
@@ -135,7 +144,11 @@ export function LibraryAndServerHub() {
 
   async function handleStartSidecar(mode: "solo" | "host_multiplayer") {
     const resolvedHost =
-      mode === "host_multiplayer" && bindHost === "127.0.0.1" ? "0.0.0.0" : bindHost;
+      mode === "host_multiplayer" && bindHost === "127.0.0.1"
+        ? "0.0.0.0"
+        : mode === "solo" && bindHost === "0.0.0.0"
+          ? "127.0.0.1"
+          : bindHost;
     setSidecarMode(mode);
     if (resolvedHost !== bindHost) setBindHost(resolvedHost);
     try {

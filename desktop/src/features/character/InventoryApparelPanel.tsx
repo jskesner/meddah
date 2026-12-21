@@ -244,7 +244,7 @@ export function InventoryApparelPanel({
                         className="btn btn-secondary"
                         onClick={() => onToggleEquip(item.itemId)}
                       >
-                        Equip {item.name}
+                        {item.equippedLayer ? `Unequip ${item.name}` : `Equip ${item.name}`}
                       </button>
                       {onWearDoff && (
                         <button

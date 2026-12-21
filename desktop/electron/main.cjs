@@ -6,7 +6,15 @@ const { app, BrowserWindow, dialog, ipcMain, safeStorage, session } = require("e
 const { SidecarManager } = require("./sidecarManager.cjs");
 
 const runtimeRoot = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, "..", "..");
-const sidecar = new SidecarManager(runtimeRoot);
+const defaultDataDir = app.isPackaged
+  ? path.join(app.getPath("userData"), "data")
+  : path.join(runtimeRoot, "data");
+const webClientDir = path.join(__dirname, "..", "dist");
+const sidecar = new SidecarManager(runtimeRoot, {
+  defaultDataDir,
+  webClientDir,
+  isPackaged: app.isPackaged,
+});
 let mainWindow = null;
 let isQuitting = false;
 

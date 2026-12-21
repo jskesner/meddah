@@ -286,6 +286,7 @@ export function PixiCanvasOverlay({
     let cancelled = false;
     void (async () => {
       try {
+        await import("pixi.js/unsafe-eval");
         const pixi = await import("pixi.js");
         if (cancelled) return;
         const app = new pixi.Application();
@@ -305,8 +306,12 @@ export function PixiCanvasOverlay({
         const handle: PixiRuntimeHandle = { pixi, app, world };
         runtimeRef.current = handle;
         drawScene(handle);
-      } catch {
+      } catch (err) {
         // Gracefully skip WebGL/Canvas setup when browser graphics drivers are absent.
+        const mode = (import.meta as { env?: { MODE?: string } }).env?.MODE;
+        if (mode !== "test") {
+          console.warn("[Meddah VTT] PixiJS initialization skipped:", err);
+        }
       }
     })();
 

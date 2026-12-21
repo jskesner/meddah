@@ -2041,18 +2041,35 @@ class SessionRuntime:
             "telepathy",
             "send",
         }
-        if exp_head in speech_verbs or expanded.startswith('"'):
-            speech_body = (
-                expanded.strip('" ')
-                if expanded.startswith('"')
-                else (expanded[len(exp_tokens[0]) :].strip() if exp_tokens else expanded)
-            )
+        has_explicit_comms_channel = (
+            bool(channel)
+            and channel.strip().lower() not in {"say", "ooc", "whisper"}
+            and not expanded.startswith("/")
+        )
+        if exp_head in speech_verbs or expanded.startswith('"') or has_explicit_comms_channel:
+            if expanded.startswith('"'):
+                speech_body = expanded.strip('" ')
+            elif exp_head in speech_verbs:
+                speech_body = expanded[len(exp_tokens[0]) :].strip() if exp_tokens else expanded
+            else:
+                speech_body = expanded.strip()
             eid = self.engine.active_entity_id
             ent = self.engine.state.entities[eid]
             view = compute_entity_view(self.engine.ruleset, ent)
             cur_rm_id = self.engine.entity_rooms.get(eid, self.engine.adventure.start_room_id)
             cur_rm = self.engine.rooms[cur_rm_id]
-            lang_blk = self.languages.get(language) if language else None
+            lang_blk = None
+            if language:
+                lang_blk = self.languages.get(language)
+                if lang_blk is None:
+                    lang_norm = language.strip().lower()
+                    for cand_lang in self.languages.values():
+                        if (
+                            cand_lang.language_id.lower() == lang_norm
+                            or cand_lang.label.lower() == lang_norm
+                        ):
+                            lang_blk = cand_lang
+                            break
             medium = self.mediums.get(channel) if channel else None
             if medium is None and exp_head in {"radio", "comm", "vox"}:
                 medium = self.mediums.get("tuned_comms")
@@ -2163,7 +2180,11 @@ class SessionRuntime:
 
             lang_prefix = f" [{lang_blk.label}]" if lang_blk else ""
             ch_prefix = f"[{channel}] " if channel else ""
-            verb_lbl = "say" if expanded.startswith('"') else (exp_head or "say")
+            verb_lbl = (
+                "say"
+                if expanded.startswith('"')
+                else (exp_head if exp_head in speech_verbs else "transmit")
+            )
             rendered = f'{ch_prefix}{speaker_state.name} ({verb_lbl}){lang_prefix}: "{speech_body}"'
             if lang_meta is not None:
                 self.last_turn_ws_meta = {"language_meta": lang_meta}

@@ -437,10 +437,18 @@ export function CharacterWorkspace({
 
   function handleApplyBuilder(payload: BuilderApplyPayload) {
     if (onSheetAction) {
-      void onSheetAction("apply_character_creation", {
-        name: payload.name,
-        selections: payload.selections ?? {},
-      });
+      const sels = payload.selections ?? {};
+      void (async () => {
+        await onSheetAction("apply_character_creation", {
+          name: payload.name,
+          selections: sels,
+        });
+        if (Object.keys(sels).length === 0 && Object.keys(payload.statsPatch ?? {}).length > 0) {
+          await onSheetAction("sheet_override", {
+            property_overrides: payload.statsPatch,
+          });
+        }
+      })();
     }
     setSheet((prev) => ({
       ...prev,
@@ -908,16 +916,19 @@ export function CharacterWorkspace({
                       void onSheetAction("equip_item", { item_id: itemId, slot_id: firstSlot });
                     }
                   }
-                  setSheet((prev) => ({
-                    ...prev,
-                    inventory: prev.inventory.map((item) => {
-                      if (item.itemId !== itemId) return item;
-                      if (item.equippedLayer) {
-                        return { ...item, equippedLayer: null, containerId: "expedition_pack" };
-                      }
-                      return { ...item, equippedLayer: "cloak_accessories", containerId: null };
-                    }),
-                  }));
+                  setSheet((prev) => {
+                    const fallbackContainer = prev.containers[0]?.containerId ?? "root_carry";
+                    return {
+                      ...prev,
+                      inventory: prev.inventory.map((item) => {
+                        if (item.itemId !== itemId) return item;
+                        if (item.equippedLayer) {
+                          return { ...item, equippedLayer: null, containerId: fallbackContainer };
+                        }
+                        return { ...item, equippedLayer: "cloak_accessories", containerId: null };
+                      }),
+                    };
+                  });
                   appendAudit("INVENTORY_EQUIP", `Toggled equip state on item '${itemId}'.`);
                 }}
                 onMoveToContainer={(itemId, containerId) => {
