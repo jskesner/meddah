@@ -422,7 +422,7 @@ def handle_pre_engine_command(
         pending = rt.pending_blunder_warning
         rt.pending_blunder_warning = None
         if pending is None:
-            return MudTurnResult(
+            no_op_res = MudTurnResult(
                 command_raw=stripped,
                 category="meta",
                 current_room_id=room_id,
@@ -432,6 +432,7 @@ def handle_pre_engine_command(
                 output_lines=("No pending blunder confirmation.",),
                 adventure_outcome=rt.engine.adventure_outcome,
             )
+            return rt.record_mud_turn(no_op_res, seat_id=seat_id)
         orig = str(pending["command_raw"])
         return rt.execute_mud_command(
             orig,
@@ -469,7 +470,7 @@ def handle_pre_engine_command(
             proposal.stakes_summary,
             prefer_substitution=True,
         ).output_text
-        return MudTurnResult(
+        stunt_res = MudTurnResult(
             command_raw=stripped,
             category="meta",
             current_room_id=room_id,
@@ -486,6 +487,7 @@ def handle_pre_engine_command(
             ),
             adventure_outcome=rt.engine.adventure_outcome,
         )
+        return rt.record_mud_turn(stunt_res, seat_id=seat_id)
 
     if lower in {"hint", "/hint"}:
         res = rt.engine.execute_command("hint", seat_id=seat_id, seat_role=seat_role)
@@ -530,7 +532,7 @@ def handle_pre_engine_command(
             rt.pending_abandonments[qid] = prop
             if prop.status == "abandoned":
                 rt.quests[qid] = finalize_quest_abandonment(rt.quests[qid], prop)
-            return MudTurnResult(
+            abandon_res = MudTurnResult(
                 command_raw=stripped,
                 category="meta",
                 current_room_id=room_id,
@@ -542,6 +544,7 @@ def handle_pre_engine_command(
                 ),
                 adventure_outcome=rt.engine.adventure_outcome,
             )
+            return rt.record_mud_turn(abandon_res, seat_id=seat_id)
 
     return None
 

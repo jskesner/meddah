@@ -87,36 +87,42 @@ export function AdvancementDrawer({
           </div>
         )}
 
-        {liveAdvancement && liveOptions.length > 0 ? (
-          <ul className="drawer-list" aria-label="Ruleset Progression Options">
-            {liveOptions.map((opt) => {
-              const optId = String(opt.id ?? "advance");
-              const optLabel = String(opt.label ?? optId);
-              const optParadigm = String(opt.paradigm ?? liveAdvancement.paradigm);
-              const eligible = opt.eligible !== false;
-              const isApplied = liveAdvancement.applied_ids.includes(optId);
-              return (
-                <li key={optId} className="mud-log-row">
-                  <div>
-                    <strong>{optLabel}</strong> ({optParadigm})
-                    {opt.detail ? <div className="vtt-muted-note">{String(opt.detail)}</div> : null}
-                  </div>
-                  {isApplied ? (
-                    <span className="status-pill">Applied</span>
-                  ) : (
-                    <button
-                      type="button"
-                      className="btn btn-primary"
-                      disabled={!eligible}
-                      onClick={() => onCommitAdvancement(optId, optParadigm)}
-                    >
-                      Commit {optLabel}
-                    </button>
-                  )}
-                </li>
-              );
-            })}
-          </ul>
+        {liveAdvancement ? (
+          liveOptions.length > 0 ? (
+            <ul className="drawer-list" aria-label="Ruleset Progression Options">
+              {liveOptions.map((opt) => {
+                const optId = String(opt.id ?? "advance");
+                const optLabel = String(opt.label ?? optId);
+                const optParadigm = String(opt.paradigm ?? liveAdvancement.paradigm);
+                const eligible = opt.eligible !== false;
+                const isApplied = liveAdvancement.applied_ids.includes(optId);
+                return (
+                  <li key={optId} className="mud-log-row">
+                    <div>
+                      <strong>{optLabel}</strong> ({optParadigm})
+                      {opt.detail ? <div className="vtt-muted-note">{String(opt.detail)}</div> : null}
+                    </div>
+                    {isApplied ? (
+                      <span className="status-pill">Applied</span>
+                    ) : (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        disabled={!eligible}
+                        onClick={() => onCommitAdvancement(optId, optParadigm)}
+                      >
+                        Commit {optLabel}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          ) : (
+            <p className="vtt-muted-note" role="status">
+              No eligible advancements available yet.
+            </p>
+          )
         ) : (
           <ul className="drawer-list">
             {advancements.map((adv) => {

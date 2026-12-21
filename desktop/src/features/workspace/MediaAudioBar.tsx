@@ -93,17 +93,21 @@ export function MediaAudioBar({
       try {
         const res = await onCallRpc<{
           segments?: Array<{ text?: string }>;
+          tts?: { segments?: Array<{ text?: string }> };
           backend_used?: string;
         }>("media.action", {
           action: "synthesize_tts",
           text,
         });
-        const synthText = Array.isArray(res?.segments)
-          ? res.segments
-              .map((s) => (typeof s?.text === "string" ? s.text : ""))
-              .filter(Boolean)
-              .join(" ")
-          : "";
+        const segList = Array.isArray(res?.tts?.segments)
+          ? res.tts.segments
+          : Array.isArray(res?.segments)
+            ? res.segments
+            : [];
+        const synthText = segList
+          .map((s) => (typeof s?.text === "string" ? s.text : ""))
+          .filter(Boolean)
+          .join(" ");
         if (synthText) text = synthText;
         await onRefreshSnapshot?.();
       } catch {

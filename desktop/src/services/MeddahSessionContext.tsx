@@ -160,6 +160,8 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   const explicitDisconnectRef = useRef(false);
   const reconnectAttemptsRef = useRef(0);
   const reconnectTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const isAdminRef = useRef(false);
+  isAdminRef.current = isAdmin;
 
   const clearReconnectTimer = useCallback(() => {
     if (reconnectTimerRef.current !== null) {
@@ -189,6 +191,20 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     try {
       const snap = await client.rpc<SessionSnapshot>("session.snapshot");
       setSnapshot(snap);
+      if (snap.campaign?.campaign_id) {
+        setSessionStatus((prev) => {
+          if (prev?.active_campaign_id === snap.campaign.campaign_id) return prev;
+          return {
+            active_campaign_id: snap.campaign.campaign_id,
+            active_ruleset: snap.campaign.ruleset ?? prev?.active_ruleset ?? null,
+            ruleset_hash: prev?.ruleset_hash ?? null,
+            server_mode: prev?.server_mode ?? "table",
+            ai_provider: prev?.ai_provider ?? "none",
+            checkpoint_count: prev?.checkpoint_count ?? 0,
+            event_seq: prev?.event_seq ?? 0,
+          };
+        });
+      }
       if (snap.filtered_seat_view?.seat_role) {
         setSeatRole(snap.filtered_seat_view.seat_role);
       }
@@ -217,12 +233,15 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
           setRulesets(rsets);
           setLobbyStatus(lobby);
           setGpuInfo(gpu);
+          isAdminRef.current = true;
           setIsAdmin(true);
         } catch {
           adminOk = false;
+          isAdminRef.current = false;
           setIsAdmin(false);
         }
       } else {
+        isAdminRef.current = false;
         setIsAdmin(false);
       }
 
@@ -447,7 +466,18 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     }
     setConnectionState("offline");
     setLaunchMode("offline");
+    isAdminRef.current = false;
     setIsAdmin(false);
+    setToken("");
+    setCampaigns([]);
+    setRulesets([]);
+    setGpuInfo(null);
+    setLastValidation(null);
+    setLatestInvite(null);
+    setLatestApprovedSeatToken(null);
+    setWaitingRequestId(null);
+    setRulesetSyncStatus(null);
+    setActivePopupHandout(null);
     setSessionStatus(null);
     setLobbyStatus(null);
     setSnapshot(null);
@@ -582,7 +612,18 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     clientRef.current = null;
     setConnectionState("offline");
     setLaunchMode("offline");
+    isAdminRef.current = false;
     setIsAdmin(false);
+    setToken("");
+    setCampaigns([]);
+    setRulesets([]);
+    setGpuInfo(null);
+    setLastValidation(null);
+    setLatestInvite(null);
+    setLatestApprovedSeatToken(null);
+    setWaitingRequestId(null);
+    setRulesetSyncStatus(null);
+    setActivePopupHandout(null);
     setSessionStatus(null);
     setLobbyStatus(null);
     setSnapshot(null);
@@ -706,10 +747,15 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
 
   const runAndRefresh = async <T,>(fn: (c: MeddahApiClient) => Promise<T>): Promise<T> => {
     setErrorMessage(null);
-    const client = requireClient();
-    const out = await fn(client);
-    await syncWithClient(client, isAdmin);
-    return out;
+    try {
+      const client = requireClient();
+      const out = await fn(client);
+      await syncWithClient(client, isAdminRef.current);
+      return out;
+    } catch (err) {
+      setErrorMessage(err instanceof Error ? err.message : String(err));
+      throw err;
+    }
   };
 
   const sendMudCommand = useCallback(
@@ -720,15 +766,20 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
       const client = clientRef.current;
       if (!client) return null;
       setErrorMessage(null);
-      const res = await client.rpc<MudTurnResult>("mud.command", {
-        command,
-        ...(opts?.channel ? { channel: opts.channel } : {}),
-        ...(opts?.language ? { language: opts.language } : {}),
-      });
-      await syncWithClient(client, isAdmin);
-      return res;
+      try {
+        const res = await client.rpc<MudTurnResult>("mud.command", {
+          command,
+          ...(opts?.channel ? { channel: opts.channel } : {}),
+          ...(opts?.language ? { language: opts.language } : {}),
+        });
+        await syncWithClient(client, isAdminRef.current);
+        return res;
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+        throw err;
+      }
     },
-    [isAdmin, syncWithClient],
+    [syncWithClient],
   );
 
   const createCampaign = useCallback(
@@ -838,16 +889,16 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         connection_descriptor: Record<string, unknown>;
       }>("lobby.create_invite", params);
       setLatestInvite(res);
-      await syncWithClient(client, isAdmin);
+      await syncWithClient(client, isAdminRef.current);
     },
-    [isAdmin, syncWithClient],
+    [syncWithClient],
   );
 
   const revokeInvite = useCallback(
     async (inviteCode: string) => {
       await runAndRefresh((c) => c.rpc("lobby.revoke_invite", { invite_code: inviteCode }));
     },
-    [isAdmin, syncWithClient],
+    [syncWithClient],
   );
 
   const approveWaitingRequest = useCallback(
@@ -857,9 +908,9 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
         request_id: requestId,
       });
       setLatestApprovedSeatToken(res.seat_token);
-      await syncWithClient(client, isAdmin);
+      await syncWithClient(client, isAdminRef.current);
     },
-    [isAdmin, syncWithClient],
+    [syncWithClient],
   );
 
   const rejectWaitingRequest = useCallback(
@@ -918,9 +969,14 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     ) => {
       const client = requireClient();
       setErrorMessage(null);
-      const out = await client.rpc<Record<string, unknown>>(method, { action, ...params });
-      await refreshSnapshotWithClient(client, sessionStatus?.active_campaign_id ?? "active");
-      return out;
+      try {
+        const out = await client.rpc<Record<string, unknown>>(method, { action, ...params });
+        await refreshSnapshotWithClient(client, sessionStatus?.active_campaign_id ?? "active");
+        return out;
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+        throw err;
+      }
     },
     [refreshSnapshotWithClient, sessionStatus?.active_campaign_id],
   );
@@ -965,7 +1021,13 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
     async <T = Record<string, unknown>,>(method: string, params: Record<string, unknown> = {}) => {
       const client = requireClient();
       setErrorMessage(null);
-      const out = await client.rpc<T>(method, params);
+      let out: T;
+      try {
+        out = await client.rpc<T>(method, params);
+      } catch (err) {
+        setErrorMessage(err instanceof Error ? err.message : String(err));
+        throw err;
+      }
       if (
         method === "ruleset.save" ||
         method === "ruleset.wizard" ||

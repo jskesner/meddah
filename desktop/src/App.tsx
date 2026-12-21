@@ -167,6 +167,8 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   const { profile, announce } = useAccessibility();
   const session = useMeddahSession();
   const appliedThemeCampaignRef = useRef<string | null>(null);
+  const hadLiveSnapshotRef = useRef(false);
+  const userModifiedHotbarRef = useRef(false);
 
   const isGmRole =
     session.seatRole === "host" || session.seatRole === "gm" || session.seatRole === "co_gm";
@@ -189,7 +191,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   }, [workspacePreset]);
 
   useEffect(() => {
-    saveStoredJson(STORAGE_KEYS.hotbarSlots, hotbarSlots);
+    if (userModifiedHotbarRef.current) {
+      saveStoredJson(STORAGE_KEYS.hotbarSlots, hotbarSlots);
+    }
   }, [hotbarSlots]);
 
   useEffect(() => {
@@ -200,7 +204,18 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
 
   useEffect(() => {
     const snap = session.snapshot;
-    if (!snap) return;
+    if (!snap) {
+      if (hadLiveSnapshotRef.current) {
+        hadLiveSnapshotRef.current = false;
+        appliedThemeCampaignRef.current = null;
+        setCampaignLabel("Meddah Sandbox (Offline)");
+        setEntries([]);
+        setTimeSkip(null);
+        setElapsedSeconds(0);
+      }
+      return;
+    }
+    hadLiveSnapshotRef.current = true;
 
     setCampaignLabel(`${snap.campaign.name} (${snap.campaign.ruleset})`);
     setElapsedSeconds(snap.timepiece.elapsed_world_seconds);
@@ -304,7 +319,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       ]
     : undefined;
   const liveLanguages = session.snapshot?.comms?.languages?.length
-    ? session.snapshot.comms.languages.map((l) => l.label)
+    ? session.snapshot.comms.languages.map((l) => ({ id: l.id, label: l.label }))
     : undefined;
 
   const moduleList = session.snapshot?.modules?.modules ?? [];
@@ -338,7 +353,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       }
       const chParam =
         channel !== "say" && channel !== "ooc" && channel !== "whisper" ? channel : undefined;
-      const langParam = language !== "Common" ? language.toLowerCase() : undefined;
+      const langParam = language && language.toLowerCase() !== "common" ? language : undefined;
       void session.sendMudCommand(wireCmd, { channel: chParam, language: langParam });
       return;
     }
@@ -372,6 +387,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   function handleVoteTimeSkip(vote: TimeSkipVote) {
     if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
       void session.callDirectorAction("timeskip_vote", { choice: vote });
+      return;
     }
     if (!timeSkip) return;
     if (vote === "approve") {
@@ -389,6 +405,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   function handleScheduleConcurrent(activity: string) {
     if (session.connectionState === "connected" && session.sessionStatus?.active_campaign_id) {
       void session.callDirectorAction("timeskip_schedule", { activity_label: activity });
+      return;
     }
     if (!timeSkip) return;
     setTimeSkip({
@@ -425,19 +442,28 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   }
 
   function handleOnboardingComplete(cfg: OnboardingConfig) {
-    if (session.connectionState === "connected" && session.isAdmin) {
-      void applyPostConnectOnboarding(cfg);
+    const canProvisionLive =
+      session.isAdmin || session.seatRole === "gm" || session.seatRole === "host_player";
+    if (session.connectionState === "connected" && canProvisionLive) {
+      void applyPostConnectOnboarding(cfg).catch((err) => {
+        announce(err instanceof Error ? err.message : String(err));
+      });
       return;
     }
     if (session.connectionState !== "connected" && session.hasSidecarBridge) {
       const provider =
         cfg.hardwareTier === "tier_a" ? "none" : cfg.hardwareTier === "tier_b" ? "ollama" : "openai";
-      void session
-        .startLocalSidecar({
-          launchMode: cfg.playMode === "hosted_multiplayer" ? "host_multiplayer" : "solo",
-          aiProvider: provider,
-        })
-        .then(() => applyPostConnectOnboarding(cfg));
+      void (async () => {
+        try {
+          await session.startLocalSidecar({
+            launchMode: cfg.playMode === "hosted_multiplayer" ? "host_multiplayer" : "solo",
+            aiProvider: provider,
+          });
+          await applyPostConnectOnboarding(cfg);
+        } catch (err) {
+          announce(err instanceof Error ? err.message : String(err));
+        }
+      })();
       return;
     }
     setCampaignLabel(`${cfg.worldStarter} (${cfg.rulesetId} · ${cfg.hardwareTier})`);
@@ -573,6 +599,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
   }, [hotbarSlots, isConnectedNonGm, keybindings, session.callSafetyAction, session.connectionState]);
 
   function handlePinCapabilityToHotbar(cap: CapabilityEntry) {
+    userModifiedHotbarRef.current = true;
     setHotbarSlots((prev) => {
       if (prev.some((slot) => slot.label === cap.name)) return prev;
       return [
@@ -841,7 +868,10 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
               hintStage={session.snapshot?.director?.hint_stage}
               capabilities={session.snapshot?.character?.capabilities}
               customCommands={session.snapshot?.mud?.custom_commands}
-              onReorderHotbar={setHotbarSlots}
+              onReorderHotbar={(next) => {
+                userModifiedHotbarRef.current = true;
+                setHotbarSlots(next);
+              }}
               onDirectorAction={
                 session.connectionState === "connected" ? session.callDirectorAction : undefined
               }
@@ -1005,6 +1035,7 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
                   label: "Short Rest / Scout Beat",
                   duration_seconds: 600,
                 });
+                return;
               }
               setTimeSkip({
                 proposalId: `ts_${elapsedSeconds}`,
@@ -1077,7 +1108,9 @@ function MeddahWorkspaceShell({ initialThemeId = "obsidian_grimdark" }: { initia
       <AccessibilityDialog open={a11yOpen} onClose={() => setA11yOpen(false)} />
       <HandoutsDrawer
         open={handoutsOpen}
-        seatRole={session.seatRole === "gm" || session.seatRole === "host" || session.seatRole === "co_gm" ? "gm" : "player"}
+        seatRole={
+          isGmRole || (session.seatRole === "host_player" && !isSpoilerShielded) ? "gm" : "player"
+        }
         liveHandouts={session.snapshot?.handouts}
         onHandoutAction={
           session.connectionState === "connected" ? session.callHandoutAction : undefined

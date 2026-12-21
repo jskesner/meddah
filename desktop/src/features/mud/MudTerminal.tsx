@@ -27,7 +27,9 @@ const DEFAULT_COMMS_CHANNELS: readonly { id: CommsChannelId; label: string }[] =
   { id: "ooc", label: "OOC (//)" },
 ];
 
-const DEFAULT_LANGUAGES: readonly string[] = ["Common"];
+const DEFAULT_LANGUAGES: readonly { id: string; label: string }[] = [
+  { id: "Common", label: "Common" },
+];
 
 export function MudTerminal({
   entries,
@@ -61,7 +63,7 @@ export function MudTerminal({
   hotbarSlots: readonly HotbarSlot[];
   timeSkip: TimeSkipProposalState | null;
   commsChannels?: readonly { id: CommsChannelId; label: string }[];
-  languages?: readonly string[];
+  languages?: readonly (string | { id: string; label: string })[];
   capabilities?: readonly { action_id: string; label?: string }[];
   customCommands?: readonly { verb: string }[];
   onReorderHotbar?: (slots: HotbarSlot[]) => void;
@@ -122,7 +124,10 @@ export function MudTerminal({
 }) {
   const activeChannels =
     commsChannels && commsChannels.length > 0 ? commsChannels : DEFAULT_COMMS_CHANNELS;
-  const activeLanguages = languages && languages.length > 0 ? languages : DEFAULT_LANGUAGES;
+  const activeLanguages: readonly { id: string; label: string }[] =
+    languages && languages.length > 0
+      ? languages.map((lang) => (typeof lang === "string" ? { id: lang, label: lang } : lang))
+      : DEFAULT_LANGUAGES;
   const { announce } = useAccessibility();
 
   const [channelFilter, setChannelFilter] = useState<MudChannelFilter>("all");
@@ -132,7 +137,7 @@ export function MudTerminal({
   const [chroniclePreview, setChroniclePreview] = useState<string | null>(null);
 
   const [commsChannel, setCommsChannel] = useState<CommsChannelId>("say");
-  const [language, setLanguage] = useState("Common");
+  const [language, setLanguage] = useState(activeLanguages[0]?.id ?? "Common");
   const [commandInput, setCommandInput] = useState("");
   const [manualRollInput, setManualRollInput] = useState("15");
   const [oracleQueryInput, setOracleQueryInput] = useState("");
@@ -201,9 +206,34 @@ export function MudTerminal({
       return null;
     }
     try {
-      const res = await onDirectorAction(action, params);
-      setDirectorFeedback(fallbackMsg);
-      announce(fallbackMsg);
+      const res = (await onDirectorAction(action, params)) as Record<string, unknown> | null;
+      let feedback = fallbackMsg;
+      if (action === "stunt_resolve" && res) {
+        const outcomeObj =
+          res.outcome && typeof res.outcome === "object"
+            ? (res.outcome as Record<string, unknown>)
+            : res;
+        const rollInfo =
+          typeof outcomeObj.roll_breakdown === "string" ? outcomeObj.roll_breakdown : "";
+        const summaryInfo =
+          typeof outcomeObj.applied_summary === "string"
+            ? outcomeObj.applied_summary
+            : typeof outcomeObj.summary === "string"
+              ? outcomeObj.summary
+              : "";
+        const statusTag =
+          typeof outcomeObj.success === "boolean"
+            ? outcomeObj.success
+              ? "Success"
+              : "Failed"
+            : "";
+        const details = [statusTag, rollInfo, summaryInfo].filter(Boolean).join(" · ");
+        if (details) {
+          feedback = `${fallbackMsg}: ${details}`;
+        }
+      }
+      setDirectorFeedback(feedback);
+      announce(feedback);
       return res;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
@@ -346,26 +376,56 @@ export function MudTerminal({
           onClick={async () => {
             if (chronicleFormat === "pdf") {
               let previewContent: string | null = null;
+              let downloadedPdf = false;
               if (onHandoutAction) {
                 try {
                   const res = (await onHandoutAction("export_chronicle", {
                     format: "pdf",
                     style: chronicleMode === "full_transcript" ? "transcript" : "narrative",
-                  })) as { content?: string };
+                  })) as { content?: string; encoding?: string; mime_type?: string };
                   if (typeof res.content === "string" && res.content.length > 0) {
-                    previewContent = res.content;
+                    const isBase64Pdf =
+                      res.encoding === "base64" ||
+                      res.mime_type === "application/pdf" ||
+                      res.content.startsWith("JVBERi0");
+                    if (isBase64Pdf && typeof atob === "function") {
+                      const bin = atob(res.content);
+                      const bytes = new Uint8Array(bin.length);
+                      for (let i = 0; i < bin.length; i += 1) {
+                        bytes[i] = bin.charCodeAt(i);
+                      }
+                      const blob = new Blob([bytes], { type: "application/pdf" });
+                      if (typeof URL.createObjectURL === "function") {
+                        const url = URL.createObjectURL(blob);
+                        const a = document.createElement("a");
+                        a.href = url;
+                        a.download = "meddah-chronicle.pdf";
+                        a.click();
+                        URL.revokeObjectURL(url);
+                      }
+                      downloadedPdf = true;
+                      previewContent = "Downloaded PDF chronicle (meddah-chronicle.pdf).";
+                    } else {
+                      previewContent = res.content;
+                    }
                   }
                 } catch {
                   // fallback cleanly to local chronicle formatter
                 }
               }
               setChroniclePreview(previewContent ?? exportChronicle(entries, "pdf", chronicleMode));
-              if (window.meddahDesktop?.printToPDF) {
-                void window.meddahDesktop.printToPDF({ defaultFilename: "meddah-chronicle.pdf" });
-              } else if (typeof window.print === "function") {
-                window.print();
+              if (!downloadedPdf) {
+                if (window.meddahDesktop?.printToPDF) {
+                  void window.meddahDesktop.printToPDF({ defaultFilename: "meddah-chronicle.pdf" });
+                } else if (typeof window.print === "function") {
+                  window.print();
+                }
               }
-              announce("Prepared printable PDF chronicle export");
+              announce(
+                downloadedPdf
+                  ? "Downloaded PDF chronicle export"
+                  : "Prepared printable PDF chronicle export",
+              );
               return;
             }
             if (onHandoutAction) {
@@ -1004,7 +1064,7 @@ export function MudTerminal({
             <button
               type="button"
               className="hotbar-btn"
-              onClick={() => dispatchCommand(slot.command)}
+              onClick={() => onSubmitCommand(slot.command, "say", language)}
             >
               <span className="hotbar-key">[{slot.slotNumber}]</span>
               <span>{slot.label}</span>
@@ -1063,8 +1123,8 @@ export function MudTerminal({
           <label htmlFor={langId}>Language</label>
           <select id={langId} value={language} onChange={(e) => setLanguage(e.target.value)}>
             {activeLanguages.map((lang) => (
-              <option key={lang} value={lang}>
-                {lang}
+              <option key={lang.id} value={lang.id}>
+                {lang.label}
               </option>
             ))}
           </select>

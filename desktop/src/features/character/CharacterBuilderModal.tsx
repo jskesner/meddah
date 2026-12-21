@@ -222,6 +222,34 @@ export function CharacterBuilderModal({
   }
 
   useEffect(() => {
+    if (open) {
+      setName(initialName);
+      setAncestry(initialAncestry);
+      setArchetype(initialArchetype);
+    }
+  }, [open, initialName, initialAncestry, initialArchetype]);
+
+  function buildSelectionsForStats(
+    statsMap: Record<string, number>,
+    baseSelections: Record<string, unknown> = {},
+  ): Record<string, unknown> {
+    const merged: Record<string, unknown> = { ...baseSelections };
+    for (const st of liveSteps) {
+      if (st.kind === "point_buy_pool" || st.kind === "array_assign") {
+        const targetProps = st.target_properties ?? [];
+        const patch: Record<string, number> = {};
+        for (const pid of targetProps) {
+          if (statsMap[pid] !== undefined) patch[pid] = statsMap[pid];
+        }
+        if (Object.keys(patch).length > 0 && merged[st.step_id] === undefined) {
+          merged[st.step_id] = patch;
+        }
+      }
+    }
+    return merged;
+  }
+
+  useEffect(() => {
     const el = dialogRef.current;
     if (!el) return;
     if (open) {
@@ -685,7 +713,7 @@ export function CharacterBuilderModal({
                   archetype,
                   statsPatch: points,
                   mode,
-                  selections: stepSelections,
+                  selections: buildSelectionsForStats(points, stepSelections),
                 });
                 onClose();
               }}
@@ -715,6 +743,7 @@ export function CharacterBuilderModal({
                       archetype: tpl.archetype,
                       statsPatch: tpl.stats,
                       mode,
+                      selections: buildSelectionsForStats(tpl.stats),
                     });
                     onClose();
                   }}

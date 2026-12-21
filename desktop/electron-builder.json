@@ -13,6 +13,10 @@
     {
       "from": "../backend/app",
       "to": "backend/app"
+    },
+    {
+      "from": "../sample_rulesets",
+      "to": "sample_rulesets"
     }
   ],
   "linux": {

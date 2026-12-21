@@ -162,6 +162,8 @@ export function TacticalVttStage({
 
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const cellRefs = useRef<Record<string, HTMLDivElement | null>>({});
+  const lastRoomIdRef = useRef<string | null>(null);
+  const reactionOverridesRef = useRef<Record<string, boolean>>({});
 
   useEffect(() => {
     if (!canUseGmPerspective && perspective !== "player") {
@@ -173,6 +175,21 @@ export function TacticalVttStage({
     if (!liveVtt) return;
     const rawMap = liveVtt.scene_map as Record<string, unknown> | undefined;
     if (rawMap && (rawMap.tokens || rawMap.scale)) {
+      const nextRoomId = rawMap.room_id ? String(rawMap.room_id) : null;
+      const roomChanged =
+        nextRoomId !== null && lastRoomIdRef.current !== null && nextRoomId !== lastRoomIdRef.current;
+      if (nextRoomId !== null) {
+        lastRoomIdRef.current = nextRoomId;
+      }
+      if (roomChanged) {
+        setStrokes([]);
+        setActiveStrokePoints([]);
+        setPathCells([]);
+        setRulerStart(null);
+        setPathBadge("");
+        setAoeServerBadge("");
+        setCoverBadge("");
+      }
       setScene((prev) => {
         const sRaw = (rawMap.scale ?? {}) as Record<string, unknown>;
         const nextScale: VttSceneState["scale"] = {
@@ -275,6 +292,20 @@ export function TacticalVttStage({
           setExposureType(rawExp);
         }
 
+        const rawPings = Array.isArray(rawMap.pings)
+          ? (rawMap.pings as Record<string, unknown>[])
+          : [];
+        const mappedPings: VttSceneState["pings"] = rawPings.map((p, idx) => ({
+          pingId: String(p.ping_id ?? `live_ping_${idx}`),
+          seatId: String(p.author_seat_id ?? p.seat_id ?? "seat_1"),
+          displayName: String(p.display_name ?? p.author_seat_id ?? "Player"),
+          x: Number(p.x ?? 0),
+          y: Number(p.y ?? 0),
+          floorId: String(p.floor_id ?? rawMap.floor_id ?? "floor_0"),
+          color: Boolean(p.camera_pull) ? "#f43f5e" : "#38bdf8",
+          cameraPull: Boolean(p.camera_pull),
+        }));
+
         return {
           ...prev,
           sceneId: String(rawMap.scene_id ?? prev.sceneId),
@@ -286,6 +317,8 @@ export function TacticalVttStage({
           lights: mappedLights,
           tokens: mappedTokens,
           annotations: liveAnns,
+          pings: mappedPings.length > 0 ? mappedPings : roomChanged ? [] : prev.pings,
+          exploredCells: roomChanged ? [] : prev.exploredCells,
           exposureType: nextExposure,
           cellElevations: (rawMap.cell_elevations as Record<string, number>) ?? {},
           difficultCells: Array.isArray(rawMap.difficult_cells)
@@ -318,17 +351,28 @@ export function TacticalVttStage({
         | undefined;
       if ((!flowObj?.turn_order || flowObj.turn_order.length === 0) && tokenSummaries.length > 0) {
         setInitiative(
-          tokenSummaries.map((tok, idx) => ({
-            entityId: tok.entityId,
-            label: tok.perceivedName,
-            factionDisposition: tok.factionDisposition,
-            initiative: Math.max(1, 20 - idx * 2),
-            reactionAvailable: true,
-            delayed: false,
-            readying: false,
-            conditions: [],
-            hiddenFromPlayers: false,
-          })),
+          tokenSummaries.map((tok, idx) => {
+            const rawTk = rawTkDict[tok.entityId];
+            const serverRx =
+              typeof rawTk?.reaction_available === "boolean"
+                ? rawTk.reaction_available
+                : undefined;
+            const rx =
+              serverRx !== undefined
+                ? serverRx
+                : (reactionOverridesRef.current[tok.entityId] ?? true);
+            return {
+              entityId: tok.entityId,
+              label: tok.perceivedName,
+              factionDisposition: tok.factionDisposition,
+              initiative: Math.max(1, 20 - idx * 2),
+              reactionAvailable: rx,
+              delayed: false,
+              readying: false,
+              conditions: [],
+              hiddenFromPlayers: false,
+            };
+          }),
         );
         setActiveTurnIdx(0);
       }
@@ -375,12 +419,16 @@ export function TacticalVttStage({
             : eid.startsWith("pc")
               ? "ally"
               : "hostile";
+        const serverRx =
+          typeof tkInfo?.reaction_available === "boolean" ? tkInfo.reaction_available : undefined;
+        const rx =
+          serverRx !== undefined ? serverRx : (reactionOverridesRef.current[eid] ?? true);
         return {
           entityId: eid,
           label: dispLabel,
           factionDisposition: disp,
           initiative: Number(flow.initiative_scores?.[eid] ?? 10),
-          reactionAvailable: true,
+          reactionAvailable: rx,
           delayed: delayedSet.has(eid),
           readying: false,
           conditions: [],
@@ -530,8 +578,22 @@ export function TacticalVttStage({
     return fogInfo.gridStates[key] ?? "unexplored";
   }
 
+  const effectiveFogStates = useMemo<Record<string, FogCellState>>(() => {
+    const rawFow = liveVtt?.fow_states as Record<string, string> | undefined;
+    if (!rawFow || Object.keys(rawFow).length === 0) {
+      return fogInfo.gridStates;
+    }
+    const merged: Record<string, FogCellState> = { ...fogInfo.gridStates };
+    for (const [k, v] of Object.entries(rawFow)) {
+      if (v === "visible" || v === "explored_memory" || v === "unexplored") {
+        merged[k] = v;
+      }
+    }
+    return merged;
+  }, [fogInfo.gridStates, liveVtt?.fow_states]);
+
   function emitPing(cx: number, cy: number, cameraPull: boolean) {
-    const seatDisplay = perspective === "gm" ? "GM" : "Rowan";
+    const seatDisplay = perspective === "gm" ? "GM" : (primaryToken?.perceivedName ?? "Player");
     const newPing = {
       pingId: `ping_${scene.pings.length + 1}`,
       seatId: perspective === "gm" ? "gm" : "seat_1",
@@ -652,6 +714,8 @@ export function TacticalVttStage({
               total_distance?: number;
               blocked?: boolean;
               distance_unit?: string;
+              final_band?: string;
+              threatened_by?: string[];
               segments?: Array<{ blocked?: boolean }>;
             } | null;
             if (r) {
@@ -659,10 +723,15 @@ export function TacticalVttStage({
               const isBlocked =
                 r.blocked ??
                 (Array.isArray(r.segments) && r.segments.some((seg) => Boolean(seg?.blocked)));
+              const bandTag = r.final_band ? ` · Band: ${r.final_band}` : "";
+              const threats =
+                Array.isArray(r.threatened_by) && r.threatened_by.length > 0
+                  ? ` · OA: ${r.threatened_by.join(", ")}`
+                  : "";
               setPathBadge(
                 `Path: ${dist} ${r.distance_unit ?? scene.scale.distanceUnit}${
                   isBlocked ? " (Blocked)" : " (Clear)"
-                }`,
+                }${bandTag}${threats}`,
               );
             }
           });
@@ -823,7 +892,8 @@ export function TacticalVttStage({
           : w,
       ),
     }));
-    const msg = cryptDoorOpen ? "Closed crypt door (LoS sealed)." : "Opened crypt door (LoS clear).";
+    const doorLabel = cryptDoorWall?.wallId === "wall_crypt_door" || !liveVtt ? "crypt door" : "door";
+    const msg = cryptDoorOpen ? `Closed ${doorLabel} (LoS sealed).` : `Opened ${doorLabel} (LoS clear).`;
     setStatusMessage(msg);
     announce(msg);
     if (onVttAction && !isSpectator) {
@@ -1494,7 +1564,7 @@ export function TacticalVttStage({
         >
           <PixiCanvasOverlay
             scene={scene}
-            fogStates={fogInfo.gridStates}
+            fogStates={effectiveFogStates}
             affectedCells={aoeEval.affectedCells}
             stencil={activeStencil}
             strokes={strokes}
@@ -1546,10 +1616,17 @@ export function TacticalVttStage({
                 const isCursor = cursor.x === cx && cursor.y === cy;
                 const isInAoe = aoeEval.affectedCells.has(key);
                 const isDifficult = scene.difficultCells.includes(key);
+                const activeFloorNum =
+                  scene.activeFloorId === "floor_sub"
+                    ? -1
+                    : scene.activeFloorId.startsWith("floor_")
+                      ? Number(scene.activeFloorId.slice("floor_".length))
+                      : 0;
                 const isOnFloorSlice =
-                  scene.activeFloorId === "floor_0" ||
-                  (scene.activeFloorId === "floor_1" && cellElev > 0) ||
-                  (scene.activeFloorId === "floor_sub" && cellElev < 0);
+                  activeFloorNum === 0 ||
+                  Number.isNaN(activeFloorNum) ||
+                  (activeFloorNum > 0 && cellElev > 0) ||
+                  (activeFloorNum < 0 && cellElev < 0);
 
                 const cellTokens =
                   fow === "visible"
@@ -1740,6 +1817,7 @@ export function TacticalVttStage({
             prev.map((item) => {
               if (item.entityId === entityId) {
                 nextAvailable = !item.reactionAvailable;
+                reactionOverridesRef.current[entityId] = nextAvailable;
                 return { ...item, reactionAvailable: nextAvailable };
               }
               return item;

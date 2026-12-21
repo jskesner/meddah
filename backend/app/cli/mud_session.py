@@ -878,7 +878,7 @@ class MudSessionEngine:
             locked_tag = (
                 " [LOCKED]" if gate is not None and not self._is_gate_unlocked(gate) else ""
             )
-            exits_parts.append(f"{direction} -> {dest_name}{locked_tag}")
+            exits_parts.append(f"[[exit:{direction}|{direction} -> {dest_name}{locked_tag}]]")
         exits_str = ", ".join(exits_parts)
         lines: list[str] = [
             f"== {room.name} [Z{room.floor_index}] ({room.room_id}) ==",
@@ -888,7 +888,9 @@ class MudSessionEngine:
             lines.append(room.ambient_entry_text)
         lines.append(f"Exits: {exits_str or 'none'}")
         if room.props:
-            props_str = ", ".join(f"{prop.name} ({prop.prop_id})" for prop in room.props)
+            props_str = ", ".join(
+                f"[[entity:{prop.prop_id}|{prop.name} ({prop.prop_id})]]" for prop in room.props
+            )
             lines.append(f"Interactables: {props_str}")
         elif room.prop_notes:
             lines.append(f"Notable features: {', '.join(room.prop_notes)}")
@@ -898,7 +900,9 @@ class MudSessionEngine:
         )
         if items_here:
             items_fmt = ", ".join(
-                f"{self._item_specs[iid].name} ({iid})" if iid in self._item_specs else iid
+                f"[[item:{iid}|{self._item_specs[iid].name} ({iid})]]"
+                if iid in self._item_specs
+                else f"[[item:{iid}|{iid}]]"
                 for iid in items_here
             )
             lines.append(f"Items here: {items_fmt}")
@@ -921,7 +925,9 @@ class MudSessionEngine:
             elif npc_spec is not None:
                 role_tag = f" [{npc_spec.role}]"
             marker = f" [disguised as {perceived.perceived_name}]" if perceived.is_disguised else ""
-            visible_occupants.append(f"{perceived.perceived_name} ({eid}){role_tag}{marker}")
+            visible_occupants.append(
+                f"[[entity:{eid}|{perceived.perceived_name} ({eid})]]{role_tag}{marker}"
+            )
         lines.append(f"Present: {', '.join(visible_occupants) if visible_occupants else 'nobody'}")
         stage = self._active_quest_stage()
         if stage is not None:
@@ -979,10 +985,19 @@ class MudSessionEngine:
         return tuple(edges)
 
     def _handle_movement(self, raw: str, verb: str, args: tuple[str, ...]) -> MudTurnResult:
-        direction = (args[0].lower() if (verb == "go" and args) else verb.lower()).strip()
-        direction = _DIR_ALIASES.get(direction, direction)
+        raw_target = (" ".join(args) if (verb == "go" and args) else verb).strip().lower()
+        direction = _DIR_ALIASES.get(raw_target, raw_target)
         room = self._current_room()
         dest_id = room.exits.get(direction)
+        if dest_id is None:
+            for cand_dir, cand_dest in sorted(room.exits.items()):
+                dest_room = self.rooms.get(cand_dest)
+                if cand_dest.lower() == raw_target or (
+                    dest_room is not None and dest_room.name.lower() == raw_target
+                ):
+                    direction = cand_dir
+                    dest_id = cand_dest
+                    break
         if dest_id is None:
             return self._make_turn_result(
                 raw=raw,
