@@ -593,6 +593,14 @@ def _extract_target_and_rest(tail: str) -> tuple[str | None, str]:
     return target, rest
 
 
+HYPERTEXT_TOKEN_RE = re.compile(r"\[\[(?:entity|item|exit|capability):[^|\]]+\|([^\]]+)\]\]")
+
+
+def strip_hypertext_markup(text: str) -> str:
+    """Strip `[[kind:targetId|label]]` hypertext tokens down to plain readable labels."""
+    return HYPERTEXT_TOKEN_RE.sub(r"\1", text)
+
+
 def parse_mud_command(
     raw_input: str,
     *,

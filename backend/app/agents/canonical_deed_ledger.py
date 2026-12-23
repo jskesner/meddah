@@ -600,3 +600,17 @@ class CanonicalDeedLedger:
             "canonical_deeds": [d.model_dump(mode="json") for d in deeds],
             "episodic_summaries": [s.model_dump(mode="json") for s in summaries],
         }
+
+    def max_deed_counter(self, campaign_id: str) -> int:
+        """Return the highest numeric counter parsed from `deed_<N>_*` rows for a campaign."""
+        rows = self._conn.execute(
+            "SELECT deed_id FROM deed_facts WHERE campaign_id = ?",
+            (campaign_id,),
+        ).fetchall()
+        max_num = len(rows)
+        pat = re.compile(r"^deed_(\d+)_")
+        for r in rows:
+            m = pat.match(str(r["deed_id"]))
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+        return max_num

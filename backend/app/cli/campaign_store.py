@@ -686,6 +686,7 @@ class HeadlessLibraryStore:
                 )
         rt.dungeon_graph = rt._build_dungeon_graph()
         rt._sync_room_maps_with_engine()
+        self._persist_active_engine()
         return {"manifest": manifest.model_dump(mode="json"), "world_id": new_world.world_id}
 
     def export_ruleset_archive(
