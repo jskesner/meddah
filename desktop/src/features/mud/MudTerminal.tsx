@@ -141,6 +141,7 @@ export function MudTerminal({
   const [commandInput, setCommandInput] = useState("");
   const [manualRollInput, setManualRollInput] = useState("15");
   const [oracleQueryInput, setOracleQueryInput] = useState("");
+  const [npcQuestions, setNpcQuestions] = useState<Record<string, string>>({});
   const [directorFeedback, setDirectorFeedback] = useState("");
   const [serverHitsCount, setServerHitsCount] = useState<number | null>(null);
   const [serverHits, setServerHits] = useState<Array<{
@@ -860,6 +861,36 @@ export function MudTerminal({
                     {social[0].toUpperCase() + social.slice(1)} {npc.name}
                   </button>
                 ))}
+                <form
+                  className="control-inline"
+                  onSubmit={async (e) => {
+                    e.preventDefault();
+                    const question = (npcQuestions[npc.npc_id] ?? "").trim();
+                    if (!question) return;
+                    const res = (await runDirectorCall(
+                      "dialogue_ask_freeform",
+                      { npc_id: npc.npc_id, question },
+                      `Asked ${npc.name}: ${question}`,
+                    )) as { reply_text?: string } | null;
+                    if (res?.reply_text) {
+                      setDirectorFeedback(`${npc.name}: "${res.reply_text}"`);
+                    }
+                    setNpcQuestions((prev) => ({ ...prev, [npc.npc_id]: "" }));
+                  }}
+                >
+                  <input
+                    type="text"
+                    aria-label={`Ask ${npc.name}`}
+                    placeholder={`Ask ${npc.name}...`}
+                    value={npcQuestions[npc.npc_id] ?? ""}
+                    onChange={(e) =>
+                      setNpcQuestions((prev) => ({ ...prev, [npc.npc_id]: e.target.value }))
+                    }
+                  />
+                  <button type="submit" className="btn btn-secondary">
+                    Ask {npc.name}
+                  </button>
+                </form>
               </div>
             </div>
           ))}

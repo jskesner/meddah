@@ -654,6 +654,12 @@ class HeadlessLibraryStore:
         """Import and verify a `.rpgworld` archive into the active campaign session."""
         rt = self.ensure_active_runtime()
         world_data, manifest, _ = import_world_package(Path(archive_path))
+        expected_rs_hash = manifest.dependency_hashes.get("ruleset")
+        if expected_rs_hash and expected_rs_hash != rt.engine.ruleset.content_hash():
+            raise ValueError(
+                f"World archive ruleset hash mismatch "
+                f"({expected_rs_hash} != {rt.engine.ruleset.content_hash()})."
+            )
         new_world = WorldTemplate.model_validate(world_data)
         rt.world_template = new_world
         rt.world_overlay = WorldOverlayEngine(
@@ -684,6 +690,16 @@ class HeadlessLibraryStore:
                     exposure_type=node.exposure_type or "outdoor",
                     z_stratum=node.world_z_stratum or "z0_surface",
                 )
+        if new_world.nodes:
+            fallback_rm = next(iter(sorted(new_world.nodes)))
+            stale_rids = [rid for rid in list(rt.engine.rooms) if rid not in new_world.nodes]
+            for stale_rid in stale_rids:
+                rt.engine.rooms.pop(stale_rid, None)
+                rt._room_maps.pop(stale_rid, None)
+            if stale_rids:
+                for eid, cur_rm in list(rt.engine.entity_rooms.items()):
+                    if cur_rm not in new_world.nodes:
+                        rt.engine.entity_rooms[eid] = fallback_rm
         rt.dungeon_graph = rt._build_dungeon_graph()
         rt._sync_room_maps_with_engine()
         self._persist_active_engine()

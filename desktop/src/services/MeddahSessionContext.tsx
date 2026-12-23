@@ -304,14 +304,27 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
             if (sync.ruleset_mismatch) {
               void client
                 .downloadActiveRulesetArchive()
-                .then(() => {
+                .then((blob) => {
+                  if (!blob || blob.size === 0) {
+                    throw new Error("Downloaded ruleset archive was empty.");
+                  }
                   persistHash(serverHash);
                   setRulesetSyncStatus({
                     ...sync,
                     ruleset_mismatch: false,
+                    reason: `Synced active ruleset archive (${blob.size} bytes)`,
                   });
                 })
-                .catch(() => undefined);
+                .catch((err) => {
+                  setRulesetSyncStatus({
+                    ...sync,
+                    ruleset_mismatch: true,
+                    reason:
+                      err instanceof Error
+                        ? `Ruleset sync failed: ${err.message}`
+                        : "Ruleset sync failed.",
+                  });
+                });
             } else if (serverHash) {
               persistHash(serverHash);
             }

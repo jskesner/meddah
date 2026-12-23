@@ -343,6 +343,8 @@ class PackageArchiveManifest(BaseModel):
     attribution: str = ""
     redacted_compendium: bool = True
     player_safe: bool = False
+    signature_alg: str | None = None
+    signature_hex: str | None = None
     created_at_iso: str = Field(min_length=1)
 
 
@@ -375,4 +377,5 @@ class CharacterImportReport(BaseModel):
     missing_pools: tuple[str, ...] = ()
     stripped_quest_items: tuple[str, ...] = ()
     pending_host_approval: bool = False
+    signature_verified: bool | None = None
     character: PortableCharacterPayload

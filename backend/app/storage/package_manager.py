@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import html
 import json
 import shutil
@@ -344,6 +345,7 @@ def export_character_package(
     biography: str = "",
     portrait_bytes: bytes | None = None,
     advancement_history: Sequence[str] = (),
+    signing_key: bytes | None = None,
 ) -> PortableCharacterPayload:
     """Export a portable `.rpgcharacter` archive capturing stats, gear & history."""
     dest = Path(output_path)
@@ -365,6 +367,11 @@ def export_character_package(
         package_manifest=ruleset.manifest,
     )
     payload_bytes = payload.model_dump_json(indent=2).encode("utf-8")
+    sig_alg: str | None = None
+    sig_hex: str | None = None
+    if signing_key:
+        sig_alg = "hmac-sha256"
+        sig_hex = hmac.new(signing_key, payload_bytes, hashlib.sha256).hexdigest()
     manifest = PackageArchiveManifest(
         package_type="character",
         package_id=entity.entity_id,
@@ -372,6 +379,8 @@ def export_character_package(
         version=ruleset.manifest.version,
         content_hash=hashlib.sha256(payload_bytes).hexdigest(),
         dependency_hashes={"ruleset": ruleset.content_hash()},
+        signature_alg=sig_alg,
+        signature_hex=sig_hex,
         created_at_iso=utc_now_iso(),
     )
     with zipfile.ZipFile(dest, "w", compression=zipfile.ZIP_DEFLATED) as zf:
@@ -388,17 +397,41 @@ def import_character_package(
     *,
     require_host_approval: bool = True,
     strip_quest_items: bool = True,
+    signing_key: bytes | None = None,
+    require_signature: bool = False,
 ) -> CharacterImportReport:
-    """Import `.rpgcharacter`, validate ruleset hash compatibility & scrub quest items."""
+    """Import `.rpgcharacter`, verify content hash/signature & scrub quest items."""
     entries = safe_read_zip_entries(archive_path)
     if "manifest.json" not in entries or "character.json" not in entries:
         raise ValueError("Invalid .rpgcharacter archive: missing manifest.json or character.json.")
     manifest = PackageArchiveManifest.model_validate_json(entries["manifest.json"].decode("utf-8"))
     if manifest.package_type != "character":
         raise ValueError(f"Expected package_type='character', got {manifest.package_type!r}.")
-    payload = PortableCharacterPayload.model_validate_json(
-        entries["character.json"].decode("utf-8")
-    )
+    raw_char_bytes = entries["character.json"]
+    actual_hash = hashlib.sha256(raw_char_bytes).hexdigest()
+    if actual_hash != manifest.content_hash:
+        raise ValueError(
+            f"Character payload hash mismatch ({actual_hash} != {manifest.content_hash})."
+        )
+    signature_verified: bool | None = None
+    if manifest.signature_hex:
+        if manifest.signature_alg != "hmac-sha256":
+            signature_verified = False
+            if require_signature:
+                raise ValueError(
+                    f"Unsupported character archive signature algorithm: "
+                    f"{manifest.signature_alg!r}."
+                )
+        elif signing_key:
+            expected_sig = hmac.new(signing_key, raw_char_bytes, hashlib.sha256).hexdigest()
+            if not hmac.compare_digest(expected_sig, manifest.signature_hex):
+                raise ValueError("Character archive signature verification failed.")
+            signature_verified = True
+        elif require_signature:
+            raise ValueError("Signing key required to verify character archive signature.")
+    elif require_signature:
+        raise ValueError("Signed character archive required.")
+    payload = PortableCharacterPayload.model_validate_json(raw_char_bytes.decode("utf-8"))
 
     target_hash = target_ruleset.content_hash()
     if payload.source_ruleset_hash == target_hash:
@@ -434,6 +467,7 @@ def import_character_package(
         missing_pools=missing_pools,
         stripped_quest_items=tuple(stripped_items),
         pending_host_approval=require_host_approval,
+        signature_verified=signature_verified,
         character=sanitized_payload,
     )
 

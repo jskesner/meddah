@@ -481,7 +481,9 @@ def handle_media_action(
             preferred_backend=eff_backend,
             silent_subtitles=eff_silent,
         )
-        rt.last_tts_result = res
+        rt._seat_last_tts[seat_id] = res
+        if is_gm:
+            rt.last_tts_result = res
         return {"tts": res.model_dump(mode="json")}
 
     if action == "set_tts_mode":

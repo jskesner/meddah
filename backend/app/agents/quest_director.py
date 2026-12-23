@@ -230,6 +230,7 @@ class AbandonmentProposal(BaseModel):
     proposer_seat_id: str = Field(min_length=1)
     status: AbandonmentStatus = "voting"
     votes: dict[str, Literal["abandon", "keep"]] = Field(default_factory=dict)
+    required_voters: tuple[str, ...] = ()
     companion_stake_tier: CompanionStakeTier = "none"
     confrontation_winner: Literal["none", "player", "companion"] = "none"
     gm_override_by: str | None = None
@@ -531,6 +532,7 @@ def propose_quest_abandonment(
             proposer_seat_id=proposer_seat_id,
             status=status,
             votes={proposer_seat_id: "abandon"},
+            required_voters=tuple(required_voters) or (proposer_seat_id,),
             companion_stake_tier=companion_stake_tier,
         )
 
@@ -540,6 +542,7 @@ def propose_quest_abandonment(
         proposer_seat_id=proposer_seat_id,
         status="voting",
         votes={proposer_seat_id: "abandon"},
+        required_voters=tuple(required_voters),
         companion_stake_tier=companion_stake_tier,
     )
 

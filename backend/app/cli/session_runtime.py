@@ -7,6 +7,7 @@ import contextlib
 import dataclasses
 import hashlib
 import json
+import os
 import tempfile
 import time
 from collections.abc import Mapping, Sequence
@@ -490,7 +491,7 @@ class SessionRuntime:
         )
         self.pending_whispers: list[dict[str, object]] = []
         self.pending_roll_prompts: dict[str, RollPromptProposal] = {}
-        self.pending_blunder_warning: dict[str, object] | None = None
+        self.pending_blunder_warnings: dict[str, dict[str, object]] = {}
         self.last_mercy_decision: dict[str, object] | None = None
         self.hint_stage: int = 0
         self.tracked_quest_id: str | None = None
@@ -534,6 +535,8 @@ class SessionRuntime:
         self.tts_preferred_backend: TtsBackendKind | None = None
         self.tts_silent_subtitles: bool = False
         self.last_tts_result: TtsSynthesisResult | None = None
+        self._seat_last_tts: dict[str, TtsSynthesisResult] = {}
+        self._room_last_tts: dict[str, TtsSynthesisResult] = {}
         self._seat_media_prefs: dict[str, dict[str, object]] = {}
         self._seat_manual_roll_mode: dict[str, bool] = {}
         self._pending_creation_pools: dict[str, dict[str, tuple[int, ...]]] = {}
@@ -586,6 +589,35 @@ class SessionRuntime:
         self._hydrate_module_registry_from_state()
         self._sync_room_maps_with_engine()
         sync_split_party_rooms(self)
+
+    @property
+    def pending_blunder_warning(self) -> dict[str, object] | None:
+        if "seat_host" in self.pending_blunder_warnings:
+            return self.pending_blunder_warnings["seat_host"]
+        if self.pending_blunder_warnings:
+            return next(iter(self.pending_blunder_warnings.values()))
+        return None
+
+    @pending_blunder_warning.setter
+    def pending_blunder_warning(self, value: dict[str, object] | None) -> None:
+        if value is None:
+            self.pending_blunder_warnings.clear()
+        else:
+            sid = str(value.get("seat_id") or "seat_host")
+            self.pending_blunder_warnings[sid] = dict(value)
+
+    def _ensure_character_signing_key(self) -> bytes:
+        key_path = self.campaign_dir.parent / ".character_signing.secret"
+        if key_path.is_file():
+            raw = key_path.read_bytes()
+            if len(raw) >= 16:
+                return raw
+        key_path.parent.mkdir(parents=True, exist_ok=True)
+        secret = os.urandom(32)
+        key_path.write_bytes(secret)
+        with contextlib.suppress(OSError):
+            os.chmod(key_path, 0o600)
+        return secret
 
     def _runtime_state_path(self) -> Path:
         return self.campaign_dir / "runtime_state.json"
@@ -644,6 +676,9 @@ class SessionRuntime:
                     for k, v in sorted(self.pending_roll_prompts.items())
                 },
                 "pending_blunder_warning": self.pending_blunder_warning,
+                "pending_blunder_warnings": {
+                    k: dict(v) for k, v in sorted(self.pending_blunder_warnings.items())
+                },
                 "hint_stage": self.hint_stage,
                 "log_counter": self._log_counter,
                 "stunt_counter": self._stunt_counter,
@@ -819,8 +854,14 @@ class SessionRuntime:
                         self.pending_roll_prompts[str(pid)] = RollPromptProposal.model_validate(
                             pdata
                         )
-        if isinstance(raw.get("pending_blunder_warning"), Mapping):
-            self.pending_blunder_warning = dict(raw["pending_blunder_warning"])
+        raw_bws = raw.get("pending_blunder_warnings")
+        if isinstance(raw_bws, Mapping):
+            for sid, bdata in raw_bws.items():
+                if isinstance(bdata, Mapping):
+                    self.pending_blunder_warnings[str(sid)] = dict(bdata)
+        elif isinstance(raw.get("pending_blunder_warning"), Mapping):
+            bw = dict(raw["pending_blunder_warning"])
+            self.pending_blunder_warnings[str(bw.get("seat_id") or "seat_host")] = bw
         if isinstance(raw.get("hint_stage"), int) and not isinstance(raw.get("hint_stage"), bool):
             self.hint_stage = max(0, int(raw["hint_stage"]))
         for raw_key, attr_name in (
@@ -2905,30 +2946,98 @@ class SessionRuntime:
         )
         if language_meta is not None:
             self._log_language_meta[log_id] = dict(language_meta)
-        self.deed_ledger.record_deed(
-            DeedFact(
-                deed_id=f"deed_{self._log_counter:06d}_{turn.event_seq}",
-                campaign_id=self.engine.campaign.campaign_id,
-                session_id=active_sid,
-                scene_id=turn.current_room_id,
-                event_seq=turn.event_seq,
-                actor_id=self.engine.active_entity_id,
-                location_id=turn.current_room_id,
-                tags=(turn.category,),
-                summary=f"{turn.command_raw}: {plain_text[:180]}",
-                created_at_iso=utc_now_iso(seq=self._log_counter),
+        if not visible_to_seats:
+            self.deed_ledger.record_deed(
+                DeedFact(
+                    deed_id=f"deed_{self._log_counter:06d}_{turn.event_seq}",
+                    campaign_id=self.engine.campaign.campaign_id,
+                    session_id=active_sid,
+                    scene_id=turn.current_room_id,
+                    event_seq=turn.event_seq,
+                    actor_id=self.engine.active_entity_id,
+                    location_id=turn.current_room_id,
+                    tags=(turn.category,),
+                    summary=f"{turn.command_raw}: {plain_text[:180]}",
+                    created_at_iso=utc_now_iso(seq=self._log_counter),
+                )
             )
-        )
         self._record_skill_tick_from_turn(turn, new_events=new_events)
         if not skip_tts_and_ambient:
             self.ambient_ticker.record_player_activity(turn.current_room_id)
             maybe_tick_ambient_on_turn(self, turn.current_room_id)
-            synthesize_turn_tts_and_mood(
-                self,
-                plain_text,
-                speaker_name=speaker_name,
-                turn_category=turn.category,
+            speaker_key = (
+                speaker_name.strip().lower().replace(" ", "_")
+                if speaker_name.strip()
+                else "narrator"
             )
+            if visible_to_seats:
+                if plain_text.strip():
+                    priv_tts = self.tts_service.synthesize_utterance(
+                        plain_text,
+                        default_speaker_id=speaker_key or "narrator",
+                        preferred_backend=self.tts_preferred_backend,
+                        silent_subtitles=self.tts_silent_subtitles,
+                    )
+                    target_sids = set(visible_to_seats) | {"seat_host"}
+                    for sid, srec in self.lobby.seats.items():
+                        if srec.seat_role in {"host", "gm", "co_gm"}:
+                            target_sids.add(sid)
+                    for sid in target_sids:
+                        self._seat_last_tts[sid] = priv_tts
+            elif language_meta is not None:
+                lang_id = str(language_meta.get("language_id", ""))
+                lang_blk = self.languages.get(lang_id)
+                all_sids = set(self.lobby.seats.keys()) | {seat_id, "seat_host"}
+                for sid in all_sids:
+                    srec = self.lobby.seats.get(sid)
+                    is_dst_gm = sid == "seat_host" or (
+                        srec is not None and srec.seat_role in {"host", "gm", "co_gm"}
+                    )
+                    if is_dst_gm or lang_blk is None:
+                        tts_text = plain_text
+                    else:
+                        dst_prof = self.seat_language_profiles.get(
+                            sid,
+                            ListenerLanguageProfile(
+                                seat_id=sid,
+                                entity_id=sid,
+                                fluent_languages=("common",),
+                            ),
+                        )
+                        filtered_msg = filter_message_for_listener(
+                            str(language_meta.get("speaker_name", speaker_name)),
+                            str(language_meta.get("plaintext", "")),
+                            lang_blk,
+                            dst_prof,
+                            all_languages=self.languages,
+                            speech_verb=str(language_meta.get("speech_verb", "says")),
+                        )
+                        tts_text = strip_hypertext_markup(filtered_msg.rendered_text)
+                    if tts_text.strip():
+                        self._seat_last_tts[sid] = self.tts_service.synthesize_utterance(
+                            tts_text,
+                            default_speaker_id=speaker_key or "narrator",
+                            preferred_backend=self.tts_preferred_backend,
+                            silent_subtitles=self.tts_silent_subtitles,
+                        )
+            else:
+                synthesize_turn_tts_and_mood(
+                    self,
+                    plain_text,
+                    speaker_name=speaker_name,
+                    turn_category=turn.category,
+                )
+                if self.last_tts_result is not None:
+                    self._room_last_tts[turn.current_room_id] = self.last_tts_result
+                    for sid, srec in self.lobby.seats.items():
+                        ent_rm = (
+                            self.engine.entity_rooms.get(srec.controlled_entity_ids[0])
+                            if srec.controlled_entity_ids
+                            else srec.room_id
+                        )
+                        if ent_rm == turn.current_room_id or ent_rm is None:
+                            self._seat_last_tts.pop(sid, None)
+                    self._seat_last_tts.pop("seat_host", None)
         self.sync_event_store()
         self._sync_room_maps_with_engine(room_id=turn.current_room_id)
         sync_split_party_rooms(self)
@@ -3402,9 +3511,24 @@ class SessionRuntime:
             e.label for e in (seat_pref.entries if seat_pref else ()) if e.boundary == "veil"
         ]
 
+        campaign_dump = self.engine.campaign.model_dump(mode="json")
+        if not is_gm_view:
+            campaign_dump.pop("scene_seed", None)
+            campaign_dump.pop("ruleset_path", None)
+        visible_channel_presets = [
+            p
+            for p in sorted(self.channel_registry.presets.values(), key=lambda x: x.preset_id)
+            if is_gm_view or not p.is_encrypted
+        ]
+        seat_tts = (
+            self._seat_last_tts.get(seat.seat_id)
+            or self._room_last_tts.get(cur_room_id)
+            or (self.last_tts_result if is_gm_view else None)
+        )
+
         return {
             "campaign": {
-                **self.engine.campaign.model_dump(mode="json"),
+                **campaign_dump,
                 "recommended_theme": self.engine.adventure.recommended_theme,
                 "default_time_of_day": self.engine.adventure.default_time_of_day,
                 "flow_mode": self.engine.state.flow.mode,
@@ -3422,13 +3546,34 @@ class SessionRuntime:
                 "logs": [entry.model_dump(mode="json") for entry in chronicle_logs],
                 "current_room": current_room_payload,
                 "custom_commands": [
-                    c.model_dump(mode="json") for c in self.command_registry.commands.values()
+                    c.model_dump(mode="json")
+                    if is_gm_view
+                    else {
+                        "command_id": c.command_id,
+                        "verb": c.verb,
+                        "description": c.description,
+                        "requires_target": c.requires_target,
+                        "scope": c.scope,
+                    }
+                    for c in self.command_registry.commands.values()
                 ],
                 "custom_emotes": [
                     e.model_dump(mode="json") for e in self.command_registry.emotes.values()
                 ],
                 "channels": [
-                    p.model_dump(mode="json") for p in self.channel_registry.presets.values()
+                    p.model_dump(mode="json")
+                    if is_gm_view
+                    else {
+                        "preset_id": p.preset_id,
+                        "label": p.label,
+                        "tier": p.tier,
+                        "frequency_or_address": (
+                            p.frequency_or_address
+                            if p.tier in {"canonical_ruleset", "shared_party"}
+                            else ""
+                        ),
+                    }
+                    for p in visible_channel_presets
                 ],
                 "aliases": dict(seat_alias_map),
                 "bookmarks": [
@@ -3524,7 +3669,15 @@ class SessionRuntime:
                     "allow_player_sheet_override": policy.allow_player_sheet_override,
                     "disable_player_facing_rolls": policy.disable_player_facing_rolls,
                 },
-                "audit_log": list(self.sheet_audit_log),
+                "audit_log": (
+                    list(self.sheet_audit_log)
+                    if (
+                        is_gm_view
+                        or seat_perms.can_direct_edit_sheet
+                        or focus_eid in seat.controlled_entity_ids
+                    )
+                    else []
+                ),
                 "portrait_svg": portrait_svg,
             },
             "handouts": {
@@ -3584,11 +3737,7 @@ class SessionRuntime:
                         self._seat_media_prefs.get(seat.seat_id, {}).get("bus_prefs", {}),
                     )
                 ),
-                "last_tts": (
-                    self.last_tts_result.model_dump(mode="json")
-                    if self.last_tts_result is not None
-                    else None
-                ),
+                "last_tts": (seat_tts.model_dump(mode="json") if seat_tts is not None else None),
                 "cache_stats": {
                     "asset_count": len(self.media_cache.records),
                     "bytes_written": self.media_cache.bytes_written,
@@ -3619,11 +3768,13 @@ class SessionRuntime:
                     {
                         "id": p.preset_id,
                         "label": p.label,
-                        "frequency_or_address": p.frequency_or_address,
+                        "frequency_or_address": (
+                            p.frequency_or_address
+                            if (is_gm_view or p.tier in {"canonical_ruleset", "shared_party"})
+                            else ""
+                        ),
                     }
-                    for p in sorted(
-                        self.channel_registry.presets.values(), key=lambda x: x.preset_id
-                    )
+                    for p in visible_channel_presets
                 ],
                 "languages": [
                     {"id": lang.language_id, "label": lang.label}
@@ -4836,6 +4987,7 @@ class SessionRuntime:
                     inventory=self.engine.state.entity_inventories.get(eid),
                     biography=str(params.get("biography", "")),
                     advancement_history=sorted(self._applied_advancements),
+                    signing_key=self._ensure_character_signing_key(),
                 )
                 blob = out_file.read_bytes()
             return {
@@ -4855,6 +5007,7 @@ class SessionRuntime:
                     arch_path,
                     self.engine.ruleset,
                     require_host_approval=not is_gm,
+                    signing_key=self._ensure_character_signing_key(),
                 )
             imp_id = f"imp_{hashlib.sha256(raw_bytes).hexdigest()[:10]}"
             record = {
