@@ -308,6 +308,9 @@ class MudSessionEngine:
         )
         self.searched_props: set[str] = set(searched_props)
         self.defeated_npcs: set[str] = set(defeated_npcs)
+        self.discovered_clues: set[str] = set()
+        self.last_interacted_prop_id: str | None = None
+        self.last_talked_topic: tuple[str, str] | None = None
         self.completed_stages: set[str] = set(completed_stages)
         self.triggered_hazards: set[str] = set(triggered_hazards)
         self.adventure_outcome: Literal["active", "victory", "defeat"] = adventure_outcome
@@ -1655,14 +1658,23 @@ class MudSessionEngine:
             msg = npc_spec.defeated_description or f"{ent.name} cannot respond."
             return self._make_turn_result(raw=raw, category="communication", lines=(msg,))
 
+        def _topic_unlocked(tp: object) -> bool:
+            req_flag = getattr(tp, "required_flag", None)
+            if req_flag and req_flag not in self.story_flags:
+                return False
+            req_clues = getattr(tp, "required_clue_ids", ())
+            if any(
+                cid not in self.discovered_clues and cid not in self.story_flags
+                for cid in req_clues
+            ):
+                return False
+            req_items = getattr(tp, "required_item_ids", ())
+            return all(self._pc_has_item(iid) for iid in req_items)
+
         query = topic_query.strip().lower()
         if not query:
             lines = [f"{ent.name}: {npc_spec.greeting}"]
-            avail_topics = [
-                tp.topic_id
-                for tp in npc_spec.topics
-                if tp.required_flag is None or tp.required_flag in self.story_flags
-            ]
+            avail_topics = [tp.topic_id for tp in npc_spec.topics if _topic_unlocked(tp)]
             if avail_topics:
                 lines.append(f"Topics: {', '.join(avail_topics)} (ask {target_id} about <topic>)")
             return self._make_turn_result(raw=raw, category="communication", lines=lines)
@@ -1686,7 +1698,7 @@ class MudSessionEngine:
                 category="communication",
                 lines=(f"{ent.name} shakes their head. Try asking about: {avail_topics}.",),
             )
-        if matched_topic.required_flag and matched_topic.required_flag not in self.story_flags:
+        if not _topic_unlocked(matched_topic):
             return self._make_turn_result(
                 raw=raw,
                 category="communication",
@@ -1694,6 +1706,7 @@ class MudSessionEngine:
             )
 
         lines = [f"{ent.name}: {matched_topic.response}"]
+        self.last_talked_topic = (target_id, matched_topic.topic_id)
         if matched_topic.grants_flag:
             self.story_flags.add(matched_topic.grants_flag)
         if matched_topic.gives_item_id:
@@ -1805,6 +1818,7 @@ class MudSessionEngine:
                     succeeded = tier_id != "failure"
 
         if succeeded:
+            self.last_interacted_prop_id = prop.prop_id
             msg = prop.success_text or prop.search_text or prop.examine_text
             if msg:
                 lines.append(msg)
@@ -3232,6 +3246,8 @@ class MudSessionEngine:
     ) -> MudTurnResult:
         """Parse and deterministically execute one Terminal MUD command."""
         raw = raw_line.strip()
+        self.last_interacted_prop_id = None
+        self.last_talked_topic = None
         eff_seat = seat_id or self.active_seat_id
         eff_role: SeatRole = seat_role or self.active_seat_role
         if not raw:

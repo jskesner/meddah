@@ -4,6 +4,18 @@
       "additionalProperties": false,
       "description": "Single deterministic or narrative milestone inside a quest stage.",
       "properties": {
+        "branch_next_stage_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Branch Next Stage Id"
+        },
         "completed": {
           "default": false,
           "title": "Completed",
@@ -66,6 +78,36 @@
       "additionalProperties": false,
       "description": "Branching stage node in a hierarchical QuestGraph.",
       "properties": {
+        "fail_forward_clock_threshold": {
+          "default": 0,
+          "minimum": 0,
+          "title": "Fail Forward Clock Threshold",
+          "type": "integer"
+        },
+        "fail_forward_on_clock_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fail Forward On Clock Id"
+        },
+        "fail_forward_on_failed_action_id": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Fail Forward On Failed Action Id"
+        },
         "fail_forward_stage_id": {
           "anyOf": [
             {

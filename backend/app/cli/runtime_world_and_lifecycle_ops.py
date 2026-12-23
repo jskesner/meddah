@@ -458,6 +458,10 @@ def advance_living_world_for_elapsed_time(
                 f"({adv_evt.new_value}/{adv_evt.segments}, {trigger_reason})."
             )
 
+    from app.cli.session_director_ops import advance_fronts_for_event
+
+    notes.extend(advance_fronts_for_event(rt, elapsed_delta=delta))
+
     if notes:
         summary_line = " | ".join(notes)
         rt.last_chronology_note = summary_line

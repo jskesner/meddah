@@ -46,6 +46,7 @@ class RoomPropSpec(BaseModel):
     failure_text: str = ""
     grants_flag: str | None = None
     reveals_item_id: str | None = None
+    reveals_clue_id: str | None = None
     required_item_id: str | None = None
     required_flag: str | None = None
     missing_requirement_text: str = ""
@@ -103,6 +104,7 @@ class RoomItemSpec(BaseModel):
     use_pool_deltas: dict[str, int] = Field(default_factory=dict)
     use_remove_conditions: tuple[str, ...] = ()
     use_grants_flag: str | None = None
+    reveals_clue_id: str | None = None
     consumable: bool = False
     tags: tuple[str, ...] = ()
     weight: float = Field(default=1.0, ge=0.0)
@@ -129,8 +131,15 @@ class DialogueTopicSpec(BaseModel):
     keywords: tuple[str, ...] = ()
     response: str = Field(min_length=1)
     required_flag: str | None = None
+    required_clue_ids: tuple[str, ...] = ()
+    required_item_ids: tuple[str, ...] = ()
     grants_flag: str | None = None
     gives_item_id: str | None = None
+    reveals_clue_id: str | None = None
+    is_rumor: bool = False
+    min_disposition_tier: Literal["hostile", "guarded", "neutral", "friendly", "trusted"] = (
+        "hostile"
+    )
 
 
 class AdventureNpcSpec(BaseModel):
@@ -206,6 +215,14 @@ class AdventureModuleSpec(BaseModel):
     items: tuple[RoomItemSpec, ...] = ()
     starter_item_ids: tuple[str, ...] = ()
     quest_stages: tuple[QuestStageSpec, ...] = ()
+    quest_graphs: tuple[dict[str, object], ...] = ()
+    clue_matrix: dict[str, object] | None = None
+    fronts: tuple[dict[str, object], ...] = ()
+    episodes: tuple[dict[str, object], ...] = ()
+    campaign_structure_mode: Literal[
+        "serialized_acts", "episodic_series", "open_sandbox_west_marches"
+    ] = "serialized_acts"
+    act_titles: tuple[str, ...] = ()
     action_narratives: dict[str, dict[str, str]] = Field(default_factory=dict)
     action_unlock_requirements: dict[str, ActionUnlockSpec] = Field(default_factory=dict)
     recommended_theme: str = "obsidian_grimdark"

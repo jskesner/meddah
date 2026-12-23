@@ -63,6 +63,8 @@ export function QuestJournalDrawer({
   const abandonments = (quests?.pending_abandonments ?? []) as unknown as AbandonmentItem[];
   const proposals = quests?.pending_quest_proposals ?? [];
   const trackedId = quests?.tracked_quest_id ?? null;
+  const discoveredClues = quests?.discovered_clues?.discovered_clues ?? [];
+  const revealedRevelations = quests?.discovered_clues?.revealed_revelations ?? [];
 
   async function runAction(action: string, params: Record<string, unknown>, note: string) {
     if (!onDirectorAction) {
@@ -305,6 +307,33 @@ export function QuestJournalDrawer({
             </ul>
           )}
         </div>
+
+        {(discoveredClues.length > 0 || revealedRevelations.length > 0) && (
+          <div className="drawer-section" aria-label="Discovered Clues and Revelations">
+            <h2>Discovered Clues &amp; Revelations</h2>
+            {revealedRevelations.length > 0 && (
+              <ul className="drawer-list" aria-label="Revealed Revelations">
+                {revealedRevelations.map((rev) => (
+                  <li key={rev.revelation_id} className="panel">
+                    <strong>{rev.title}</strong> ({rev.discovered_count}/{rev.total_sources} clues)
+                    {rev.secret_summary ? <p>{rev.secret_summary}</p> : null}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {discoveredClues.length > 0 && (
+              <ul className="drawer-list" aria-label="Discovered Clues">
+                {discoveredClues.map((clue) => (
+                  <li key={clue.source_id} className="mud-log-row">
+                    <span>
+                      <strong>{clue.label}</strong> [{clue.kind}]
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
+        )}
 
         {proposals.length > 0 && isGm && (
           <div className="drawer-section">
