@@ -82,6 +82,7 @@ from app.mud_parser.social_dsl import (
     render_mixed_pose,
     resolve_shout_propagation,
     resolve_whisper_eavesdrop,
+    strip_hypertext_markup,
 )
 from app.mud_parser.social_emote_library import (
     BUILTIN_EMOTES,
@@ -181,5 +182,6 @@ __all__ = [
     "resolve_emote",
     "resolve_shout_propagation",
     "resolve_whisper_eavesdrop",
+    "strip_hypertext_markup",
     "tick_channeling_task",
 ]

@@ -984,8 +984,112 @@ class MudSessionEngine:
                 )
         return tuple(edges)
 
-    def _handle_movement(self, raw: str, verb: str, args: tuple[str, ...]) -> MudTurnResult:
-        raw_target = (" ".join(args) if (verb == "go" and args) else verb).strip().lower()
+    _BUILTIN_COMMAND_VERBS: frozenset[str] = frozenset(
+        {
+            "go",
+            "move",
+            "walk",
+            "enter",
+            "look",
+            "l",
+            "examine",
+            "inspect",
+            "read",
+            "study",
+            "search",
+            "investigate",
+            "open",
+            "take",
+            "get",
+            "grab",
+            "loot",
+            "pick",
+            "drop",
+            "equip",
+            "wield",
+            "ready",
+            "unequip",
+            "stow",
+            "wear",
+            "don",
+            "doff",
+            "remove",
+            "gear",
+            "loadout",
+            "equipment",
+            "unlock",
+            "rest",
+            "recover",
+            "camp",
+            "use",
+            "talk",
+            "speak",
+            "ask",
+            "sheet",
+            "stats",
+            "status",
+            "inventory",
+            "inv",
+            "i",
+            "help",
+            "?",
+            "actions",
+            "clocks",
+            "time",
+            "timeskip",
+            "briefing",
+            "intro",
+            "quest",
+            "quests",
+            "journal",
+            "hint",
+            "manual-roll",
+            "manual_roll",
+            "reactions",
+            "reaction",
+            "react",
+            "outfit",
+            "form",
+            "turn",
+            "spotlight",
+            "attack",
+            "hit",
+            "strike",
+            "cast",
+            "roll",
+            "steal",
+            "pickpocket",
+            "hide",
+            "sneak",
+            "disguise",
+            "checkpoint",
+            "checkpoints",
+            "rewind",
+            "history",
+            "confirm_blunder",
+            "stunt",
+            "xcard",
+            "veil",
+            "alias",
+            "aliases",
+            "unalias",
+        }
+    )
+
+    def is_known_command_verb(self, verb: str) -> bool:
+        """Return True if `verb` matches a direction alias, built-in verb, or ruleset action."""
+        cleaned = verb.strip().lower()
+        if not cleaned:
+            return False
+        return (
+            cleaned in _DIR_ALIASES
+            or cleaned in self._BUILTIN_COMMAND_VERBS
+            or cleaned in self.ruleset.actions
+        )
+
+    def resolve_exit_direction(self, target: str) -> tuple[str, str | None]:
+        """Resolve a direction alias, destination room_id, or room name to `(dir, dest_id)`."""
+        raw_target = target.strip().lower()
         direction = _DIR_ALIASES.get(raw_target, raw_target)
         room = self._current_room()
         dest_id = room.exits.get(direction)
@@ -995,9 +1099,13 @@ class MudSessionEngine:
                 if cand_dest.lower() == raw_target or (
                     dest_room is not None and dest_room.name.lower() == raw_target
                 ):
-                    direction = cand_dir
-                    dest_id = cand_dest
-                    break
+                    return cand_dir, cand_dest
+        return direction, dest_id
+
+    def _handle_movement(self, raw: str, verb: str, args: tuple[str, ...]) -> MudTurnResult:
+        raw_target = (" ".join(args) if (verb == "go" and args) else verb).strip().lower()
+        room = self._current_room()
+        direction, dest_id = self.resolve_exit_direction(raw_target)
         if dest_id is None:
             return self._make_turn_result(
                 raw=raw,

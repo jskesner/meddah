@@ -162,6 +162,7 @@ from app.mud_parser import (
     filter_message_for_listener,
     render_emote,
     resolve_diegetic_transmission,
+    strip_hypertext_markup,
     tick_channeling_task,
 )
 from app.mud_parser.diegetic_comms import SpeakerAcousticState
@@ -577,6 +578,11 @@ class SessionRuntime:
         self._seed_adventure_extensions()
         seed_phase4_quest_and_plan_state(self)
         self._load_runtime_state()
+        self._log_counter = max(
+            self._log_counter,
+            self.chronicle_store.max_log_counter(engine.campaign.campaign_id),
+            self.deed_ledger.max_deed_counter(engine.campaign.campaign_id),
+        )
         self._hydrate_module_registry_from_state()
         self._sync_room_maps_with_engine()
         sync_split_party_rooms(self)
@@ -631,7 +637,19 @@ class SessionRuntime:
                 },
                 "seat_manual_roll_mode": dict(sorted(self._seat_manual_roll_mode.items())),
                 "dialogue_profiles": dialogue_profiles,
+                "world_template": self.world_template.model_dump(mode="json"),
                 "world_overlay": self.world_overlay.overlay.model_dump(mode="json"),
+                "pending_roll_prompts": {
+                    k: v.model_dump(mode="json")
+                    for k, v in sorted(self.pending_roll_prompts.items())
+                },
+                "pending_blunder_warning": self.pending_blunder_warning,
+                "hint_stage": self.hint_stage,
+                "log_counter": self._log_counter,
+                "stunt_counter": self._stunt_counter,
+                "pin_counter": self._pin_counter,
+                "oracle_counter": self._oracle_counter,
+                "ping_counter": self._ping_counter,
                 "custom_rooms": {
                     rid: rm.model_dump(mode="json") for rid, rm in sorted(self.engine.rooms.items())
                 },
@@ -774,6 +792,11 @@ class SessionRuntime:
                     with contextlib.suppress(ValueError):
                         self.engine.rooms[str(rid)] = RoomNodeSpec.model_validate(rdata)
             self.dungeon_graph = self._build_dungeon_graph()
+        template_restored = False
+        if isinstance(raw.get("world_template"), Mapping):
+            with contextlib.suppress(ValueError):
+                self.world_template = WorldTemplate.model_validate(raw["world_template"])
+                template_restored = True
         if isinstance(raw.get("world_overlay"), Mapping):
             with contextlib.suppress(ValueError):
                 ov = CampaignWorldOverlay.model_validate(raw["world_overlay"])
@@ -782,6 +805,34 @@ class SessionRuntime:
                     ov,
                     campaign_id=self.engine.campaign.campaign_id,
                 )
+        elif template_restored:
+            self.world_overlay = WorldOverlayEngine(
+                self.world_template,
+                self.world_overlay.overlay,
+                campaign_id=self.engine.campaign.campaign_id,
+            )
+        raw_roll_prompts = raw.get("pending_roll_prompts")
+        if isinstance(raw_roll_prompts, Mapping):
+            for pid, pdata in raw_roll_prompts.items():
+                if isinstance(pdata, Mapping):
+                    with contextlib.suppress(ValueError):
+                        self.pending_roll_prompts[str(pid)] = RollPromptProposal.model_validate(
+                            pdata
+                        )
+        if isinstance(raw.get("pending_blunder_warning"), Mapping):
+            self.pending_blunder_warning = dict(raw["pending_blunder_warning"])
+        if isinstance(raw.get("hint_stage"), int) and not isinstance(raw.get("hint_stage"), bool):
+            self.hint_stage = max(0, int(raw["hint_stage"]))
+        for raw_key, attr_name in (
+            ("log_counter", "_log_counter"),
+            ("stunt_counter", "_stunt_counter"),
+            ("pin_counter", "_pin_counter"),
+            ("oracle_counter", "_oracle_counter"),
+            ("ping_counter", "_ping_counter"),
+        ):
+            val = raw.get(raw_key)
+            if isinstance(val, int) and not isinstance(val, bool) and val >= 0:
+                setattr(self, attr_name, max(int(getattr(self, attr_name)), val))
         if isinstance(raw.get("clue_matrix"), Mapping):
             with contextlib.suppress(ValueError):
                 self.clue_matrix = MysteryClueMatrix.model_validate(raw["clue_matrix"])
@@ -2041,10 +2092,16 @@ class SessionRuntime:
             "telepathy",
             "send",
         }
+        is_known_non_speech_cmd = bool(exp_head) and (
+            self.engine.is_known_command_verb(exp_head)
+            or self.command_registry.resolve_command(exp_head) is not None
+            or exp_head in self.command_registry.emotes
+        )
         has_explicit_comms_channel = (
             bool(channel)
             and channel.strip().lower() not in {"say", "ooc", "whisper"}
             and not expanded.startswith("/")
+            and not is_known_non_speech_cmd
         )
         if exp_head in speech_verbs or expanded.startswith('"') or has_explicit_comms_channel:
             if expanded.startswith('"'):
@@ -2815,6 +2872,7 @@ class SessionRuntime:
             raw_text,
             prefer_substitution=True,
         )
+        plain_text = strip_hypertext_markup(safety_res.output_text)
         channel: Literal["ic_narrative", "combat_rolls", "comms_whispers", "ooc_system"]
         if turn.category in {"vm_action", "roll"}:
             channel = "combat_rolls"
@@ -2857,7 +2915,7 @@ class SessionRuntime:
                 actor_id=self.engine.active_entity_id,
                 location_id=turn.current_room_id,
                 tags=(turn.category,),
-                summary=f"{turn.command_raw}: {safety_res.output_text[:180]}",
+                summary=f"{turn.command_raw}: {plain_text[:180]}",
                 created_at_iso=utc_now_iso(seq=self._log_counter),
             )
         )
@@ -2867,7 +2925,7 @@ class SessionRuntime:
             maybe_tick_ambient_on_turn(self, turn.current_room_id)
             synthesize_turn_tts_and_mood(
                 self,
-                safety_res.output_text,
+                plain_text,
                 speaker_name=speaker_name,
                 turn_category=turn.category,
             )

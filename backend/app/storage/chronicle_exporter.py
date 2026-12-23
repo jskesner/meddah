@@ -11,6 +11,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Literal
 
+from app.mud_parser import strip_hypertext_markup
 from app.storage.event_store import open_campaign_sqlite, utc_now_iso, validate_safe_id
 from app.storage.models import ChronicleLogEntry, LogChannel, MomentBookmark
 from app.storage.pdf_writer import render_text_as_pdf
@@ -110,7 +111,7 @@ class ChronicleStore:
                     entry.log_id,
                     entry.speaker_name,
                     entry.room_id,
-                    entry.text,
+                    strip_hypertext_markup(entry.text),
                     entry.roll_detail,
                 ),
             )
@@ -261,13 +262,17 @@ class ChronicleStore:
             entries = [e for e in entries if e.channel != "ooc_system"]
 
         if fmt == "jsonl":
-            payload = "\n".join(e.model_dump_json() for e in entries)
+            payload = "\n".join(
+                e.model_copy(update={"text": strip_hypertext_markup(e.text)}).model_dump_json()
+                for e in entries
+            )
             return (payload + ("\n" if payload else "")).encode("utf-8")
 
         footnotes: list[str] = []
         body_lines: list[str] = []
         for idx, entry in enumerate(entries, start=1):
             prefix = f"{entry.speaker_name}: " if entry.speaker_name else ""
+            clean_text = strip_hypertext_markup(entry.text)
             handout_note = ""
             if entry.handout_id:
                 h_title = (
@@ -281,11 +286,11 @@ class ChronicleStore:
                 if entry.roll_detail:
                     footnotes.append(f"[{len(footnotes) + 1}] {entry.roll_detail}")
                     fn_mark = f" [{len(footnotes)}]"
-                body_lines.append(f"{idx}. {prefix}{entry.text}{handout_note}{fn_mark}")
+                body_lines.append(f"{idx}. {prefix}{clean_text}{handout_note}{fn_mark}")
             else:
                 roll_part = f" | Roll: {entry.roll_detail}" if entry.roll_detail else ""
                 body_lines.append(
-                    f"- [{entry.channel}] (seq={entry.event_seq}) {prefix}{entry.text}"
+                    f"- [{entry.channel}] (seq={entry.event_seq}) {prefix}{clean_text}"
                     f"{handout_note}{roll_part}"
                 )
 
@@ -355,3 +360,18 @@ class ChronicleStore:
                 conn.execute("DELETE FROM chronicle_logs_fts WHERE log_id = ?", (lid,))
                 conn.execute("DELETE FROM moment_bookmarks WHERE log_id = ?", (lid,))
         return len(deleted_ids)
+
+    def max_log_counter(self, campaign_id: str) -> int:
+        """Return the highest numeric counter parsed from `log_<N>_*` rows for a campaign."""
+        with self._transaction(immediate=False) as conn:
+            rows = conn.execute(
+                "SELECT log_id FROM chronicle_logs WHERE campaign_id = ?",
+                (campaign_id,),
+            ).fetchall()
+        max_num = len(rows)
+        pat = re.compile(r"^log_(\d+)_")
+        for r in rows:
+            m = pat.match(str(r["log_id"]))
+            if m:
+                max_num = max(max_num, int(m.group(1)))
+        return max_num

@@ -515,36 +515,40 @@ def check_edge_traversal_before_move(
     if not tokens:
         return None
     verb = tokens[0].lower().lstrip("/")
-    direction = ""
     dir_aliases = {
-        "n": "north",
-        "north": "north",
-        "s": "south",
-        "south": "south",
-        "e": "east",
-        "east": "east",
-        "w": "west",
-        "west": "west",
-        "u": "up",
-        "up": "up",
-        "d": "down",
-        "down": "down",
-        "ne": "northeast",
-        "nw": "northwest",
-        "se": "southeast",
-        "sw": "southwest",
-        "in": "in",
-        "out": "out",
+        "n",
+        "north",
+        "s",
+        "south",
+        "e",
+        "east",
+        "w",
+        "west",
+        "u",
+        "up",
+        "d",
+        "down",
+        "ne",
+        "northeast",
+        "nw",
+        "northwest",
+        "se",
+        "southeast",
+        "sw",
+        "southwest",
+        "in",
+        "out",
     }
+    raw_target = ""
     if verb in dir_aliases:
-        direction = dir_aliases[verb]
+        raw_target = verb
     elif verb in {"go", "move", "walk", "enter"} and len(tokens) >= 2:
-        direction = dir_aliases.get(tokens[1].lower(), tokens[1].lower())
-    if not direction:
+        raw_target = " ".join(tokens[1:])
+    if not raw_target:
         return None
 
     cur_room = rt.engine._current_room()
-    dest_id = cur_room.exits.get(direction)
+    direction, dest_id = rt.engine.resolve_exit_direction(raw_target)
     if not dest_id:
         return None
 

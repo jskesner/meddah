@@ -159,6 +159,7 @@ export function TacticalVttStage({
   const aoeClipId = useId();
   const pinLabelId = useId();
   const pinGmOnlyId = useId();
+  const awarenessSelectId = useId();
 
   const toolbarRef = useRef<HTMLDivElement | null>(null);
   const cellRefs = useRef<Record<string, HTMLDivElement | null>>({});
@@ -1755,6 +1756,52 @@ export function TacticalVttStage({
               </strong>
             </p>
           )}
+          {(() => {
+            if (isSpectator || cursorTokens.length === 0) return null;
+            const targetTok =
+              cursorTokens.find((t) => t.entityId !== primaryToken?.entityId) ??
+              (perspective === "gm" ? cursorTokens[0] : null);
+            if (!targetTok) return null;
+            return (
+              <div className="field-group">
+                <label htmlFor={awarenessSelectId}>
+                  Token Awareness ({resolveTokenPresentation(targetTok, perspective).displayName})
+                </label>
+                <select
+                  id={awarenessSelectId}
+                  value={targetTok.awarenessState ?? "unaware"}
+                  onChange={(e) => {
+                    const nextLevel = e.target.value as "unaware" | "suspecting" | "detected";
+                    setScene((prev) => {
+                      const existing = prev.tokens[targetTok.entityId];
+                      if (!existing) return prev;
+                      return {
+                        ...prev,
+                        tokens: {
+                          ...prev.tokens,
+                          [targetTok.entityId]: { ...existing, awarenessState: nextLevel },
+                        },
+                      };
+                    });
+                    const msg = `Set awareness of ${resolveTokenPresentation(targetTok, perspective).displayName} to ${nextLevel}.`;
+                    setStatusMessage(msg);
+                    announce(msg);
+                    if (onVttAction) {
+                      void onVttAction("set_awareness", {
+                        observer_id: primaryToken?.entityId,
+                        target_id: targetTok.entityId,
+                        level: nextLevel,
+                      });
+                    }
+                  }}
+                >
+                  <option value="unaware">Unaware</option>
+                  <option value="suspecting">Suspecting</option>
+                  <option value="detected">Detected</option>
+                </select>
+              </div>
+            );
+          })()}
         </section>
 
         <section className="vtt-inspector-card" aria-label="Sticky Pins and Map Pings">

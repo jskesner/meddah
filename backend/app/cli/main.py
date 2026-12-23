@@ -18,6 +18,7 @@ from app.cli.models import AiProviderChoice, MudTurnResult, ServerMode
 from app.cli.secrets_store import HeadlessSecretsStore
 from app.cli.server_daemon import HeadlessRpcClient, MeddahHeadlessServer, WsMudClient
 from app.cli.starter_adventure import load_adventure_for_ruleset
+from app.mud_parser import strip_hypertext_markup
 
 
 def _build_store(args: argparse.Namespace) -> HeadlessLibraryStore:
@@ -62,7 +63,7 @@ def _print_turn(out: TextIO, turn: MudTurnResult | Mapping[str, object], *, as_j
         out.write(model.model_dump_json() + "\n")
         return
     for ln in model.output_lines:
-        out.write(ln + "\n")
+        out.write(strip_hypertext_markup(ln) + "\n")
 
 
 def _resolve_ruleset_id(store: HeadlessLibraryStore, requested: str | None) -> str:
