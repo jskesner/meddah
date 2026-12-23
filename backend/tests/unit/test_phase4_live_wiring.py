@@ -495,8 +495,8 @@ def test_g4_4_gm_presets_mercy_hints_and_blunder_precheck(tmp_path: Path) -> Non
         confirmed = rt.handle_director_action(
             "confirm_blunder",
             {"proceed": True},
-            seat_id="seat_p1",
-            seat_role="player",
+            seat_id="seat_host",
+            seat_role="host",
         )
         assert confirmed["proceeded"] is True
         assert rt.pending_blunder_warning is None

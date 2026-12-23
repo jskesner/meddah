@@ -178,6 +178,36 @@ def _read_ws_frame_sync(sock: socket.socket) -> tuple[int, bytes] | None:
     return opcode, data
 
 
+def _require_not_xcard_paused(rt: object, *, is_gm_view: bool) -> None:
+    """Raise PermissionError when an X-Card safety pause blocks a non-GM action."""
+    pause = getattr(rt, "active_xcard_pause", None)
+    if isinstance(pause, Mapping) and bool(pause.get("paused")) and not is_gm_view:
+        raise PermissionError("Action is paused while an X-Card safety pause is active.")
+
+
+def _validate_rpc_file_path(
+    store: HeadlessLibraryStore,
+    raw_path: str,
+    *,
+    seat_id: str,
+) -> Path:
+    """Validate an RPC file path against emptiness, traversal, and non-host sandboxing."""
+    cleaned = raw_path.strip()
+    if not cleaned:
+        raise ValueError("File path must not be empty.")
+    candidate = Path(cleaned)
+    if ".." in candidate.parts:
+        raise PermissionError("Path traversal ('..') is not allowed.")
+    resolved = candidate.expanduser().resolve()
+    if seat_id != "seat_host":
+        base_dir = store.data_dir.resolve()
+        if not resolved.is_relative_to(base_dir):
+            raise PermissionError(
+                f"Seat '{seat_id}' may only access archive paths inside the server data directory."
+            )
+    return resolved
+
+
 def dispatch_rpc_method(
     store: HeadlessLibraryStore,
     method: str,
@@ -208,11 +238,17 @@ def dispatch_rpc_method(
         store.delete_campaign(str(args["campaign_id"]))
         return {"deleted": str(args["campaign_id"])}
     if method == "campaign.export":
-        out = store.export_campaign(str(args["campaign_id"]), Path(str(args["output_path"])))
+        out_path = _validate_rpc_file_path(
+            store, str(args.get("output_path") or ""), seat_id=seat_id
+        )
+        out = store.export_campaign(str(args["campaign_id"]), out_path)
         return {"archive_path": str(out)}
     if method == "campaign.import":
+        arc_path = _validate_rpc_file_path(
+            store, str(args.get("archive_path") or ""), seat_id=seat_id
+        )
         meta = store.import_campaign(
-            Path(str(args["archive_path"])),
+            arc_path,
             override_campaign_id=str(args["campaign_id"]) if args.get("campaign_id") else None,
         )
         return meta.model_dump(mode="json")
@@ -281,9 +317,14 @@ def dispatch_rpc_method(
         if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
         rt = store.ensure_active_runtime()
+        m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+        is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
+            m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
+        )
         if method == "timeline.list":
             return rt.list_timeline_state()
         if method == "timeline.fork":
+            _require_not_xcard_paused(rt, is_gm_view=is_gm_view)
             fork_seq = (
                 int(str(args["fork_event_seq"])) if args.get("fork_event_seq") is not None else None
             )
@@ -293,6 +334,7 @@ def dispatch_rpc_method(
                 fork_event_seq=fork_seq,
             )
         if method == "timeline.switch":
+            _require_not_xcard_paused(rt, is_gm_view=is_gm_view)
             out = rt.switch_timeline_branch(str(args["branch_id"]))
             store._persist_active_engine()
             return out
@@ -336,42 +378,69 @@ def dispatch_rpc_method(
                 )
             )
             default_out = store.backups_dir / f"{cid}.rpgcampaign"
+            out_path = (
+                _validate_rpc_file_path(store, str(args["output_path"]), seat_id=seat_id)
+                if args.get("output_path")
+                else default_out
+            )
             out = store.export_campaign(
                 cid,
-                Path(str(args["output_path"])) if args.get("output_path") else default_out,
+                out_path,
                 player_safe=bool(args.get("player_safe", False)),
             )
             return {"archive_path": str(out)}
         if method == "package.import_campaign":
+            arc_path = _validate_rpc_file_path(
+                store, str(args.get("archive_path") or ""), seat_id=seat_id
+            )
             meta = store.import_campaign(
-                Path(str(args["archive_path"])),
+                arc_path,
                 override_campaign_id=str(args["campaign_id"]) if args.get("campaign_id") else None,
             )
             return meta.model_dump(mode="json")
         if method == "package.export_world":
             default_out = store.backups_dir / "active_world.rpgworld"
+            out_path = (
+                _validate_rpc_file_path(store, str(args["output_path"]), seat_id=seat_id)
+                if args.get("output_path")
+                else default_out
+            )
             return store.export_world_archive(
-                Path(str(args["output_path"])) if args.get("output_path") else default_out,
+                out_path,
                 include_overlay=bool(args.get("include_overlay", True)),
                 player_safe=bool(args.get("player_safe", False)),
             )
         if method == "package.import_world":
-            return store.import_world_archive(Path(str(args["archive_path"])))
+            arc_path = _validate_rpc_file_path(
+                store, str(args.get("archive_path") or ""), seat_id=seat_id
+            )
+            return store.import_world_archive(arc_path)
         if method == "package.export_ruleset":
             rs_id = str(args["ruleset_id"])
             default_out = store.backups_dir / f"{rs_id}.rpgrules"
+            out_path = (
+                _validate_rpc_file_path(store, str(args["output_path"]), seat_id=seat_id)
+                if args.get("output_path")
+                else default_out
+            )
             return store.export_ruleset_archive(
                 rs_id,
-                Path(str(args["output_path"])) if args.get("output_path") else default_out,
+                out_path,
                 redacted_compendium=bool(args.get("redacted_compendium", True)),
             )
         if method == "package.stage_import_ruleset":
             target_id = str(args["target_ruleset_id"]) if args.get("target_ruleset_id") else None
+            arc_path = _validate_rpc_file_path(
+                store, str(args.get("archive_path") or ""), seat_id=seat_id
+            )
             return store.studio_service.stage_ruleset_archive_import(
-                Path(str(args["archive_path"])),
+                arc_path,
                 target_ruleset_id=target_id,
             )
-        return store.import_ruleset_archive(Path(str(args["archive_path"])))
+        arc_path = _validate_rpc_file_path(
+            store, str(args.get("archive_path") or ""), seat_id=seat_id
+        )
+        return store.import_ruleset_archive(arc_path)
 
     if method == "seat.list":
         return [s.model_dump(mode="json") for s in store.list_seats()]
@@ -392,7 +461,8 @@ def dispatch_rpc_method(
     if method == "ruleset.list":
         return store.list_rulesets()
     if method == "ruleset.import":
-        return store.import_ruleset(Path(str(args["path"])))
+        rs_path = _validate_rpc_file_path(store, str(args.get("path") or ""), seat_id=seat_id)
+        return store.import_ruleset(rs_path)
     if method == "ruleset.validate":
         return store.validate_ruleset(str(args["path"]))
 
@@ -693,6 +763,11 @@ def dispatch_rpc_method(
 
     if method == "studio.action":
         rt = store.ensure_active_runtime()
+        m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+        is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
+            m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
+        )
+        _require_not_xcard_paused(rt, is_gm_view=is_gm_view)
         out = rt.handle_studio_action(str(args["action"]), args, seat_role=seat_role)
         store._persist_active_engine()
         return out
@@ -716,6 +791,12 @@ def dispatch_rpc_method(
         if seat_role == "spectator" and action_name != "status":
             raise PermissionError("Spectator seats are read-only.")
         rt = store.ensure_active_runtime()
+        if action_name != "status":
+            m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+            is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
+                m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
+            )
+            _require_not_xcard_paused(rt, is_gm_view=is_gm_view)
         return rt.handle_media_action(
             action_name,
             args,
@@ -728,6 +809,12 @@ def dispatch_rpc_method(
         if seat_role == "spectator" and action_name not in {"list", "sandbox_preview"}:
             raise PermissionError("Spectator seats are read-only.")
         rt = store.ensure_active_runtime()
+        if action_name not in {"list", "sandbox_preview", "export_profile"}:
+            m_seat = store.resolve_multiplayer_seat(seat_id, seat_role)
+            is_gm_view = m_seat.seat_role in {"host", "gm", "co_gm"} or (
+                m_seat.seat_role == "host_player" and m_seat.spoiler_peek_enabled
+            )
+            _require_not_xcard_paused(rt, is_gm_view=is_gm_view)
         out = rt.handle_module_action(
             action_name,
             args,
@@ -1456,7 +1543,31 @@ class MeddahHeadlessServer:
                     payload={"xcard": rt.active_xcard_pause},
                 )
                 return
-            if cmd_txt.startswith(("go ", "move ", "n", "s", "e", "w", "u", "d")):
+            first_tok = cmd_txt.split()[0] if cmd_txt else ""
+            if first_tok in {
+                "go",
+                "move",
+                "walk",
+                "enter",
+                "n",
+                "s",
+                "e",
+                "w",
+                "u",
+                "d",
+                "north",
+                "south",
+                "east",
+                "west",
+                "up",
+                "down",
+                "ne",
+                "nw",
+                "se",
+                "sw",
+                "in",
+                "out",
+            }:
                 room_id = None
         ws_meta: dict[str, object] | None = None
         if method == "mud.command":
@@ -1513,7 +1624,23 @@ class MeddahHeadlessServer:
                         writer.write(_encode_ws_frame(b"", opcode=0x8, mask=False))
                         await writer.drain()
                     break
-                msg = json.loads(payload.decode("utf-8"))
+                try:
+                    raw_msg: object = json.loads(payload.decode("utf-8"))
+                except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+                    err = json.dumps({"type": "error", "error": f"Invalid JSON: {exc}"}).encode(
+                        "utf-8"
+                    )
+                    writer.write(_encode_ws_frame(err, opcode=0x1, mask=False))
+                    await writer.drain()
+                    continue
+                if not isinstance(raw_msg, Mapping):
+                    err = json.dumps(
+                        {"type": "error", "error": "WebSocket message must be a JSON object."}
+                    ).encode("utf-8")
+                    writer.write(_encode_ws_frame(err, opcode=0x1, mask=False))
+                    await writer.drain()
+                    continue
+                msg = dict(raw_msg)
                 if msg.get("type") == "handshake":
                     client_ver = str(msg.get("protocol_version", "1.0"))
                     compat_ok, _minor_drift, compat_reason = check_protocol_compatibility(
@@ -1596,6 +1723,10 @@ class MeddahHeadlessServer:
                     out = json.dumps({"type": "mud_turn", "result": res}).encode("utf-8")
                 except (KeyError, ValueError, RuntimeError, PermissionError) as exc:
                     out = json.dumps({"type": "error", "error": str(exc)}).encode("utf-8")
+                except Exception as exc:
+                    out = json.dumps({"type": "error", "error": f"Internal error: {exc}"}).encode(
+                        "utf-8"
+                    )
                 writer.write(_encode_ws_frame(out, opcode=0x1, mask=False))
                 await writer.drain()
                 if turn_payload is not None:

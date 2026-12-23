@@ -96,6 +96,17 @@ function isBlockedSsrfHost(rawHostname) {
   return false;
 }
 
+function assertMainWindowSender(event) {
+  if (
+    !mainWindow ||
+    mainWindow.isDestroyed() ||
+    !event ||
+    event.sender !== mainWindow.webContents
+  ) {
+    throw new Error("Unauthorized IPC sender frame.");
+  }
+}
+
 function createMainWindow() {
   const win = new BrowserWindow({
     width: 1440,
@@ -109,6 +120,24 @@ function createMainWindow() {
       nodeIntegration: false,
       sandbox: true,
     },
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
+  win.webContents.on("will-navigate", (event, targetUrl) => {
+    const devUrl = process.env.MEDDAH_DESKTOP_DEV_URL;
+    let allowed = false;
+    try {
+      const parsed = new URL(targetUrl);
+      if (parsed.protocol === "file:") {
+        allowed = true;
+      } else if (devUrl && parsed.origin === new URL(devUrl).origin) {
+        allowed = true;
+      }
+    } catch {
+      allowed = false;
+    }
+    if (!allowed) {
+      event.preventDefault();
+    }
   });
   mainWindow = win;
   win.on("closed", () => {
@@ -139,11 +168,21 @@ app.whenReady().then(() => {
     callback({ responseHeaders: headers });
   });
 
-  ipcMain.handle("meddah:sidecar:start", (_event, options) => sidecar.start(options));
-  ipcMain.handle("meddah:sidecar:stop", () => sidecar.stop());
-  ipcMain.handle("meddah:sidecar:status", () => sidecar.status());
+  ipcMain.handle("meddah:sidecar:start", (event, options) => {
+    assertMainWindowSender(event);
+    return sidecar.start(options);
+  });
+  ipcMain.handle("meddah:sidecar:stop", (event) => {
+    assertMainWindowSender(event);
+    return sidecar.stop();
+  });
+  ipcMain.handle("meddah:sidecar:status", (event) => {
+    assertMainWindowSender(event);
+    return sidecar.status();
+  });
 
   ipcMain.handle("meddah:dialog:pickDir", async (event) => {
+    assertMainWindowSender(event);
     const owner = BrowserWindow.fromWebContents(event.sender) || undefined;
     const res = await dialog.showOpenDialog(owner, {
       properties: ["openDirectory", "createDirectory"],
@@ -152,6 +191,7 @@ app.whenReady().then(() => {
   });
 
   ipcMain.handle("meddah:dialog:pickFile", async (event, filters) => {
+    assertMainWindowSender(event);
     const owner = BrowserWindow.fromWebContents(event.sender) || undefined;
     const res = await dialog.showOpenDialog(owner, {
       properties: ["openFile"],
@@ -160,7 +200,8 @@ app.whenReady().then(() => {
     return res.canceled || res.filePaths.length === 0 ? null : res.filePaths[0];
   });
 
-  ipcMain.handle("meddah:secrets:set", (_event, key, value) => {
+  ipcMain.handle("meddah:secrets:set", (event, key, value) => {
+    assertMainWindowSender(event);
     requireSafeStorage();
     const cleanKey = String(key || "").trim();
     if (!cleanKey) {
@@ -173,7 +214,8 @@ app.whenReady().then(() => {
     return { key: cleanKey, stored: true };
   });
 
-  ipcMain.handle("meddah:secrets:get", (_event, key) => {
+  ipcMain.handle("meddah:secrets:get", (event, key) => {
+    assertMainWindowSender(event);
     requireSafeStorage();
     const cleanKey = String(key || "").trim();
     const mapObj = readSecretsMap();
@@ -184,7 +226,8 @@ app.whenReady().then(() => {
     return safeStorage.decryptString(buf);
   });
 
-  ipcMain.handle("meddah:secrets:delete", (_event, key) => {
+  ipcMain.handle("meddah:secrets:delete", (event, key) => {
+    assertMainWindowSender(event);
     const cleanKey = String(key || "").trim();
     const mapObj = readSecretsMap();
     if (!Object.prototype.hasOwnProperty.call(mapObj, cleanKey)) {
@@ -195,12 +238,14 @@ app.whenReady().then(() => {
     return true;
   });
 
-  ipcMain.handle("meddah:secrets:list", () => {
+  ipcMain.handle("meddah:secrets:list", (event) => {
+    assertMainWindowSender(event);
     const mapObj = readSecretsMap();
     return Object.keys(mapObj).sort();
   });
 
   ipcMain.handle("meddah:printToPDF", async (event, options) => {
+    assertMainWindowSender(event);
     const owner = BrowserWindow.fromWebContents(event.sender);
     if (!owner) {
       throw new Error("No active BrowserWindow available for PDF export.");
@@ -224,7 +269,8 @@ app.whenReady().then(() => {
     return { saved: true, path: res.filePath };
   });
 
-  ipcMain.handle("meddah:captcha:openWindow", async (_event, targetUrl) => {
+  ipcMain.handle("meddah:captcha:openWindow", async (event, targetUrl) => {
+    assertMainWindowSender(event);
     const rawUrl = String(targetUrl || "").trim();
     let parsed;
     try {

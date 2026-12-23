@@ -83,6 +83,7 @@ from app.cli.models import (
 )
 from app.cli.starter_adventure import _to_item_node
 from app.ingestion.compendium_index import CompendiumEntry, SourceCitation
+from app.ruleset_vm.covert_ops import is_target_visible_to_observer, resolve_perceived_identity
 from app.ruleset_vm.inventory_graph import ItemNode, add_item
 from app.ruleset_vm.rng import DeterministicRngStream
 from app.ruleset_vm.vm import VmEvent, compute_entity_view, state_hash
@@ -380,7 +381,7 @@ def maybe_precheck_blunder(
     if not dec.trigger_are_you_sure_warning:
         return None
 
-    rt.pending_blunder_warning = {
+    rt.pending_blunder_warnings[seat_id] = {
         "warning_id": f"blunder_{rt.engine.state.event_seq + 1}",
         "command_raw": stripped,
         "seat_id": seat_id,
@@ -419,8 +420,7 @@ def handle_pre_engine_command(
     )
 
     if lower.startswith("confirm_blunder"):
-        pending = rt.pending_blunder_warning
-        rt.pending_blunder_warning = None
+        pending = rt.pending_blunder_warnings.pop(seat_id, None)
         if pending is None:
             no_op_res = MudTurnResult(
                 command_raw=stripped,
@@ -758,8 +758,7 @@ def _route_freeform_through_orchestrator(
         if queued_id is not None:
             rt.llm_queue.complete_in_flight(queued_id)
     if not ai_res.used_deterministic_fallback:
-        rt.engine.state = ai_res.scene_state
-        rt.engine.event_log.extend(ai_res.vm_events)
+        rt.engine._append_events(ai_res.vm_events, ai_res.scene_state)
 
     for prompt in ai_res.roll_prompts:
         rt._stunt_counter += 1
@@ -1135,7 +1134,12 @@ def build_phase4_snapshot_sections(
         )
     }
 
-    pending_prompts = [p.model_dump(mode="json") for p in rt.pending_roll_prompts.values()]
+    viewer_eid = viewer_entity_id or rt.engine.active_entity_id
+    pending_prompts = [
+        p.model_dump(mode="json")
+        for p in rt.pending_roll_prompts.values()
+        if is_gm_view or p.actor_id == viewer_eid
+    ]
     pending_jobs = [
         {
             "job_id": j.job_id,
@@ -1148,7 +1152,6 @@ def build_phase4_snapshot_sections(
         for j in rt.llm_queue.pending_jobs()
     ]
 
-    viewer_eid = viewer_entity_id or rt.engine.active_entity_id
     cur_room_id = rt.engine.entity_rooms.get(viewer_eid, rt.engine.adventure.start_room_id)
     clues = _discovered_clue_ids(rt)
     held = _held_item_ids(rt, entity_id=viewer_eid)
@@ -1157,7 +1160,24 @@ def build_phase4_snapshot_sections(
     for npc in rt.engine.adventure.npcs:
         if rt.engine.entity_rooms.get(npc.entity_id) != cur_room_id:
             continue
+        if (
+            not is_gm_view
+            and viewer_eid in rt.engine.state.entities
+            and npc.entity_id in rt.engine.state.entities
+            and not is_target_visible_to_observer(
+                rt.engine.ruleset, rt.engine.state, viewer_eid, npc.entity_id
+            )
+        ):
+            continue
         prof = rt.dialogue_broker.get_profile(npc.entity_id)
+        display_name = prof.name
+        if not is_gm_view and npc.entity_id in rt.engine.state.entities:
+            display_name = resolve_perceived_identity(
+                rt.engine.ruleset,
+                rt.engine.state,
+                npc.entity_id,
+                observer_id=viewer_eid if viewer_eid in rt.engine.state.entities else None,
+            ).perceived_name
         tier = disposition_tier_for_score(prof.trust, prof.respect, prof.fear)
         chips = rt.dialogue_broker.list_topic_chips(
             npc.entity_id,
@@ -1165,17 +1185,17 @@ def build_phase4_snapshot_sections(
             held_items=held,
             deed_tags=deed_tags,
         )
-        dialogue_npcs.append(
-            {
-                "npc_id": prof.npc_id,
-                "name": prof.name,
-                "disposition_tier": tier,
-                "trust": prof.trust,
-                "respect": prof.respect,
-                "fear": prof.fear,
-                "chips": [c.model_dump(mode="json") for c in chips],
-            }
-        )
+        npc_entry: dict[str, object] = {
+            "npc_id": prof.npc_id,
+            "name": display_name,
+            "disposition_tier": tier,
+            "chips": [c.model_dump(mode="json") for c in chips],
+        }
+        if is_gm_view:
+            npc_entry["trust"] = prof.trust
+            npc_entry["respect"] = prof.respect
+            npc_entry["fear"] = prof.fear
+        dialogue_npcs.append(npc_entry)
 
     quest_views = [
         (q.model_dump(mode="json") if is_gm_view else player_safe_quest_view(q))
@@ -1194,7 +1214,7 @@ def build_phase4_snapshot_sections(
         if is_gm_view
         else [],
         "pending_roll_prompts": pending_prompts,
-        "pending_blunder_warning": rt.pending_blunder_warning,
+        "pending_blunder_warning": rt.pending_blunder_warnings.get(seat_id),
         "gm_preset_id": rt.gm_preset_id,
         "difficulty_config": rt.difficulty_config.model_dump(mode="json"),
         "blunder_warning_enabled": rt.difficulty_config.hint_policy == "diegetic_nudges",
@@ -1206,7 +1226,7 @@ def build_phase4_snapshot_sections(
                 "title": t.title,
                 "kind": t.kind,
                 "entry_count": len(t.entries),
-                "entries": [e.model_dump(mode="json") for e in t.entries],
+                "entries": [e.model_dump(mode="json") for e in t.entries] if is_gm_view else [],
             }
             for t in rt.custom_tables.list_tables()
         ],
@@ -1360,11 +1380,19 @@ def dispatch_phase4_director_action(
         return {"prompt": prop.model_dump(mode="json")}
 
     if action == "stunt_resolve":
-        prompt_id = str(params.get("prompt_id") or "").strip()
-        prop = rt.pending_roll_prompts.pop(prompt_id, None)
-        if prop is None:
-            from app.cli.runtime_multiplayer_and_media_ops import resolve_seat_actor_entity_id
+        from app.cli.runtime_multiplayer_and_media_ops import resolve_seat_actor_entity_id
 
+        prompt_id = str(params.get("prompt_id") or "").strip()
+        prop = rt.pending_roll_prompts.get(prompt_id)
+        if prop is not None:
+            if seat_role not in {"host", "gm", "co_gm"}:
+                caller_eid = resolve_seat_actor_entity_id(rt, seat_id, seat_role)
+                if prop.actor_id != caller_eid:
+                    raise PermissionError(
+                        f"Seat '{seat_id}' cannot resolve another entity's stunt prompt."
+                    )
+            rt.pending_roll_prompts.pop(prompt_id, None)
+        if prop is None:
             rt._stunt_counter += 1
             actor_eid = resolve_seat_actor_entity_id(rt, seat_id, seat_role)
             actor = rt.engine.state.entities[actor_eid]
@@ -1393,8 +1421,7 @@ def dispatch_phase4_director_action(
             condition_id=cond_id,
             actor_seat_id=seat_id,
         )
-        rt.engine.state = stunt_res.scene_state
-        rt.engine.event_log.extend(stunt_res.events)
+        rt.engine._append_events(stunt_res.events, stunt_res.scene_state)
         rt.engine._evaluate_world_progress()
         sync_adventure_quest_stages(rt)
         rt.sync_event_store()
@@ -1415,7 +1442,16 @@ def dispatch_phase4_director_action(
         }
 
     if action == "stunt_dismiss":
+        from app.cli.runtime_multiplayer_and_media_ops import resolve_seat_actor_entity_id
+
         pid = str(params.get("prompt_id", ""))
+        existing = rt.pending_roll_prompts.get(pid)
+        if existing is not None and seat_role not in {"host", "gm", "co_gm"}:
+            caller_eid = resolve_seat_actor_entity_id(rt, seat_id, seat_role)
+            if existing.actor_id != caller_eid:
+                raise PermissionError(
+                    f"Seat '{seat_id}' cannot dismiss another entity's stunt prompt."
+                )
         removed = rt.pending_roll_prompts.pop(pid, None)
         return {"dismissed": removed is not None, "prompt_id": pid}
 
@@ -1499,8 +1535,7 @@ def dispatch_phase4_director_action(
             actor_id=actor_eid,
             clock_id=clock_id,
         )
-        rt.engine.state = new_state
-        rt.engine.event_log.extend(evts)
+        rt.engine._append_events(evts, new_state)
         apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id, actor_entity_id=actor_eid)
         out = {**reply.model_dump(mode="json"), "emitted_events": len(evts)}
         for txt_key in ("reply_text", "response_text", "text"):
@@ -1559,8 +1594,7 @@ def dispatch_phase4_director_action(
 
     if action == "confirm_blunder":
         proceed = bool(params.get("proceed", True))
-        pending = rt.pending_blunder_warning
-        rt.pending_blunder_warning = None
+        pending = rt.pending_blunder_warnings.pop(seat_id, None)
         if proceed and pending is not None:
             res = rt.execute_mud_command(
                 str(pending["command_raw"]),
@@ -1720,7 +1754,11 @@ def dispatch_phase4_director_action(
         voters = (
             tuple(str(v) for v in raw_voters)
             if isinstance(raw_voters, Sequence) and not isinstance(raw_voters, (str, bytes))
-            else tuple({*prop.votes.keys(), seat_id})
+            else (
+                prop.required_voters
+                if prop.required_voters
+                else tuple({*prop.votes.keys(), seat_id})
+            )
         )
         updated = vote_quest_abandonment(prop, seat_id, choice, required_voters=voters)
         rt.pending_abandonments[qid] = updated
@@ -2321,10 +2359,30 @@ def _run_cogm_domain(
         chron: ChronologySnapshot = evaluate_chronology(
             world_now, rt.engine.state.elapsed_world_seconds
         )
+        observer_eid = rt.engine.active_entity_id
+        visible_names = tuple(
+            resolve_perceived_identity(
+                rt.engine.ruleset,
+                rt.engine.state,
+                eid,
+                observer_id=observer_eid if observer_eid in rt.engine.state.entities else None,
+            ).perceived_name
+            for eid, ent in rt.engine.state.entities.items()
+            if not eid.startswith("_")
+            and "internal" not in ent.tags
+            and rt.engine.entity_rooms.get(eid) == cur_rm
+            and (
+                observer_eid not in rt.engine.state.entities
+                or eid == observer_eid
+                or is_target_visible_to_observer(
+                    rt.engine.ruleset, rt.engine.state, observer_eid, eid
+                )
+            )
+        )
         resp = rt.gm_director.narrate_scene(
             node,
             chron,
-            visible_entities=tuple(e.name for e in rt.engine.state.entities.values()),
+            visible_entities=visible_names,
         )
     elif dom == "npc_dialogue":
         npc_id = str(params.get("npc_id") or "")
