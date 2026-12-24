@@ -1,12 +1,12 @@
 {
   "module_id": "sunken_crypt_of_ashfall",
   "title": "The Sunken Crypt of Ashfall",
-  "subtitle": "Classic d20 Tactical Fantasy — SRD-Inspired Ruin Delve",
+  "subtitle": "Classic d20 Tactical Fantasy — 3-Act SRD 5.1 Ruin Delve",
   "ruleset_id": "classic_d20_fantasy",
   "opening_briefing": [
     "Three bells past dusk, violet smoke still curls above the collapsed nave of Ashfall Abbey.",
-    "Bandits and restless bone-sentinels stir beneath the courtyard flagstones, guarding an extinguished Sun-Relic.",
-    "Seek the Archivist Shade in the east watchtower, pass the Fallen Astrolabe trial to master the Ward Litany (`ward_shield`), seize the vault key from the Crypt Warden, and shatter the Bone Sentinel's arcane shell to rekindle the Sun-Relic."
+    "You are Rowan Vance, a veteran caravan guard hired to recover the extinguished Sun-Relic beneath the ruins alongside Sister Vane, an abbey cleric.",
+    "Choose your route beneath the flagstones: confront the Crypt Warden head-on from the Sunken Vestibule, OR earn Brother Cael's cloister postern key through a non-combat trial of ledger, religion, and endurance to slip through the flooded undercroft."
   ],
   "victory_epilogue": [
     "Gold-white fire blooms across the bronze brazier as the Ashfall Sun-Relic snaps back into alignment.",
@@ -19,26 +19,88 @@
   ],
   "defeat_pool_id": "hp",
   "start_room_id": "ashfall_courtyard",
+  "flow_mode": "round_initiative",
+  "campaign_structure_mode": "serialized_acts",
+  "act_titles": [
+    "Act I: The Ruined Abbey",
+    "Act II: Descent & The Two Trials",
+    "Act III: The Ossuary & Sun-Relic"
+  ],
+  "recommended_theme": "obsidian_grimdark",
+  "default_time_of_day": "dusk",
+  "world_clock_start_seconds": 68400,
+  "pc_name": "Rowan Vance",
+  "pc_archetype_id": "fighter",
+  "pc_background": "Veteran Caravan Guard (Soldier)",
+  "pc_motivation": "Recover Ashfall's Sun-Relic before the eclipse blights the valley roads.",
+  "pc_biography": "Ten winters escorting supply wagons along the Ashfall ridge taught Rowan Vance to trust heavy steel, steady shields, and honest allies over rumor.",
   "pc_loadout": [
     {
       "item_id": "starter_longsword",
       "slot": "main_hand"
+    },
+    {
+      "item_id": "oak_shield",
+      "slot": "off_hand"
+    },
+    {
+      "item_id": "chain_mail",
+      "wear": true
     }
   ],
   "starter_item_ids": [
+    "starter_longsword",
+    "chain_mail",
+    "oak_shield",
     "ashfall_lantern",
-    "brass_lockpicks",
-    "starter_longsword"
+    "healers_kit"
+  ],
+  "languages": [
+    {
+      "language_id": "common",
+      "label": "Common",
+      "family_group": "standard",
+      "script_alphabet": "latin"
+    },
+    {
+      "language_id": "liturgical_solari",
+      "label": "Liturgical Solari",
+      "family_group": "ecclesiastical",
+      "script_alphabet": "solar_runes",
+      "is_secret_cant": false
+    }
+  ],
+  "comms_channels": [
+    {
+      "preset_id": "abbey_bells",
+      "label": "Abbey Signal Bells",
+      "frequency_or_address": "#abbey-bells",
+      "aliases": [
+        "bells",
+        "abbey"
+      ],
+      "semantic_tags": [
+        "signal",
+        "local"
+      ],
+      "location_scope": "ashfall_courtyard",
+      "tier": "canonical_ruleset",
+      "is_encrypted": false
+    }
   ],
   "rooms": [
     {
       "room_id": "ashfall_courtyard",
       "name": "Ashfall Courtyard",
       "floor_index": 0,
-      "description": "Cracked flagstones ring a moss-rimmed well beside a sunken stone stairwell descending beneath the abbey ruins.",
+      "z_stratum": "Z0",
+      "exposure_type": "outdoor",
+      "description": "Cracked flagstones ring a moss-rimmed well beside a sunken stone stairwell descending beneath the abbey ruins, flanked by paths to the gatehouse, herbarium, and cloister.",
       "ambient_entry_text": "Wind hisses across broken gargoyles above the sinkhole.",
       "exits": {
         "south": "gatehouse_arch",
+        "east": "bell_tower_cloister",
+        "west": "abbey_herbarium",
         "down": "sunken_vestibule"
       },
       "npc_ids": [
@@ -70,6 +132,8 @@
       "room_id": "gatehouse_arch",
       "name": "Broken Gatehouse",
       "floor_index": 0,
+      "z_stratum": "Z0",
+      "exposure_type": "outdoor",
       "description": "Rusted portcullis chains rattle beside an ivy-choked watchtower archway south of the main yard.",
       "ambient_entry_text": "Iron links knock softly in the evening draft.",
       "exits": {
@@ -90,8 +154,8 @@
             "notice"
           ],
           "short_description": "Nail-scarred cedar planks holding faded abbey watch orders.",
-          "examine_text": "An ink entry warns patrols: 'The Crypt Warden holds the Ossuary Key. Never engage the Sentinel below without first learning the Ward Litany from the high watchtower.'",
-          "search_text": "Pinned behind the parchment is a chalk rubbing pointing east toward the watchtower.",
+          "examine_text": "An ink entry warns patrols: 'The Crypt Warden bars the Ossuary nave. Those seeking passage through the cloister postern must answer Brother Cael's penitent trial.'",
+          "search_text": "Pinned behind the parchment is a chalk rubbing pointing east toward the watchtower astrolabe.",
           "grants_flag": "read_gatehouse_notice",
           "one_time": true
         }
@@ -100,7 +164,9 @@
     {
       "room_id": "watchtower_ruin",
       "name": "Collapsed Watchtower",
-      "floor_index": 0,
+      "floor_index": 1,
+      "z_stratum": "Z+1",
+      "exposure_type": "outdoor",
       "description": "Moonlight spills across shattered battlements where the translucent Archivist Shade bends over a brass astrolabe.",
       "ambient_entry_text": "Arcane static tingles near the bronze rings of the ruined astrolabe.",
       "exits": {
@@ -121,17 +187,158 @@
             "brass rings"
           ],
           "short_description": "An enchanted solar instrument pulsing with lingering hex-light.",
-          "examine_text": "Silver script gleams along the gimbal, offering solar insight if you resist its arcane kick.",
-          "check_action_id": "resist_spell",
+          "examine_text": "Silver Solari script gleams along the gimbal, offering insight into the Sun-Relic's resonance if you pass a Wisdom saving throw.",
+          "check_action_id": "wis_save",
           "required_flag": "learned_ward_litany",
-          "missing_requirement_text": "The silver gimbal runes blur beneath cold hex-light. Speak with the Archivist Shade (`ask npc_archivist_shade about seal`) to learn the Ward Litany before attuning the astrolabe.",
+          "missing_requirement_text": "The silver gimbal runes blur beneath cold hex-light. Speak with the Archivist Shade (`ask npc_archivist_shade about seal`) first to learn the Ward Litany.",
           "success_tier_ids": [
             "resisted"
           ],
-          "success_text": "You steady your mind against the violet pulse and attune the Ward Litany—unlocking Arcane Ward (`use ward_shield`) to break the Bone Sentinel's hex-aura!",
-          "failure_text": "The hex-ring sparks sharply against your temples; steady yourself (use `healing_draught` or `rest` if hurt) and `search fallen_astrolabe` again.",
+          "success_text": "Your mind holds firm against the violet pulse! The astrolabe reveals the Bone Sentinel's solar fracture line and the full Ward Litany.",
+          "failure_text": "The hex-ring sparks sharply against your temples; steady yourself and `search fallen_astrolabe` again.",
           "grants_flag": "astrolabe_lore",
           "one_time": true
+        }
+      ]
+    },
+    {
+      "room_id": "abbey_herbarium",
+      "name": "Overgrown Abbey Herbarium",
+      "floor_index": 0,
+      "z_stratum": "Z0",
+      "exposure_type": "outdoor",
+      "description": "Collapsed glass frames shelter wild nightshade and cedar planters west of the courtyard, leading south into the ruined chapel.",
+      "ambient_entry_text": "Crushed rosemary and damp loam scent the night breeze.",
+      "exits": {
+        "east": "ashfall_courtyard",
+        "south": "ruined_chapel"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "apothecary chest"
+      ],
+      "props": [
+        {
+          "prop_id": "apothecary_chest",
+          "name": "Apothecary Field Chest",
+          "aliases": [
+            "chest",
+            "apothecary"
+          ],
+          "short_description": "A brass-latched herbalist trunk half-buried in moss.",
+          "examine_text": "Waxed stoppers gleam beneath faded abbey inventory labels.",
+          "check_action_id": "investigation_check",
+          "success_tier_ids": [
+            "success"
+          ],
+          "success_text": "You sort through dried roots and recover an intact Antitoxin Vial along with notes on the chapel ledger.",
+          "failure_text": "Tangled ivy catches the brass hasp; clear it aside and check the chest again.",
+          "reveals_item_id": "antitoxin_vial",
+          "grants_flag": "herbarium_ledger_found",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "ruined_chapel",
+      "name": "Ruined Abbey Chapel",
+      "floor_index": 0,
+      "z_stratum": "Z0",
+      "exposure_type": "indoor",
+      "description": "Shattered pews point toward a scorched marble altar between the herbarium and Brother Cael's bell-tower cloister.",
+      "ambient_entry_text": "Dust motes drift down shafts of pale moonlight.",
+      "exits": {
+        "north": "abbey_herbarium",
+        "east": "bell_tower_cloister"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "chancel lectern"
+      ],
+      "props": [
+        {
+          "prop_id": "chancel_lectern",
+          "name": "Chancel Lectern",
+          "aliases": [
+            "lectern",
+            "ledger"
+          ],
+          "short_description": "A blackened oak lectern still holding an iron-bound parish ledger.",
+          "examine_text": "Records of the abbey's final vigil bear Brother Cael's crimson seal.",
+          "search_text": "You lift the heavy Abbey Ledger free from the lectern recess.",
+          "reveals_item_id": "abbey_ledger",
+          "grants_flag": "found_abbey_ledger",
+          "one_time": true
+        }
+      ]
+    },
+    {
+      "room_id": "bell_tower_cloister",
+      "name": "Bell-Tower Cloister",
+      "floor_index": 0,
+      "z_stratum": "Z0",
+      "exposure_type": "indoor",
+      "description": "Soaring cloister arches surround a stone penitent's font and a smoking iron censer beside a locked postern stair descending to the flooded undercroft.",
+      "ambient_entry_text": "A bronze bell groans once in the rafters above.",
+      "exits": {
+        "west": "ashfall_courtyard",
+        "south": "ruined_chapel",
+        "down": "flooded_undercroft"
+      },
+      "exit_gates": {
+        "down": {
+          "required_item_id": "cloister_postern_key",
+          "locked_description": "The postern iron trapdoor down to the Flooded Undercroft is sealed. Earn the Cloister Postern Key from Brother Cael by completing his trial.",
+          "unlock_description": "The Cloister Postern Key turns cleanly, exposing slick steps descending into the flooded undercroft."
+        }
+      },
+      "npc_ids": [
+        "npc_brother_cael"
+      ],
+      "prop_notes": [
+        "penitent's font",
+        "iron censer"
+      ],
+      "props": [
+        {
+          "prop_id": "penitents_font",
+          "name": "Penitent's Font",
+          "aliases": [
+            "font",
+            "basin"
+          ],
+          "short_description": "A shallow marble basin inscribed with Liturgical Solari prayers.",
+          "examine_text": "Resting the Abbey Ledger beside the rim lets you recite the proper rite (Religion check).",
+          "check_action_id": "religion_check",
+          "required_item_id": "abbey_ledger",
+          "missing_requirement_text": "You need the Abbey Ledger from the Ruined Chapel to read the consecration verses.",
+          "success_tier_ids": [
+            "success"
+          ],
+          "success_text": "Your steady recitation ignites pale golden ripples across the basin! The font is consecrated.",
+          "failure_text": "A cadence slips in the ancient phrasing; steady yourself and try the font again.",
+          "grants_flag": "font_consecrated",
+          "one_time": false
+        },
+        {
+          "prop_id": "iron_censer",
+          "name": "Hanging Iron Censer",
+          "aliases": [
+            "censer",
+            "incense"
+          ],
+          "short_description": "A heavy brass-and-iron thurible billowing biting myrrh smoke.",
+          "examine_text": "Passing both hands through the choking smoke tests your Constitution against the abbey oath.",
+          "check_action_id": "con_save",
+          "required_flag": "font_consecrated",
+          "missing_requirement_text": "Consecrate the Penitent's Font first before facing the iron censer's oath.",
+          "success_tier_ids": [
+            "resisted"
+          ],
+          "success_text": "You breathe through the acrid smoke without flinching! Brother Cael nods in solemn respect—ask him about the `postern` for the key.",
+          "failure_text": "The bitter incense sears your throat; catch your breath and face the censer again.",
+          "grants_flag": "cael_trial_passed",
+          "one_time": false
         }
       ]
     },
@@ -139,7 +346,9 @@
       "room_id": "sunken_vestibule",
       "name": "Sunken Vestibule",
       "floor_index": -1,
-      "description": "Damp slate steps descend beneath the courtyard into a pillared antechamber blocking an iron-bound northern archway.",
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
+      "description": "Damp slate steps descend beneath the courtyard into a pillared antechamber where the Crypt Warden guards an iron-bound northern archway.",
       "ambient_entry_text": "Steel boots scrape slowly over damp flagstone.",
       "exits": {
         "up": "ashfall_courtyard",
@@ -174,12 +383,80 @@
           "search_text": "Nothing hazardous lurks inside—just old incense ash.",
           "one_time": true
         }
-      ]
+      ],
+      "vtt_map": {
+        "scene_id": "scene_sunken_vestibule",
+        "room_id": "sunken_vestibule",
+        "floor_id": "floor_-1",
+        "scale": {
+          "topology": "square",
+          "diagonal_metric": "chebyshev",
+          "cell_distance": 5.0,
+          "distance_unit": "ft",
+          "scale_preset": "skirmish",
+          "width_cells": 12,
+          "height_cells": 10
+        },
+        "cell_elevations": {
+          "5,8": 1.0,
+          "6,8": 1.0
+        },
+        "difficult_cells": [
+          "3,4",
+          "8,4"
+        ],
+        "walls": [
+          {
+            "wall_id": "vest_n_left",
+            "x1": 0.0,
+            "y1": 0.0,
+            "x2": 5.0,
+            "y2": 0.0,
+            "movement_block": "normal",
+            "sight_block": "normal",
+            "light_block": true
+          },
+          {
+            "wall_id": "vest_gate",
+            "x1": 5.0,
+            "y1": 0.0,
+            "x2": 7.0,
+            "y2": 0.0,
+            "movement_block": "normal",
+            "sight_block": "normal",
+            "light_block": true,
+            "door_state": "locked"
+          },
+          {
+            "wall_id": "vest_n_right",
+            "x1": 7.0,
+            "y1": 0.0,
+            "x2": 12.0,
+            "y2": 0.0,
+            "movement_block": "normal",
+            "sight_block": "normal",
+            "light_block": true
+          }
+        ],
+        "lights": [
+          {
+            "light_id": "vest_brazier",
+            "x": 6.0,
+            "y": 5.0,
+            "bright_radius_cells": 4.0,
+            "dim_radius_cells": 7.0,
+            "color_tint": "#ffb36b",
+            "enabled": true
+          }
+        ]
+      }
     },
     {
       "room_id": "scriptorium_alcove",
       "name": "Drowned Scriptorium",
       "floor_index": -1,
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
       "description": "Carved limestone lecterns rise above ankle-deep black water beside a wax-sealed reliquary canister.",
       "ambient_entry_text": "Water drips rhythmically from vaulted arches.",
       "exits": {
@@ -207,13 +484,107 @@
       ]
     },
     {
+      "room_id": "flooded_undercroft",
+      "name": "Flooded Undercroft",
+      "floor_index": -1,
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
+      "description": "Waist-cold cistern water laps beneath mossy brick vaults, held back from the north drainage tunnel by a rusted bronze sluice wheel.",
+      "ambient_entry_text": "Cold mist coils off black standing water.",
+      "entry_hazard_action_id": "con_save",
+      "entry_hazard_flag": "undercroft_damp_tested",
+      "entry_hazard_text": "Icy groundwater chills your armor to the bone as you descend into the flooded undercroft!",
+      "exits": {
+        "up": "bell_tower_cloister",
+        "north": "drainage_cistern"
+      },
+      "exit_gates": {
+        "north": {
+          "required_flag": "sluice_opened",
+          "locked_description": "The bronze sluice wheel keeps the northern floodgate jammed shut.",
+          "unlock_description": "Water surges down a lower culvert as the heavy sluice gate grinds open!"
+        }
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "sluice wheel"
+      ],
+      "props": [
+        {
+          "prop_id": "sluice_wheel",
+          "name": "Bronze Sluice Wheel",
+          "aliases": [
+            "wheel",
+            "sluice"
+          ],
+          "short_description": "A barnacle-caked iron gearwheel controlling the drainage culvert.",
+          "examine_text": "Brute leverage will crank the rusted teeth loose (Athletics check).",
+          "check_action_id": "athletics_check",
+          "success_tier_ids": [
+            "success"
+          ],
+          "success_text": "With a groan of oxidized bronze, the sluice gate rises clear of the northern passage!",
+          "failure_text": "Your boots slip on slick stone; brace against the masonry and try the wheel again.",
+          "grants_flag": "sluice_opened",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "drainage_cistern",
+      "name": "Drainage Cistern Bypass",
+      "floor_index": -1,
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
+      "description": "A narrow stone ledge edges past rushing runoff straight behind a rusted grate opening onto the eastern flank of the Ossuary Nave.",
+      "ambient_entry_text": "Distant echoes carry from the Ossuary chamber to the west.",
+      "exits": {
+        "south": "flooded_undercroft",
+        "west": "ossuary_nave"
+      },
+      "exit_gates": {
+        "west": {
+          "required_flag": "cistern_slipped",
+          "locked_description": "Loose gravel and clattering iron bars guard the western grate into the Ossuary Nave—ease past quietly first.",
+          "unlock_description": "You glide silently behind the loose grate bars directly into the Ossuary Nave!"
+        }
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "grate barricade"
+      ],
+      "props": [
+        {
+          "prop_id": "grate_barricade",
+          "name": "Rusted Grate Barricade",
+          "aliases": [
+            "grate",
+            "barricade"
+          ],
+          "short_description": "Warped iron bars framing a narrow crawl into the Ossuary flank.",
+          "examine_text": "Slipping through without alerting the Sentinel requires careful footing (Stealth check).",
+          "check_action_id": "stealth_check",
+          "success_tier_ids": [
+            "hidden"
+          ],
+          "success_text": "You ease the iron bars aside without a whisper—the Ossuary Nave lies open to the west!",
+          "failure_text": "A loose pebble clinks into the water below; pause until the echo dies and try again.",
+          "grants_flag": "cistern_slipped",
+          "one_time": false
+        }
+      ]
+    },
+    {
       "room_id": "ossuary_nave",
       "name": "Ossuary Nave",
       "floor_index": -1,
-      "description": "Vaulted stone ribs arch over twin alcoves of stacked bones before an unholy barrier shielding the northern sanctum.",
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
+      "description": "Vaulted stone ribs arch over twin alcoves of stacked bones before the Bone Sentinel standing watch ahead of the northern sanctum.",
       "ambient_entry_text": "Azure embers flare inside the empty eye sockets of the Bone Sentinel.",
       "exits": {
         "south": "sunken_vestibule",
+        "east": "drainage_cistern",
         "north": "reliquary_sanctum"
       },
       "exit_gates": {
@@ -241,20 +612,80 @@
           "search_text": "The altar stone is solid basalt, bearing scratches from the Sentinel's halberd.",
           "one_time": true
         }
-      ]
+      ],
+      "vtt_map": {
+        "scene_id": "scene_ossuary_nave",
+        "room_id": "ossuary_nave",
+        "floor_id": "floor_-1",
+        "scale": {
+          "topology": "square",
+          "diagonal_metric": "chebyshev",
+          "cell_distance": 5.0,
+          "distance_unit": "ft",
+          "scale_preset": "skirmish",
+          "width_cells": 14,
+          "height_cells": 12
+        },
+        "cell_elevations": {
+          "6,2": 1.0,
+          "7,2": 1.0
+        },
+        "difficult_cells": [
+          "2,5",
+          "11,5"
+        ],
+        "walls": [
+          {
+            "wall_id": "oss_pillar_w",
+            "x1": 4.0,
+            "y1": 4.0,
+            "x2": 4.0,
+            "y2": 6.0,
+            "movement_block": "normal",
+            "sight_block": "normal",
+            "light_block": true,
+            "cover_grade": "three_quarters"
+          },
+          {
+            "wall_id": "oss_pillar_e",
+            "x1": 10.0,
+            "y1": 4.0,
+            "x2": 10.0,
+            "y2": 6.0,
+            "movement_block": "normal",
+            "sight_block": "normal",
+            "light_block": true,
+            "cover_grade": "three_quarters"
+          }
+        ],
+        "lights": [
+          {
+            "light_id": "oss_azure_ember",
+            "x": 7.0,
+            "y": 3.0,
+            "bright_radius_cells": 5.0,
+            "dim_radius_cells": 9.0,
+            "color_tint": "#7ec8ff",
+            "enabled": true
+          }
+        ]
+      }
     },
     {
       "room_id": "reliquary_sanctum",
       "name": "Reliquary Sanctum",
       "floor_index": -1,
-      "description": "Beneath a domed ceiling inlaid with tarnished brass constellations stands the cold Consecrated Pedestal of Ashfall.",
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
+      "description": "Beneath a domed ceiling inlaid with tarnished brass constellations stand both the Consecrated Pedestal and a dark Sunder Brazier.",
       "ambient_entry_text": "The air feels still and expectant around the empty solar cradle.",
       "exits": {
         "south": "ossuary_nave"
       },
       "npc_ids": [],
       "prop_notes": [
-        "consecrated pedestal"
+        "consecrated pedestal",
+        "sunder brazier"
       ],
       "props": [
         {
@@ -265,25 +696,83 @@
             "cradle",
             "sun-relic"
           ],
-          "short_description": "A carved bronze cradle shaped to receive the Ashfall Sun-Relic.",
+          "short_description": "A carved bronze cradle shaped to receive and restore the Ashfall Sun-Relic.",
           "examine_text": "Golden sockets await the Ashfall Sun-Relic taken by the Bone Sentinel.",
           "required_item_id": "ashfall_sun_relic",
           "success_text": "You seat the Ashfall Sun-Relic into its bronze cradle and speak the solar word!",
           "failure_text": "The pedestal remains dark—you must first carry the Ashfall Sun-Relic here.",
           "grants_flag": "relic_rekindled",
           "one_time": true
+        },
+        {
+          "prop_id": "sunder_brazier",
+          "name": "Obsidian Sunder Brazier",
+          "aliases": [
+            "brazier",
+            "sunder"
+          ],
+          "short_description": "A cracked volcanic basin carved to destroy the Sun-Relic rather than risk its misuse.",
+          "examine_text": "Placing the Sun-Relic inside would shatter the hex forever—at the cost of Ashfall's beacon.",
+          "required_item_id": "ashfall_sun_relic",
+          "success_text": "You cast the Ashfall Sun-Relic into the cold obsidian basin, shattering its curse forever in blinding silence!",
+          "failure_text": "The obsidian brazier waits empty—you must carry the Ashfall Sun-Relic first.",
+          "grants_flag": "relic_sundered",
+          "one_time": true
         }
-      ]
+      ],
+      "vtt_map": {
+        "scene_id": "scene_reliquary_sanctum",
+        "room_id": "reliquary_sanctum",
+        "floor_id": "floor_-1",
+        "scale": {
+          "topology": "square",
+          "diagonal_metric": "chebyshev",
+          "cell_distance": 5.0,
+          "distance_unit": "ft",
+          "scale_preset": "skirmish",
+          "width_cells": 10,
+          "height_cells": 10
+        },
+        "cell_elevations": {
+          "4,4": 1.0,
+          "5,4": 1.0
+        },
+        "difficult_cells": [],
+        "walls": [
+          {
+            "wall_id": "sanctum_apside",
+            "x1": 1.0,
+            "y1": 1.0,
+            "x2": 9.0,
+            "y2": 1.0,
+            "movement_block": "normal",
+            "sight_block": "normal",
+            "light_block": true
+          }
+        ],
+        "lights": [
+          {
+            "light_id": "sanctum_dawn_glow",
+            "x": 5.0,
+            "y": 4.0,
+            "bright_radius_cells": 6.0,
+            "dim_radius_cells": 10.0,
+            "color_tint": "#ffe08a",
+            "enabled": true
+          }
+        ]
+      }
     }
   ],
   "npcs": [
     {
       "entity_id": "comp_vane",
-      "name": "Vane",
+      "name": "Sister Vane",
       "room_id": "ashfall_courtyard",
       "role": "companion",
-      "description": "A scarred mercenary ranger checking bowstring tension beside the sunken stairwell.",
-      "greeting": "\"Keep your lantern raised—the Crypt Warden patrols right at the bottom of those stairs.\"",
+      "archetype_id": "cleric",
+      "description": "A battle-worn abbey cleric clasping a bronze sunburst amulet beside the sunken stairwell.",
+      "greeting": "\"Keep your shield raised, Rowan. The Crypt Warden holds the stair below, or Brother Cael keeps the cloister postern east if you'd rather earn another way in.\"",
       "stat_offset": 0,
       "topics": [
         {
@@ -293,7 +782,7 @@
             "stairs",
             "warden"
           ],
-          "response": "\"Two threats below: an armoured Crypt Warden holding the ossuary key, and a Bone Sentinel guarding the inner sanctum.\""
+          "response": "\"Direct descent leads straight to the Crypt Warden. His armor is heavy—rely on your longsword and Second Wind.\""
         },
         {
           "topic_id": "relic",
@@ -302,7 +791,7 @@
             "sun",
             "abbey"
           ],
-          "response": "\"Re-seating the Ashfall Sun-Relic on the north sanctum pedestal should break the hex across the valley.\""
+          "response": "\"Re-seating the Ashfall Sun-Relic on the consecrated pedestal restores dawn over the valley. Sundering it ends the curse forever, though the light dies with it.\""
         },
         {
           "topic_id": "tactics",
@@ -312,8 +801,18 @@
             "shade",
             "watchtower"
           ],
-          "response": "\"Sweep south to the gatehouse and east to the watchtower first—there's an Archivist Shade there who knows the old wards.\"",
+          "response": "\"Check the watchtower east of the gatehouse for the Archivist Shade's lore, or head to Brother Cael's cloister if you seek the undercroft bypass.\"",
           "grants_flag": "briefed_by_vane"
+        },
+        {
+          "topic_id": "cael",
+          "keywords": [
+            "cael",
+            "cloister",
+            "bypass",
+            "postern"
+          ],
+          "response": "\"Brother Cael guards the flooded undercroft key. Bring the Abbey Ledger from the ruined chapel west, consecrate the font, and pass his censer oath.\""
         }
       ]
     },
@@ -334,7 +833,7 @@
             "litany",
             "key"
           ],
-          "response": "\"Listen closely: speak the Ward Litany before the `fallen_astrolabe` beside me (`search fallen_astrolabe`) and withstand its arcane kick. That will unlock `ward_shield`—the barrier needed to shatter the Bone Sentinel's ward below!\"",
+          "response": "\"Speak the Ward Litany before the `fallen_astrolabe` beside me (`search fallen_astrolabe`) and withstand its arcane pulse with a Wisdom saving throw.\"",
           "grants_flag": "learned_ward_litany"
         },
         {
@@ -344,7 +843,40 @@
             "relic",
             "sanctum"
           ],
-          "response": "\"Ordinary steel rebounds off the Bone Sentinel's hex-shell! Attune the `fallen_astrolabe`, invoke `use ward_shield` before striking in the Ossuary Nave, then return the freed Sun-Relic to the pedestal beyond.\""
+          "response": "\"The Bone Sentinel carries the Sun-Relic in the Ossuary Nave. Solid steel, radiant fire, or Brother Cael's blessing will carry you through.\""
+        }
+      ]
+    },
+    {
+      "entity_id": "npc_brother_cael",
+      "name": "Brother Cael",
+      "room_id": "bell_tower_cloister",
+      "role": "neutral",
+      "description": "An aging blind bell-ringer wrapped in scorched vestments, listening intently beside the postern trapdoor.",
+      "greeting": "\"The undercroft is no coward's shortcut, soldier. Prove your devotion to Ashfall's dead before I surrender the postern key.\"",
+      "stat_offset": 0,
+      "topics": [
+        {
+          "topic_id": "trial",
+          "keywords": [
+            "trial",
+            "oath",
+            "font",
+            "censer"
+          ],
+          "response": "\"Retrieve the Abbey Ledger from the ruined chapel west. Read its prayer at the Penitent's Font, then endure the smoke of the Iron Censer.\""
+        },
+        {
+          "topic_id": "postern",
+          "keywords": [
+            "postern",
+            "key",
+            "undercroft"
+          ],
+          "required_flag": "cael_trial_passed",
+          "response": "\"You stood firm where others fled. Take the Cloister Postern Key—may dawn guide your boots through the flood.\"",
+          "gives_item_id": "cloister_postern_key",
+          "grants_flag": "cael_blessing"
         }
       ]
     },
@@ -356,12 +888,13 @@
       "description": "A hulking fallen bailiff clad in verdigris plate, clutching a notched halberd and the iron Signet Vault Key.",
       "greeting": "The Crypt Warden raises his halberd across the locked archway with a hollow rattle!",
       "defeated_description": "The Crypt Warden lies crumpled against the damp slate floor, his rusted helm split cleanly.",
-      "stat_offset": -2,
+      "stat_offset": -1,
       "pool_overrides": {
-        "hp": 12
+        "hp": 20
       },
+      "combat_action_id": "melee_strike",
       "counter_action_id": "melee_strike",
-      "counter_narrative": "The Crypt Warden pivots with heavy momentum and sweeps his notched halberd back at you!",
+      "retaliates_on_attack": true,
       "defeat_pool_id": "hp",
       "defeat_narrative": "With a final shudder of rusted iron, the Crypt Warden crashes to the floor—his Signet Vault Key skittering loose!",
       "defeat_grants_flag": "warden_defeated",
@@ -374,20 +907,22 @@
       "name": "Bone Sentinel",
       "room_id": "ossuary_nave",
       "role": "boss",
-      "description": "A towering ossuary construct fused from bronze plates and giant ribs, housing the extinguished Ashfall Sun-Relic.",
+      "description": "A towering ossuary construct fused from bronze plates and giant ribs, clutching the extinguished Ashfall Sun-Relic.",
       "greeting": "Cobalt sparks spit from the Bone Sentinel's ribs as it lurches between you and the Reliquary Sanctum!",
       "defeated_description": "A mound of tarnished bronze ribs and splintered femurs litters the Ossuary floor.",
-      "stat_offset": -2,
+      "stat_offset": -1,
       "pool_overrides": {
-        "hp": 12
+        "hp": 22
       },
+      "combat_action_id": "melee_strike",
       "counter_action_id": "melee_strike",
-      "counter_narrative": "The Bone Sentinel slams its iron-shod forearm across the flagstones in a brutal counter-swing!",
+      "retaliates_on_attack": true,
       "defeat_pool_id": "hp",
       "defeat_narrative": "The Bone Sentinel collapses in a shower of cobalt sparks, freeing the warm Ashfall Sun-Relic onto the stone floor!",
       "defeat_grants_flag": "sentinel_defeated",
-      "vulnerable_only_if_actor_condition": "warded_shield",
-      "invulnerable_narrative": "Your strike rebounds in a shower of violet sparks off the Bone Sentinel's arcane shell! You need Arcane Barrier (`warded_shield`) active via `use ward_shield` (unlocked at the Collapsed Watchtower's Fallen Astrolabe) to pierce its ward!"
+      "carried_item_ids": [
+        "ashfall_sun_relic"
+      ]
     }
   ],
   "items": [
@@ -410,19 +945,57 @@
       ]
     },
     {
+      "item_id": "oak_shield",
+      "name": "Iron-Rimmed Oak Shield",
+      "description": "A sturdy heater shield granting +2 AC when borne in the off hand.",
+      "attachable_nodes": [
+        "off_hand"
+      ],
+      "item_stats": {
+        "ac_bonus": 2,
+        "shield": true
+      },
+      "weight": 6.0,
+      "tags": [
+        "armor",
+        "shield"
+      ]
+    },
+    {
+      "item_id": "chain_mail",
+      "name": "Chain Mail Hauberk",
+      "description": "Interlocking steel rings granting base AC 16 (SRD Heavy Armor).",
+      "wearable_layer": "protective_armor",
+      "wearable_slot": "torso",
+      "mitigation_value": 6,
+      "item_stats": {
+        "ac_base": 16,
+        "dex_cap": 0,
+        "armor_category": "heavy"
+      },
+      "weight": 55.0,
+      "tags": [
+        "armor",
+        "heavy"
+      ]
+    },
+    {
       "item_id": "ashfall_lantern",
       "name": "Brass Storm Lantern",
       "description": "Steadies warm amber light against crypt damps and chill drafts.",
+      "weight": 2.0,
       "tags": [
         "light_source"
       ]
     },
     {
-      "item_id": "brass_lockpicks",
-      "name": "Fine Pickroll",
-      "description": "Tempered steel picks wrapped in oiled canvas.",
+      "item_id": "healers_kit",
+      "name": "Healer's Kit",
+      "description": "Bandages, salves, and splints suitable for stabilizing fallen allies.",
+      "weight": 3.0,
       "tags": [
-        "tools"
+        "medical",
+        "gear"
       ]
     },
     {
@@ -433,7 +1006,7 @@
       "hidden": true,
       "use_text": "You uncork the draught and feel warmth stitch bruises and cuts closed.",
       "use_pool_deltas": {
-        "hp": 6
+        "hp": 8
       },
       "use_remove_conditions": [
         "dying"
@@ -442,6 +1015,44 @@
       "tags": [
         "healing",
         "consumable"
+      ]
+    },
+    {
+      "item_id": "antitoxin_vial",
+      "name": "Abbey Antitoxin Vial",
+      "description": "A sharp amber draught brewed to purge crypt poisons and steady the blood.",
+      "room_id": "abbey_herbarium",
+      "hidden": true,
+      "use_text": "Sharp mint clears your pulse, purging lingering toxins.",
+      "use_pool_deltas": {
+        "hp": 4
+      },
+      "use_remove_conditions": [
+        "poisoned"
+      ],
+      "consumable": true,
+      "tags": [
+        "medical",
+        "consumable"
+      ]
+    },
+    {
+      "item_id": "abbey_ledger",
+      "name": "Ashfall Parish Ledger",
+      "description": "Iron-bound chronicle bearing the Liturgical Solari consecration verses.",
+      "room_id": "ruined_chapel",
+      "hidden": true,
+      "tags": [
+        "document",
+        "quest"
+      ]
+    },
+    {
+      "item_id": "cloister_postern_key",
+      "name": "Cloister Postern Key",
+      "description": "A cold pewter key unlocking the flooded undercroft trapdoor.",
+      "tags": [
+        "key"
       ]
     },
     {
@@ -461,7 +1072,7 @@
       "hidden": true,
       "use_text": "Holding the Sun-Ward Talisman aloft restores vigor to your limbs.",
       "use_pool_deltas": {
-        "hp": 4
+        "hp": 6
       },
       "use_remove_conditions": [
         "dying"
@@ -484,35 +1095,281 @@
       ]
     }
   ],
+  "handouts": [
+    {
+      "handout_id": "ho_ashfall_orders",
+      "title": "Caravan Guard Contract — Ashfall Ridge",
+      "kind": "document",
+      "markdown_body": "**Client:** Valley Parish Council\n\nRecover the **Ashfall Sun-Relic** from the sunken abbey beneath the ridge before the eclipse crest reaches zenith. Sister Vane awaits at the courtyard well.",
+      "visibility_mode": "all_party"
+    },
+    {
+      "handout_id": "ho_solari_litany",
+      "title": "Hymn of the Astrolabe",
+      "kind": "document",
+      "language_id": "liturgical_solari",
+      "markdown_body": "Through cold ash and broken bell, hold the mind steady beneath the brass rings; dawn remembers the faithful who endure the censer.",
+      "visibility_mode": "all_party"
+    },
+    {
+      "handout_id": "ho_cloister_note",
+      "title": "Chalk Rubbing: Cloister Bypass",
+      "kind": "document",
+      "markdown_body": "Beneath the bell-tower lies the flooded undercroft. Brother Cael yields the postern key only to those carrying the Abbey Ledger who endure the font and censer.",
+      "visibility_mode": "all_party"
+    }
+  ],
+  "codex_entries": [
+    {
+      "entry_id": "codex_ashfall_abbey",
+      "category": "location",
+      "title": "Ashfall Abbey",
+      "summary": "A ridge-top solar monastery abandoned thirty winters ago after a sudden violet eclipse.",
+      "discovered_all_party": true
+    },
+    {
+      "entry_id": "codex_sun_relic",
+      "category": "artifact",
+      "title": "Ashfall Sun-Relic",
+      "summary": "A goldglass focus forged to ward off valley blights and steady seasonal warmth.",
+      "discovered_all_party": true
+    },
+    {
+      "entry_id": "codex_crypt_warden",
+      "category": "bestiary",
+      "title": "Crypt Warden",
+      "summary": "An armored bailiff bound by old abbey oaths to guard the main Sunken Vestibule stairs.",
+      "discovered_all_party": false
+    },
+    {
+      "entry_id": "codex_bone_sentinel",
+      "category": "bestiary",
+      "title": "Bone Sentinel",
+      "summary": "A towering ossuary construct fused from bronze ribs and animated around the Sun-Relic.",
+      "discovered_all_party": false
+    }
+  ],
+  "custom_emotes": [
+    {
+      "emote_id": "em_salute",
+      "verb": "salute",
+      "no_target_actor": "You bring your gauntlet cleanly against your chestplate.",
+      "no_target_room": "{actor} stands tall and raises a crisp soldier's salute.",
+      "targeted_actor": "You salute {target} with steady respect.",
+      "targeted_target": "{actor} offers you a crisp salute.",
+      "targeted_room": "{actor} salutes {target}."
+    },
+    {
+      "emote_id": "em_kneel",
+      "verb": "kneel",
+      "no_target_actor": "You drop briefly to one knee beside the ancient flagstones.",
+      "no_target_room": "{actor} kneels quietly in vigil.",
+      "targeted_actor": "You kneel respectfully before {target}.",
+      "targeted_target": "{actor} kneels respectfully before you.",
+      "targeted_room": "{actor} kneels before {target}."
+    }
+  ],
+  "clue_matrix": {
+    "matrix_id": "clues_ashfall",
+    "title": "Mysteries of Ashfall Abbey",
+    "revelations": {
+      "rev_warden_bypass": {
+        "revelation_id": "rev_warden_bypass",
+        "title": "The Cloister Undercroft Bypass",
+        "secret_summary": "Brother Cael controls a postern route through the flooded undercroft that bypasses the Crypt Warden.",
+        "grants_flag": "knows_undercroft_route",
+        "clue_sources": [
+          {
+            "source_id": "clue_ash_notice",
+            "kind": "room_prop",
+            "label": "Gatehouse Watch Orders",
+            "location_id": "gatehouse_arch",
+            "target_id": "notice_board"
+          },
+          {
+            "source_id": "clue_ash_vane_cael",
+            "kind": "npc_dialogue",
+            "label": "Sister Vane's Counsel on Brother Cael",
+            "location_id": "ashfall_courtyard",
+            "target_id": "comp_vane"
+          },
+          {
+            "source_id": "clue_ash_ledger",
+            "kind": "item",
+            "label": "Ashfall Parish Ledger",
+            "location_id": "ruined_chapel",
+            "target_id": "abbey_ledger"
+          }
+        ]
+      },
+      "rev_relic_fate": {
+        "revelation_id": "rev_relic_fate",
+        "title": "The True Nature of the Sun-Relic",
+        "secret_summary": "The Sun-Relic can be either rekindled on the Consecrated Pedestal or sundered in the Obsidian Brazier.",
+        "grants_flag": "knows_relic_choice",
+        "clue_sources": [
+          {
+            "source_id": "clue_ash_astrolabe",
+            "kind": "room_prop",
+            "label": "Fallen Astrolabe Alignment",
+            "location_id": "watchtower_ruin",
+            "target_id": "fallen_astrolabe"
+          },
+          {
+            "source_id": "clue_ash_shade",
+            "kind": "npc_dialogue",
+            "label": "Archivist Shade's Warning",
+            "location_id": "watchtower_ruin",
+            "target_id": "npc_archivist_shade"
+          },
+          {
+            "source_id": "clue_ash_talisman",
+            "kind": "item",
+            "label": "Sun-Ward Talisman",
+            "location_id": "scriptorium_alcove",
+            "target_id": "sun_ward_talisman"
+          }
+        ]
+      }
+    }
+  },
+  "quest_graphs": [
+    {
+      "quest_id": "quest_ashfall_main",
+      "title": "Reclaim the Ashfall Sun-Relic",
+      "tier": "main_arc",
+      "status": "active",
+      "giver_npc_id": "comp_vane",
+      "current_stage_id": "act1_survey",
+      "linked_poi_node_ids": [
+        "ashfall_courtyard",
+        "watchtower_ruin",
+        "bell_tower_cloister",
+        "sunken_vestibule",
+        "ossuary_nave",
+        "reliquary_sanctum"
+      ],
+      "stages": {
+        "act1_survey": {
+          "stage_id": "act1_survey",
+          "title": "Act I: Survey the Abbey",
+          "player_summary": "Gather counsel from Sister Vane, study the watchtower astrolabe, or begin Brother Cael's cloister trial.",
+          "next_stage_id": "act2_descent_warden",
+          "objectives": [
+            {
+              "objective_id": "obj_vane_brief",
+              "description": "Learn the situation from Sister Vane or inspect the gatehouse orders.",
+              "trigger_kind": "rp_milestone",
+              "trigger_target": "briefed_by_vane",
+              "target_poi_node_id": "ashfall_courtyard",
+              "branch_next_stage_id": "act2_descent_warden"
+            },
+            {
+              "objective_id": "obj_cael_route",
+              "description": "Complete Brother Cael's penitent trial to earn the Cloister Postern Key.",
+              "trigger_kind": "rp_milestone",
+              "trigger_target": "cael_blessing",
+              "optional": true,
+              "target_poi_node_id": "bell_tower_cloister",
+              "branch_next_stage_id": "act2_descent_undercroft"
+            }
+          ]
+        },
+        "act2_descent_warden": {
+          "stage_id": "act2_descent_warden",
+          "title": "Act II: Face the Crypt Warden",
+          "player_summary": "Descend into the Sunken Vestibule, defeat the Crypt Warden, and seize the Signet Vault Key.",
+          "next_stage_id": "act3_sentinel",
+          "objectives": [
+            {
+              "objective_id": "obj_warden_key",
+              "description": "Claim the Signet Vault Key from the Crypt Warden.",
+              "trigger_kind": "item",
+              "trigger_target": "crypt_vault_key",
+              "target_poi_node_id": "sunken_vestibule"
+            }
+          ]
+        },
+        "act2_descent_undercroft": {
+          "stage_id": "act2_descent_undercroft",
+          "title": "Act II: Navigate the Flooded Undercroft",
+          "player_summary": "Open the sluice wheel and slip silently past the drainage grate into the Ossuary Nave.",
+          "next_stage_id": "act3_sentinel",
+          "objectives": [
+            {
+              "objective_id": "obj_undercroft_exit",
+              "description": "Slip through the drainage grate into the Ossuary Nave.",
+              "trigger_kind": "rp_milestone",
+              "trigger_target": "cistern_slipped",
+              "target_poi_node_id": "drainage_cistern"
+            }
+          ]
+        },
+        "act3_sentinel": {
+          "stage_id": "act3_sentinel",
+          "title": "Act III: Claim the Sun-Relic",
+          "player_summary": "Defeat the Bone Sentinel in the Ossuary Nave and carry the Ashfall Sun-Relic into the Reliquary Sanctum.",
+          "next_stage_id": "act3_sanctum_choice",
+          "objectives": [
+            {
+              "objective_id": "obj_get_relic",
+              "description": "Recover the Ashfall Sun-Relic.",
+              "trigger_kind": "item",
+              "trigger_target": "ashfall_sun_relic",
+              "target_poi_node_id": "ossuary_nave"
+            }
+          ]
+        },
+        "act3_sanctum_choice": {
+          "stage_id": "act3_sanctum_choice",
+          "title": "Act III: Seal the Fate of Ashfall",
+          "player_summary": "Either rekindle the Sun-Relic on the Consecrated Pedestal or sunder it forever in the Obsidian Brazier.",
+          "is_terminal_success": true,
+          "objectives": [
+            {
+              "objective_id": "obj_rekindle",
+              "description": "Use the Consecrated Pedestal or Obsidian Sunder Brazier.",
+              "trigger_kind": "rp_milestone",
+              "trigger_target": "relic_rekindled",
+              "target_poi_node_id": "reliquary_sanctum"
+            }
+          ]
+        }
+      }
+    }
+  ],
   "quest_stages": [
     {
       "stage_id": "stage_1_survey",
-      "title": "Master the Ward Litany",
-      "objective": "Find the Archivist Shade in the Collapsed Watchtower (`south`, `east`), ask about the `seal`, and pass `search fallen_astrolabe` to unlock `ward_shield`.",
-      "hint": "Run `south`, `east`, `ask npc_archivist_shade about seal`, then `search fallen_astrolabe` until you resist its hex.",
+      "title": "Survey the Abbey Ruins",
+      "objective": "Speak with Sister Vane (`ask comp_vane about tactics`), consult the Archivist Shade in the watchtower (`south`, `east`), or seek Brother Cael (`east`).",
+      "hint": "Run `ask comp_vane about tactics`, or descend straight `down` into `sunken_vestibule`.",
       "complete_if_flags": [
-        "astrolabe_lore"
+        "briefed_by_vane",
+        "astrolabe_lore",
+        "cael_blessing"
       ],
-      "completion_narrative": "The Ward Litany resonates inside your palm (`use ward_shield` unlocked)—you are ready to descend into the Sunken Vestibule (`west`, `north`, `down`)."
+      "completion_narrative": "With bearings gathered across the abbey yard, the descent into Ashfall's lower vaults awaits."
     },
     {
-      "stage_id": "stage_2_warden",
-      "title": "Seize the Signet Vault Key",
-      "objective": "Defeat the Crypt Warden in the Sunken Vestibule [Z-1] and claim the Signet Vault Key.",
-      "hint": "From Ashfall Courtyard type `down`, then `use melee_strike npc_crypt_warden` until victorious, then `take crypt_vault_key`.",
+      "stage_id": "stage_2_passage",
+      "title": "Secure Passage to the Ossuary",
+      "objective": "Defeat the Crypt Warden in `sunken_vestibule` and take `crypt_vault_key`, OR complete Brother Cael's trial to bypass through `flooded_undercroft` and `drainage_cistern`.",
+      "hint": "Fight `npc_crypt_warden` with `use melee_strike npc_crypt_warden` (use `second_wind` or `healing_draught` if injured), or gather `abbey_ledger` from `ruined_chapel` for Brother Cael.",
       "complete_if_items": [
-        "crypt_vault_key"
+        "crypt_vault_key",
+        "cloister_postern_key"
       ],
       "complete_if_defeated_npcs": [
         "npc_crypt_warden"
       ],
-      "completion_narrative": "The iron-bound archway yields to the Signet Vault Key."
+      "completion_narrative": "You have earned a path into the Ossuary Nave."
     },
     {
       "stage_id": "stage_3_nave",
       "title": "Enter the Ossuary Nave",
-      "objective": "Unlock and enter the Ossuary Nave north of the Sunken Vestibule.",
-      "hint": "From `sunken_vestibule`, check `scriptorium_alcove` (`east`, `search`) if injured, then go `north`.",
+      "objective": "Step into `ossuary_nave` from either the Sunken Vestibule (`north`) or Drainage Cistern (`west`).",
+      "hint": "Head `north` from `sunken_vestibule` with the Signet Vault Key, or `west` from `drainage_cistern` after opening the grate.",
       "complete_if_visited_rooms": [
         "ossuary_nave"
       ],
@@ -521,8 +1378,8 @@
     {
       "stage_id": "stage_4_sentinel",
       "title": "Recover the Ashfall Sun-Relic",
-      "objective": "Raise `use ward_shield` to pierce the Bone Sentinel's arcane barrier, shatter it in the Ossuary Nave, and take the Ashfall Sun-Relic.",
-      "hint": "Invoke `use ward_shield` (rest safely in Sunken Vestibule first if spell slots/reaction are spent), strike with `use melee_strike npc_bone_sentinel`, then `take ashfall_sun_relic`.",
+      "objective": "Defeat the Bone Sentinel in the Ossuary Nave and claim the Ashfall Sun-Relic.",
+      "hint": "Attack with `use melee_strike npc_bone_sentinel`, recover with `second_wind` or `sun_ward_talisman`, then `take ashfall_sun_relic`.",
       "complete_if_items": [
         "ashfall_sun_relic"
       ],
@@ -530,42 +1387,184 @@
     },
     {
       "stage_id": "stage_5_rekindle",
-      "title": "Rekindle the Sun-Relic",
-      "objective": "Enter the Reliquary Sanctum (`north`) and place the relic upon the Consecrated Pedestal.",
-      "hint": "Move `north` into `reliquary_sanctum` and type `use consecrated_pedestal`.",
+      "title": "Decide the Sun-Relic's Fate",
+      "objective": "Enter `reliquary_sanctum` (`north`) and either rekindle the relic (`use consecrated_pedestal`) or shatter its curse (`use sunder_brazier`).",
+      "hint": "Move `north` into `reliquary_sanctum` and type `use consecrated_pedestal` (or `use sunder_brazier`).",
       "complete_if_flags": [
+        "relic_rekindled",
+        "relic_sundered"
+      ],
+      "completion_narrative": "The fate of Ashfall Abbey is sealed!"
+    }
+  ],
+  "fronts": [
+    {
+      "front_id": "front_eclipse_tide",
+      "title": "The Eclipse Tide",
+      "impending_doom": "The violet eclipse crests above Ashfall, empowering the undead across the valley.",
+      "grim_portents": [
+        "Violet ash begins drifting upward out of the courtyard well.",
+        "Abbey bells ring once by themselves in discordant harmony.",
+        "Cold frost rims every stone archway across Z0.",
+        "The valley horizon turns the bruised purple of an eclipsed sky."
+      ],
+      "clock_id": "eclipse_tide",
+      "segments": 6,
+      "current_value": 0,
+      "advance_every_n_turns": 8,
+      "advance_on_failed_roll": false,
+      "advance_on_scene_change": false,
+      "doom_grants_flag": "eclipse_crested"
+    }
+  ],
+  "episodes": [
+    {
+      "episode_id": "ep_ashfall_delve",
+      "title": "The Sunken Crypt of Ashfall — 3-Act Delve",
+      "season_number": 1,
+      "episode_number": 1,
+      "target_turns": 45,
+      "scene_playlist": [
+        "scene_courtyard",
+        "scene_watchtower",
+        "scene_cloister",
+        "scene_vestibule",
+        "scene_ossuary",
+        "scene_sanctum"
+      ],
+      "scene_cards": [
+        {
+          "scene_id": "scene_courtyard",
+          "title": "Courtyard Briefing",
+          "room_id": "ashfall_courtyard",
+          "npc_ids": [
+            "comp_vane"
+          ],
+          "audio_mood": "exploration",
+          "handout_ids": [
+            "ho_ashfall_orders"
+          ],
+          "summary": "Meet Sister Vane and choose between direct descent or the cloister trial."
+        },
+        {
+          "scene_id": "scene_watchtower",
+          "title": "The Fallen Astrolabe",
+          "room_id": "watchtower_ruin",
+          "npc_ids": [
+            "npc_archivist_shade"
+          ],
+          "audio_mood": "stealth_tension",
+          "handout_ids": [
+            "ho_solari_litany"
+          ],
+          "summary": "Consult the Archivist Shade and pass a Wisdom saving throw."
+        },
+        {
+          "scene_id": "scene_cloister",
+          "title": "Brother Cael's Trial",
+          "room_id": "bell_tower_cloister",
+          "npc_ids": [
+            "npc_brother_cael"
+          ],
+          "audio_mood": "camp_rest",
+          "handout_ids": [
+            "ho_cloister_note"
+          ],
+          "summary": "Consecrate the font with the Abbey Ledger and endure the iron censer."
+        },
+        {
+          "scene_id": "scene_vestibule",
+          "title": "The Crypt Warden",
+          "room_id": "sunken_vestibule",
+          "npc_ids": [
+            "npc_crypt_warden"
+          ],
+          "audio_mood": "combat_skirmish",
+          "summary": "Claim the Signet Vault Key in tactical combat."
+        },
+        {
+          "scene_id": "scene_ossuary",
+          "title": "The Bone Sentinel",
+          "room_id": "ossuary_nave",
+          "npc_ids": [
+            "npc_bone_sentinel"
+          ],
+          "audio_mood": "combat_boss",
+          "summary": "Shatter the ossuary construct to free the Ashfall Sun-Relic."
+        },
+        {
+          "scene_id": "scene_sanctum",
+          "title": "The Reliquary Choice",
+          "room_id": "reliquary_sanctum",
+          "audio_mood": "victory_stinger",
+          "summary": "Rekindle or sunder the Ashfall Sun-Relic."
+        }
+      ]
+    }
+  ],
+  "endings": [
+    {
+      "ending_id": "dawn_of_absolution",
+      "title": "Dawn of Absolution",
+      "outcome": "victory",
+      "required_flags": [
+        "relic_rekindled",
+        "cael_blessing"
+      ],
+      "epilogue": "With Brother Cael's blessing echoing up through the flooded vaults, gold-white fire erupts across the valley—restoring Ashfall Abbey as a true sanctuary."
+    },
+    {
+      "ending_id": "ashes_to_ashes",
+      "title": "Ashes to Ashes",
+      "outcome": "victory",
+      "required_flags": [
+        "relic_sundered"
+      ],
+      "epilogue": "You shattered the Sun-Relic inside the obsidian brazier. The abbey falls permanently dark, yet no necrotic eclipse will ever draw power from it again."
+    },
+    {
+      "ending_id": "rekindled_vigil",
+      "title": "Rekindled Vigil",
+      "outcome": "victory",
+      "required_flags": [
         "relic_rekindled"
       ],
-      "completion_narrative": "Dawnlight floods the Reliquary Sanctum!"
+      "epilogue": "Gold-white light sweeps through the Sunken Crypt as Rowan Vance and Sister Vane keep vigil over the rekindled Ashfall Sun-Relic."
     }
   ],
   "action_narratives": {
     "melee_strike": {
       "crit": "A devastating strike rings like forged thunder against bone and iron!",
-      "hit": "Your blow lands solidly, driving your foe back a step.",
+      "hit": "Your steel longsword lands solidly, driving your foe back a step.",
       "miss": "Your strike sparks wide across the damp masonry."
     },
-    "resist_spell": {
-      "resisted": "Your focus holds steady, turning aside the creeping arcane pressure.",
-      "affected": "A cold lance of hex-light bites behind your eyes."
+    "wis_save": {
+      "resisted": "Your resolve holds steady against the arcane pressure of the astrolabe!",
+      "save_fail": "A cold lance of hex-light bites behind your eyes."
     },
-    "ward_shield": {
-      "default": "Translucent runes flare outward to deflect incoming steel."
+    "con_save": {
+      "resisted": "You steel your lungs and endure the trial without faltering!",
+      "save_fail": "Bitter chill and acrid smoke strain your breath."
     },
-    "stabilize": {
-      "default": "Quick bandages staunch the worst bleeding."
+    "second_wind": {
+      "default": "Gritting your teeth, you catch your breath and rally your fighting strength!"
+    },
+    "athletics_check": {
+      "success": "Raw leverage breaks the rusted gear teeth free!",
+      "fail": "Wet stone betrays your stance—brace yourself and haul again."
+    },
+    "religion_check": {
+      "success": "The ancient Solari cadence rings cleanly through the cloister!",
+      "fail": "The cadence falters across the vaulted stone."
+    },
+    "stealth_check": {
+      "hidden": "You blend effortlessly into the gloom beside the rushing runoff!",
+      "spotted": "Metal clicks loudly across the quiet cistern!"
     },
     "death_save": {
-      "natural_20": "Against every grim odd, a sudden rush of breath pulls you back from the brink!",
-      "save_pass": "Your pulse steadies in the dark.",
-      "fail": "Darkness edges closer across your vision."
-    }
-  },
-  "action_unlock_requirements": {
-    "ward_shield": {
-      "required_flag": "astrolabe_lore",
-      "locked_description": "You have not yet mastered the Ward Litany needed to invoke Arcane Ward (`ward_shield`). Speak with the Archivist Shade in the Collapsed Watchtower (`south`, `east`, `ask npc_archivist_shade about seal`) and pass the arcane save on the Fallen Astrolabe (`search fallen_astrolabe`).",
-      "unlock_hint": "Pass `search fallen_astrolabe` in the Collapsed Watchtower after speaking with the Archivist Shade"
+      "nat_20": "Against every grim odd, a sudden rush of breath pulls you back from the brink!",
+      "success": "Your pulse steadies in the dark.",
+      "failure": "Darkness edges closer across your vision."
     }
   }
 }
