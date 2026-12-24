@@ -5,7 +5,7 @@
     "package_id": "grimdark_d100_investigative",
     "name": "Grimdark d100 Investigative (BRP ORC)",
     "version": "0.6.0",
-    "description": "Basic Roleplaying Universal Game Engine (ORC License) investigative horror ruleset using percentile roll-under with Critical/Special/Regular/Failure/Fumble tiers, HP/Major Wound thresholds, Sanity checks, and usage-driven skill ticks.",
+    "description": "Basic Roleplaying Universal Game Engine (ORC License) table-ready investigative horror ruleset with all 11 skill actions, stealth covert ops, dodge defense, first aid vs psychoanalysis, Sanity checks, and usage-driven skill ticks.",
     "authors": [
       "Chaosium Inc. (BRP ORC SRD)",
       "Meddah Ingestion Pipeline"
@@ -18,7 +18,8 @@
     "sanity_spiral",
     "resurrection_none",
     "equipped_weapon_damage",
-    "recovery_tiers"
+    "recovery_tiers",
+    "stealth"
   ],
   "properties": {
     "str_stat": {
@@ -718,6 +719,363 @@
           "effects": []
         }
       ]
+    },
+    "d100_stealth_roll": {
+      "mech_id": "d100_stealth_roll",
+      "label": "BRP Stealth Roll-Under",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.stealth",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "hidden",
+          "label": "Hidden in Darkness",
+          "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "add_condition",
+              "target_scope": "self",
+              "target_key": "hidden",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "spotted",
+          "label": "Spotted",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d100_persuade_roll": {
+      "mech_id": "d100_persuade_roll",
+      "label": "BRP Persuade Roll-Under",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.persuade",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "success",
+          "label": "Persuaded",
+          "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
+          "effects": []
+        },
+        {
+          "tier_id": "failure",
+          "label": "Unconvinced",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d100_listen_roll": {
+      "mech_id": "d100_listen_roll",
+      "label": "BRP Listen Roll-Under",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.listen",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "success",
+          "label": "Heard Telling Clue",
+          "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "clues_uncovered",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "failure",
+          "label": "Only Wind & Surf",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d100_melee_weapon_roll": {
+      "mech_id": "d100_melee_weapon_roll",
+      "label": "BRP Melee Weapon Roll-Under",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.melee_weapon",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "critical",
+          "label": "Critical Strike",
+          "condition": "@roll.total <= max(1, floor(@roll.target / 20))",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? (roll(@self.equipped.main_hand.damage_die) * 2) : roll('2d6')) - @target.armor_class)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Hit",
+          "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, (exists(@self.equipped.main_hand.damage_die) ? roll(@self.equipped.main_hand.damage_die) : roll('1d6')) - @target.armor_class)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d100_dodge_roll": {
+      "mech_id": "d100_dodge_roll",
+      "label": "BRP Dodge Roll-Under",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.dodge",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "evaded",
+          "label": "Evaded Blow (+2 Protection)",
+          "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "add_condition",
+              "target_scope": "self",
+              "target_key": "evasive",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "failed",
+          "label": "Failed to Evade",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d100_library_roll": {
+      "mech_id": "d100_library_roll",
+      "label": "BRP Library Use / Research",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "@self.library_use",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "success",
+          "label": "Found Key Reference",
+          "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "advance_clock",
+              "target_scope": "scene",
+              "target_key": "clues_uncovered",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "failure",
+          "label": "Dead End",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d100_psychoanalysis_roll": {
+      "mech_id": "d100_psychoanalysis_roll",
+      "label": "BRP Psychoanalysis / Composure",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d100",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "max(@self.persuade, @self.mind_pct)",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "calmed",
+          "label": "Restored Composure",
+          "condition": "@roll.total <= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "remove_condition",
+              "target_scope": "self",
+              "target_key": "shaken",
+              "formula": "0",
+              "forced": false
+            },
+            {
+              "kind": "remove_condition",
+              "target_scope": "self",
+              "target_key": "temporary_insanity",
+              "formula": "0",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "failed",
+          "label": "Failed to Steady Nerves",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
     }
   },
   "conditions": {
@@ -786,6 +1144,30 @@
       "capability_blocks": [],
       "persistent_flag": true,
       "visual_priority": 0
+    },
+    "hidden": {
+      "condition_id": "hidden",
+      "label": "Hidden",
+      "description": "Out of sight in shadow or coastal fog.",
+      "property_modifiers": {},
+      "blocks_tags": [],
+      "capability_blocks": [],
+      "persistent_flag": false,
+      "default_duration_turns": 2,
+      "visual_priority": 1
+    },
+    "evasive": {
+      "condition_id": "evasive",
+      "label": "Evasive (+2 Armor)",
+      "description": "Ducking aside from an incoming blow (+2 effective protection).",
+      "property_modifiers": {
+        "armor_class": "2"
+      },
+      "blocks_tags": [],
+      "capability_blocks": [],
+      "persistent_flag": false,
+      "default_duration_turns": 1,
+      "visual_priority": 1
     }
   },
   "actions": {
@@ -799,6 +1181,7 @@
       "allow_reactions": false,
       "requires_target": false,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "investigation"
       ]
@@ -815,6 +1198,7 @@
       "allow_reactions": false,
       "requires_target": false,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "investigation",
         "luck_spend"
@@ -830,6 +1214,7 @@
       "allow_reactions": false,
       "requires_target": false,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "sanity",
         "horror"
@@ -845,6 +1230,7 @@
       "allow_reactions": true,
       "requires_target": true,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "combat"
@@ -860,6 +1246,7 @@
       "allow_reactions": true,
       "requires_target": true,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "combat",
@@ -889,15 +1276,9 @@
           "target_key": "unconscious",
           "formula": "0",
           "forced": false
-        },
-        {
-          "kind": "remove_condition",
-          "target_scope": "self",
-          "target_key": "temporary_insanity",
-          "formula": "0",
-          "forced": false
         }
       ],
+      "preparable": false,
       "tags": [
         "action",
         "healing"
@@ -907,6 +1288,7 @@
       "action_id": "dodge_reaction",
       "label": "Dodge Incoming Blow",
       "category": "reaction",
+      "resolution_id": "d100_dodge_roll",
       "requires": "true",
       "pool_costs": {
         "fatigue": "0"
@@ -914,15 +1296,8 @@
       "allow_reactions": false,
       "trigger": "on_targeted",
       "requires_target": false,
-      "default_effects": [
-        {
-          "kind": "add_condition",
-          "target_scope": "self",
-          "target_key": "shaken",
-          "formula": "1",
-          "forced": false
-        }
-      ],
+      "default_effects": [],
+      "preparable": false,
       "tags": [
         "reaction",
         "defense"
@@ -938,9 +1313,104 @@
       "allow_reactions": false,
       "requires_target": false,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "investigation",
         "occult"
+      ]
+    },
+    "stealth_roll": {
+      "action_id": "stealth_roll",
+      "label": "Stealth (Slip Unseen)",
+      "category": "action",
+      "resolution_id": "d100_stealth_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "stealth"
+      ]
+    },
+    "persuade_roll": {
+      "action_id": "persuade_roll",
+      "label": "Persuade (Parley / Negotiate)",
+      "category": "action",
+      "resolution_id": "d100_persuade_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "social"
+      ]
+    },
+    "listen_roll": {
+      "action_id": "listen_roll",
+      "label": "Listen (Detect Sounds)",
+      "category": "action",
+      "resolution_id": "d100_listen_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "investigation"
+      ]
+    },
+    "melee_weapon_attack": {
+      "action_id": "melee_weapon_attack",
+      "label": "Melee Weapon Strike",
+      "category": "action",
+      "resolution_id": "d100_melee_weapon_roll",
+      "requires": "exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "combat"
+      ]
+    },
+    "library_research": {
+      "action_id": "library_research",
+      "label": "Research / Library Use",
+      "category": "action",
+      "resolution_id": "d100_library_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "investigation"
+      ]
+    },
+    "psychoanalysis_calm": {
+      "action_id": "psychoanalysis_calm",
+      "label": "Psychoanalysis (Restore Composure)",
+      "category": "action",
+      "resolution_id": "d100_psychoanalysis_roll",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "healing"
       ]
     }
   },
@@ -975,6 +1445,7 @@
           "short_rest"
         ],
         "clears_non_persistent_conditions": false,
+        "allows_capability_preparation": false,
         "is_default": true
       },
       "long_rest": {
@@ -986,8 +1457,37 @@
           "long_rest"
         ],
         "clears_non_persistent_conditions": true,
+        "allows_capability_preparation": false,
         "is_default": false
       }
+    }
+  },
+  "covert_ops": {
+    "stealth": {
+      "hide_action_ids": [
+        "stealth_roll"
+      ],
+      "hidden_condition_ids": [
+        "hidden"
+      ],
+      "detection_action_ids": [
+        "investigate_clue",
+        "listen_roll"
+      ],
+      "awareness_levels": [
+        "unaware",
+        "suspected",
+        "searching",
+        "detected"
+      ],
+      "detected_level": "detected",
+      "unaware_level": "unaware",
+      "visible_levels": [],
+      "sensory_bypass_tags": {},
+      "sync_hidden_condition_on_detect": true,
+      "noisy_action_tags": [
+        "combat"
+      ]
     }
   },
   "inventory_config": {

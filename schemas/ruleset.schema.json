@@ -57,6 +57,11 @@
           "title": "Pool Costs",
           "type": "object"
         },
+        "preparable": {
+          "default": false,
+          "title": "Preparable",
+          "type": "boolean"
+        },
         "requires": {
           "default": "true",
           "title": "Requires",
@@ -489,6 +494,18 @@
           "default": "0",
           "title": "Initiative Formula",
           "type": "string"
+        },
+        "preparation_limit_formula": {
+          "anyOf": [
+            {
+              "type": "string"
+            },
+            {
+              "type": "null"
+            }
+          ],
+          "default": null,
+          "title": "Preparation Limit Formula"
         },
         "recovery_tiers": {
           "additionalProperties": {
@@ -1194,6 +1211,11 @@
       "additionalProperties": false,
       "description": "Declarative ruleset rest or recovery cadence tier.",
       "properties": {
+        "allows_capability_preparation": {
+          "default": false,
+          "title": "Allows Capability Preparation",
+          "type": "boolean"
+        },
         "clears_non_persistent_conditions": {
           "default": false,
           "title": "Clears Non Persistent Conditions",

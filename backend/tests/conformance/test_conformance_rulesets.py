@@ -155,7 +155,7 @@ def test_showcase_creation_and_advancement_pipelines() -> None:
     assert d20_adv.level_up is not None
 
     pb_step = next(s for s in d20_cre.steps if isinstance(s, PointBuyStepSpec))
-    pkg_step = next(s for s in d20_cre.steps if isinstance(s, PackagePickStepSpec))
+    pkg_steps = [s for s in d20_cre.steps if isinstance(s, PackagePickStepSpec)]
     sess = start_creation_session(d20_cre, d20_rs, entity_id="hero_1", name="Rowan")
     sess = apply_point_buy(
         sess,
@@ -169,8 +169,15 @@ def test_showcase_creation_and_advancement_pipelines() -> None:
             "cha_score": 8,
         },
     )
-    sess = apply_package_pick(d20_rs, sess, pkg_step, "fighter")
+    sess = apply_package_pick(d20_rs, sess, pkg_steps[0], "fighter")
+    sess = apply_package_pick(d20_rs, sess, pkg_steps[1], "soldier")
+    sess = apply_package_pick(d20_rs, sess, pkg_steps[2], "human")
     hero, _ = finalize_character(d20_cre, d20_rs, sess)
+    assert hero.pools["spell_slots_1"] == 0
+    assert hero.pools["second_wind_uses"] == 1
+    assert "save_prof:str" in hero.tags
+    assert "background:soldier" in hero.tags
+    assert "ancestry:human" in hero.tags
     hero = hero.model_copy(update={"pools": {**hero.pools, "xp": 350}})
     lvl_res = apply_tier_up(d20_rs, hero, d20_adv.level_up, 2, archetype_choice_id="battle_master")
     assert lvl_res.event.event_type == "CHARACTER_ADVANCED"

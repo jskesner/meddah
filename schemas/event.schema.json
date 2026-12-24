@@ -32,6 +32,7 @@
         "DECK_UPDATED",
         "RNG_ADVANCED",
         "CHARACTER_ADVANCED",
+        "CAPABILITIES_PREPARED",
         "FORM_CHANGED",
         "AWARENESS_CHANGED",
         "DISGUISE_CHANGED",

@@ -13,7 +13,9 @@ export function CapabilitiesDeck({
   capabilities,
   disablePlayerFacingRolls,
   reactionAvailable,
+  preparationLimit = null,
   onUseCapability,
+  onTogglePrepared,
   onToggleSustained,
   onToggleStance,
   onToggleReactionAvailable,
@@ -23,7 +25,9 @@ export function CapabilitiesDeck({
   capabilities: readonly CapabilityEntry[];
   disablePlayerFacingRolls: boolean;
   reactionAvailable: boolean;
+  preparationLimit?: number | null;
   onUseCapability: (id: string) => void;
+  onTogglePrepared?: (id: string) => void;
   onToggleSustained: (id: string) => void;
   onToggleStance: (id: string) => void;
   onToggleReactionAvailable: () => void;
@@ -36,6 +40,8 @@ export function CapabilitiesDeck({
   const actions = capabilities.filter((c) => c.category === "action_feat");
   const passives = capabilities.filter((c) => c.category === "passive_stance");
   const reactions = capabilities.filter((c) => c.category === "reaction");
+  const hasPreparable = capabilities.some((c) => c.preparable);
+  const preparedCount = capabilities.filter((c) => c.preparable && c.prepared).length;
 
   return (
     <section className="capabilities-deck" aria-label="4-Tab Capabilities Deck">
@@ -47,44 +53,64 @@ export function CapabilitiesDeck({
         renderPanel={(tabId) => {
           if (tabId === "spells") {
             return (
-              <ul className="drawer-list">
-                {spells.map((cap) => (
-                  <li key={cap.id} className="mud-log-row">
-                    <div>
-                      <strong>{cap.name}</strong> ({cap.actionCost} · {cap.resourceCost})
+              <div className="drawer-section">
+                {hasPreparable && (
+                  <div className="mud-toolbar-row">
+                    <span className="status-pill" data-testid="prepared-capabilities-summary">
+                      Prepared: {preparedCount}
+                      {preparationLimit ? ` / ${preparationLimit}` : ""}
+                    </span>
+                  </div>
+                )}
+                <ul className="drawer-list">
+                  {spells.map((cap) => (
+                    <li key={cap.id} className="mud-log-row">
                       <div>
-                        Uses: {cap.usesRemaining ?? 0}/{cap.usesMax ?? 0} · {cap.formulaNote}
+                        <strong>{cap.name}</strong> ({cap.actionCost} · {cap.resourceCost})
+                        <div>
+                          Uses: {cap.usesRemaining ?? 0}/{cap.usesMax ?? 0} · {cap.formulaNote}
+                        </div>
                       </div>
-                    </div>
-                    <div className="vtt-badge-row">
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        aria-pressed={Boolean(cap.sustained)}
-                        onClick={() => onToggleSustained(cap.id)}
-                      >
-                        Sustained ({cap.name})
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-primary"
-                        onClick={() => onUseCapability(cap.id)}
-                      >
-                        {disablePlayerFacingRolls
-                          ? `Apply ${cap.name} (Roll Bypassed)`
-                          : `Cast ${cap.name}`}
-                      </button>
-                      <button
-                        type="button"
-                        className="btn btn-secondary"
-                        onClick={() => onPinToHotbar(cap)}
-                      >
-                        Pin {cap.name}
-                      </button>
-                    </div>
-                  </li>
-                ))}
-              </ul>
+                      <div className="vtt-badge-row">
+                        {cap.preparable && onTogglePrepared && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            aria-pressed={Boolean(cap.prepared)}
+                            onClick={() => onTogglePrepared(cap.id)}
+                          >
+                            {cap.prepared ? `Prepared (${cap.name})` : `Prepare (${cap.name})`}
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          aria-pressed={Boolean(cap.sustained)}
+                          onClick={() => onToggleSustained(cap.id)}
+                        >
+                          Sustained ({cap.name})
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary"
+                          onClick={() => onUseCapability(cap.id)}
+                        >
+                          {disablePlayerFacingRolls
+                            ? `Apply ${cap.name} (Roll Bypassed)`
+                            : `Cast ${cap.name}`}
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-secondary"
+                          onClick={() => onPinToHotbar(cap)}
+                        >
+                          Pin {cap.name}
+                        </button>
+                      </div>
+                    </li>
+                  ))}
+                </ul>
+              </div>
             );
           }
 
@@ -169,6 +195,16 @@ export function CapabilitiesDeck({
                         <div>{cap.formulaNote}</div>
                       </div>
                       <div className="control-inline">
+                        {cap.preparable && onTogglePrepared && (
+                          <button
+                            type="button"
+                            className="btn btn-secondary"
+                            aria-pressed={Boolean(cap.prepared)}
+                            onClick={() => onTogglePrepared(cap.id)}
+                          >
+                            {cap.prepared ? `Prepared (${cap.name})` : `Prepare (${cap.name})`}
+                          </button>
+                        )}
                         <label htmlFor={selectId}>Policy ({cap.name})</label>
                         <select
                           id={selectId}

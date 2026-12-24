@@ -6,6 +6,7 @@ import math
 import time
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
+from functools import lru_cache
 from typing import Literal, cast
 
 ScalarValue = int | float | bool | str | None
@@ -402,16 +403,21 @@ class _Parser:
         )
 
 
-def parse_formula(expr: str, max_depth: int = DEFAULT_MAX_DEPTH) -> AstNode:
-    """Parse an expression string into an AST while enforcing max AST depth."""
-    if not expr or not expr.strip():
-        raise FormulaError("RPG-E1001", "Formula expression must not be empty.")
+@lru_cache(maxsize=2048)
+def _parse_formula_cached(expr: str, max_depth: int) -> AstNode:
     tokens = _tokenize(expr)
     return _Parser(tokens, max_depth=max_depth).parse()
 
 
-def extract_references(expr: str) -> set[str]:
-    """Return all variable/context paths referenced by an AST expression."""
+def parse_formula(expr: str, max_depth: int = DEFAULT_MAX_DEPTH) -> AstNode:
+    """Parse an expression string into an AST while enforcing max AST depth."""
+    if not expr or not expr.strip():
+        raise FormulaError("RPG-E1001", "Formula expression must not be empty.")
+    return _parse_formula_cached(expr, max_depth)
+
+
+@lru_cache(maxsize=2048)
+def _extract_references_cached(expr: str) -> frozenset[str]:
     ast_root = parse_formula(expr)
     refs: set[str] = set()
 
@@ -432,7 +438,12 @@ def extract_references(expr: str) -> set[str]:
                 _walk(arg)
 
     _walk(ast_root)
-    return refs
+    return frozenset(refs)
+
+
+def extract_references(expr: str) -> set[str]:
+    """Return all variable/context paths referenced by an AST expression."""
+    return set(_extract_references_cached(expr))
 
 
 def _as_number(val: object, context: str) -> int | float:

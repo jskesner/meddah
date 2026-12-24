@@ -291,6 +291,14 @@ def lint_ruleset_schema(
             if eff.kind in {"add_condition", "remove_condition"} and eff.target_key:
                 referenced_conditions.add(eff.target_key)
 
+    if ruleset.flow_config.preparation_limit_formula is not None:
+        _check_ast_self_target_refs(
+            ruleset.flow_config.preparation_limit_formula,
+            ruleset,
+            "flow_config:preparation_limit_formula",
+            diagnostics,
+        )
+
     if ruleset.covert_ops is not None:
         if ruleset.covert_ops.stealth is not None:
             referenced_conditions.update(ruleset.covert_ops.stealth.hidden_condition_ids)

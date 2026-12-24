@@ -24,8 +24,17 @@ from typing import Any
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 BACKEND_DIR = REPO_ROOT / "backend"
+TOOLS_DIR = REPO_ROOT / "tools"
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
+if str(TOOLS_DIR) not in sys.path:
+    sys.path.insert(0, str(TOOLS_DIR))
+
+from showcase_srd_overlays import (  # noqa: E402
+    apply_classic_d20_overlay,
+    apply_grimdark_d100_overlay,
+    apply_narrative_2d6_overlay,
+)
 
 from app.ingestion import (  # noqa: E402
     CompendiumCategory,
@@ -1372,6 +1381,9 @@ def _build_classic_d20_package(
             for fname in SRD51_FILES
         ],
     }
+    ruleset_data, creation_data, advancement_data = apply_classic_d20_overlay(
+        ruleset_data, advancement_data
+    )
     return ruleset_data, creation_data, advancement_data, compendium, provenance_data
 
 
@@ -2310,6 +2322,9 @@ def _build_grimdark_d100_package(
             }
         ],
     }
+    ruleset_data, creation_data, advancement_data = apply_grimdark_d100_overlay(
+        ruleset_data, creation_data, advancement_data
+    )
     return ruleset_data, creation_data, advancement_data, compendium, provenance_data
 
 
@@ -2923,6 +2938,9 @@ def _build_narrative_2d6_package(
             }
         ],
     }
+    ruleset_data, creation_data, advancement_data = apply_narrative_2d6_overlay(
+        ruleset_data, creation_data, advancement_data
+    )
     return ruleset_data, creation_data, advancement_data, compendium, provenance_data
 
 

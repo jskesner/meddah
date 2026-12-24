@@ -74,7 +74,7 @@ class HeadlessSecretsStore:
                 "Missing secrets key file or MEDDAH_SECRETS_PASSPHRASE for existing secrets.enc."
             )
         self.config_dir.mkdir(parents=True, exist_ok=True)
-        generated = secrets.token_bytes(_KEY_BYTES)
+        generated = secrets.token_bytes(_KEY_BYTES).hex().encode("ascii")
         self.key_file_path.write_bytes(generated)
         _chmod_owner_only(self.key_file_path)
         return generated
