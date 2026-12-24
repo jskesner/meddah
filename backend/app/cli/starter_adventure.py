@@ -455,9 +455,15 @@ def bootstrap_adventure_state(
 
     forms_list = tuple(sorted(ruleset.forms))
 
+    effective_pc_name = (
+        adventure.pc_name.strip()
+        if (actor_name == "Traveler" and adventure.pc_name and adventure.pc_name.strip())
+        else actor_name
+    )
+
     lead_entity = EntityState(
         entity_id="pc_lead",
-        name=actor_name,
+        name=effective_pc_name,
         base_properties=lead_props,
         pools=lead_pools,
         tags=pc_tags,

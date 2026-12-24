@@ -3887,6 +3887,7 @@ class MudSessionEngine:
         payload: Mapping[str, object],
         ruleset: RulesetSchema,
         *,
+        adventure: AdventureModuleSpec | None = None,
         ruleset_path: Path | None = None,
         sample_rulesets_dir: Path | None = None,
     ) -> MudSessionEngine:
@@ -3919,6 +3920,7 @@ class MudSessionEngine:
         return cls(
             campaign,
             ruleset,
+            adventure=adventure,
             ruleset_path=ruleset_path,
             sample_rulesets_dir=sample_rulesets_dir,
             initial_state=initial_state,

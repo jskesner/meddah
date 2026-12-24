@@ -236,6 +236,12 @@ class AdventureModuleSpec(BaseModel):
     disguise_presets: tuple[dict[str, object], ...] = ()
     advancement_options: tuple[dict[str, object], ...] = ()
     endings: tuple[dict[str, object], ...] = ()
+    languages: tuple[dict[str, object], ...] = ()
+    comms_channels: tuple[dict[str, object], ...] = ()
+    pc_name: str | None = None
+    pc_background: str = ""
+    pc_motivation: str = ""
+    pc_biography: str = ""
     pc_archetype_id: str | None = None
     pc_loadout: tuple[dict[str, object], ...] = ()
     pc_starting_pools: dict[str, int] = Field(default_factory=dict)
@@ -251,6 +257,8 @@ class CampaignMetadata(BaseModel):
     ruleset_id: str = Field(min_length=1)
     ruleset_hash: str = Field(min_length=1)
     ruleset_path: str = ""
+    adventure_id: str = ""
+    adventure_path: str = ""
     scene_seed: str = Field(min_length=1)
     description: str = ""
     created_order: int = 0

@@ -2,12 +2,14 @@ import { useEffect, useId, useState } from "react";
 import { useAccessibility } from "../../accessibility/AccessibilityContext.tsx";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
 import { useMeddahSession } from "../../services/MeddahSessionContext.tsx";
-import type { SeatRoleId, ServerMode } from "../../services/types.ts";
+import type { AdventureSummary, SeatRoleId, ServerMode } from "../../services/types.ts";
+import { AdventureModuleStudio } from "../studios/AdventureModuleStudio.tsx";
 
 const HUB_TABS = [
   { id: "launch_connect", label: "Launch & Connect" },
   { id: "campaigns_sessions", label: "Campaigns & Sessions" },
   { id: "rulesets_library", label: "Rulesets Library" },
+  { id: "adventure_studio", label: "Adventure Module Studio" },
   { id: "lobby_admin", label: "Multiplayer Lobby & Admin" },
 ] as const;
 
@@ -63,6 +65,8 @@ export function LibraryAndServerHub() {
   const [newCampaignId, setNewCampaignId] = useState("");
   const [newCampaignName, setNewCampaignName] = useState("");
   const [newCampaignRuleset, setNewCampaignRuleset] = useState("");
+  const [newCampaignAdventure, setNewCampaignAdventure] = useState("");
+  const [availableAdventures, setAvailableAdventures] = useState<AdventureSummary[]>([]);
   const [newCampaignDesc, setNewCampaignDesc] = useState("");
   const [importArchivePath, setImportArchivePath] = useState("");
   const [exportCampaignId, setExportCampaignId] = useState("");
@@ -116,6 +120,7 @@ export function LibraryAndServerHub() {
   const campIdInputId = useId();
   const campNameInputId = useId();
   const campRulesetSelectId = useId();
+  const campAdventureSelectId = useId();
   const campDescInputId = useId();
   const importCampPathId = useId();
   const exportCampId = useId();
@@ -136,6 +141,24 @@ export function LibraryAndServerHub() {
   const selectedRuleset =
     newCampaignRuleset ||
     (session.rulesets.length > 0 ? session.rulesets[0].package_id : "");
+
+  useEffect(() => {
+    if (!session.callRpc || session.connectionState !== "connected") return;
+    let active = true;
+    void session
+      .callRpc<AdventureSummary[]>("adventure.list", {
+        ruleset_id: selectedRuleset || undefined,
+      })
+      .then((res) => {
+        if (active && Array.isArray(res)) setAvailableAdventures(res);
+      })
+      .catch(() => {
+        if (active) setAvailableAdventures([]);
+      });
+    return () => {
+      active = false;
+    };
+  }, [session.callRpc, session.connectionState, selectedRuleset, subTab]);
 
   function notify(msg: string) {
     setStatusMessage(msg);
@@ -673,6 +696,7 @@ export function LibraryAndServerHub() {
                           campaign_id: newCampaignId.trim(),
                           name: newCampaignName.trim() || newCampaignId.trim(),
                           ruleset: selectedRuleset,
+                          adventure_id: newCampaignAdventure || undefined,
                           description: newCampaignDesc.trim(),
                         })
                         .then(() => {
@@ -709,11 +733,30 @@ export function LibraryAndServerHub() {
                       <select
                         id={campRulesetSelectId}
                         value={selectedRuleset}
-                        onChange={(e) => setNewCampaignRuleset(e.target.value)}
+                        onChange={(e) => {
+                          setNewCampaignRuleset(e.target.value);
+                          setNewCampaignAdventure("");
+                        }}
                       >
                         {session.rulesets.map((rs) => (
                           <option key={rs.package_id} value={rs.package_id}>
                             {rs.name} ({rs.package_id})
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="field-group">
+                      <label htmlFor={campAdventureSelectId}>Adventure Module</label>
+                      <select
+                        id={campAdventureSelectId}
+                        value={newCampaignAdventure}
+                        onChange={(e) => setNewCampaignAdventure(e.target.value)}
+                      >
+                        <option value="">Default for Ruleset</option>
+                        <option value="sandbox">Neutral Sandbox</option>
+                        {availableAdventures.map((adv) => (
+                          <option key={`${adv.source}:${adv.module_id}`} value={adv.module_id}>
+                            [{adv.source === "user" ? "User" : "Showcase"}] {adv.title}
                           </option>
                         ))}
                       </select>
@@ -909,6 +952,27 @@ export function LibraryAndServerHub() {
                   </div>
                 </section>
               </div>
+            );
+          }
+
+          if (tabId === "adventure_studio") {
+            return (
+              <AdventureModuleStudio
+                availableRulesets={session.rulesets}
+                activeSessionMode={false}
+                onLibraryRpc={session.callRpc}
+                onLaunchAdventure={async (moduleId, rulesetId, title) => {
+                  const cid = `camp_${moduleId.slice(0, 24)}_${Date.now().toString(36).slice(-4)}`;
+                  await session.createCampaign({
+                    campaign_id: cid,
+                    name: title || moduleId,
+                    ruleset: rulesetId,
+                    adventure_id: moduleId,
+                  });
+                  await session.startSession(cid);
+                  notify(`Launched campaign '${cid}' with adventure '${moduleId}'.`);
+                }}
+              />
             );
           }
 

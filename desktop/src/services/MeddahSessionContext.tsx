@@ -73,6 +73,7 @@ export interface MeddahSessionContextValue {
     campaign_id: string;
     name: string;
     ruleset: string;
+    adventure_id?: string;
     description?: string;
   }) => Promise<void>;
   deleteCampaign: (campaignId: string) => Promise<void>;
@@ -796,7 +797,13 @@ export function MeddahSessionProvider({ children }: { children: React.ReactNode 
   );
 
   const createCampaign = useCallback(
-    async (params: { campaign_id: string; name: string; ruleset: string; description?: string }) => {
+    async (params: {
+      campaign_id: string;
+      name: string;
+      ruleset: string;
+      adventure_id?: string;
+      description?: string;
+    }) => {
       await runAndRefresh((c) => c.rpc("campaign.create", params));
     },
     [isAdmin, syncWithClient],

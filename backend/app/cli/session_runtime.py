@@ -143,6 +143,7 @@ from app.media import (
 )
 from app.mud_parser import (
     ChannelingTaskSpec,
+    ChannelPreset,
     ChannelPresetRegistry,
     ClientCommandAliases,
     CommandActionPipeline,
@@ -425,6 +426,18 @@ class SessionRuntime:
         self.languages: dict[str, LanguageBlock] = {
             "common": LanguageBlock(language_id="common", label="Common"),
         }
+        for raw_lang in engine.adventure.languages:
+            try:
+                lang_blk = LanguageBlock.model_validate(raw_lang)
+                self.languages[lang_blk.language_id] = lang_blk
+            except Exception:
+                continue
+        for raw_chan in engine.adventure.comms_channels:
+            try:
+                chan_preset = ChannelPreset.model_validate(raw_chan)
+                self.channel_registry = self.channel_registry.save_preset(chan_preset)
+            except Exception:
+                continue
         self.reaction_policies: dict[str, str] = {}
         self.reaction_available: bool = True
         self.last_reaction_window: ReactionWindowState | None = None
@@ -3559,6 +3572,9 @@ class SessionRuntime:
                 "active_room_name": cur_room.name,
                 "adventure_outcome": self.engine.adventure_outcome,
                 "matched_ending": self.engine.matched_ending,
+                "pc_background": self.engine.adventure.pc_background,
+                "pc_motivation": self.engine.adventure.pc_motivation,
+                "pc_biography": self.engine.adventure.pc_biography,
             },
             "modules": {
                 **module_payload,
