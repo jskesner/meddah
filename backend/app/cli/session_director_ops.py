@@ -1737,8 +1737,10 @@ def dispatch_phase4_director_action(
         "spawn_quest_poi",
         "quest_abandon_gm_override",
         "quest_abandon_confrontation",
+        "clue_upsert_revelation",
         "clue_add_source",
         "clue_discover",
+        "quest_graph_upsert",
         "episode_upsert",
         "episode_advance_beat",
         "front_upsert",
@@ -2539,6 +2541,33 @@ def dispatch_phase4_director_action(
         )
         return spec.model_dump(mode="json")
 
+    if action == "clue_upsert_revelation":
+        rev_id = str(params.get("revelation_id") or "").strip()
+        title = str(params.get("title") or rev_id).strip()
+        if not rev_id:
+            raise ValueError("clue_upsert_revelation requires non-empty 'revelation_id'.")
+        revs = dict(rt.clue_matrix.revelations)
+        existing = revs.get(rev_id)
+        if existing is not None:
+            revs[rev_id] = existing.model_copy(
+                update={
+                    "title": title,
+                    "grants_flag": (
+                        str(params["grants_flag"])
+                        if params.get("grants_flag") is not None
+                        else existing.grants_flag
+                    ),
+                }
+            )
+        else:
+            revs[rev_id] = MysteryRevelationSpec(
+                revelation_id=rev_id,
+                title=title,
+                grants_flag=str(params["grants_flag"]) if params.get("grants_flag") else None,
+            )
+        rt.clue_matrix = rt.clue_matrix.model_copy(update={"revelations": revs})
+        return rt.clue_matrix.model_dump(mode="json")
+
     if action == "clue_add_source":
         rev_id = str(params.get("revelation_id") or "rev_main")
         kind_raw = str(params.get("kind", "room_prop"))
@@ -2551,12 +2580,22 @@ def dispatch_phase4_director_action(
             source_id=str(params["source_id"]),
             kind=clue_kind,
             label=str(params.get("label", params["source_id"])),
+            target_id=str(params["target_id"]) if params.get("target_id") else None,
+            grants_flag=str(params["grants_flag"]) if params.get("grants_flag") else None,
         )
         revs = dict(rt.clue_matrix.revelations)
         existing = revs.get(rev_id) or MysteryRevelationSpec(revelation_id=rev_id, title=rev_id)
         revs[rev_id] = existing.model_copy(update={"clue_sources": (*existing.clue_sources, src)})
         rt.clue_matrix = rt.clue_matrix.model_copy(update={"revelations": revs})
         return rt.clue_matrix.model_dump(mode="json")
+
+    if action == "quest_graph_upsert":
+        raw_graph = params.get("quest_graph")
+        if not isinstance(raw_graph, Mapping):
+            raise ValueError("quest_graph_upsert requires a 'quest_graph' mapping.")
+        qg = QuestGraph.model_validate(raw_graph)
+        rt.quests[qg.quest_id] = qg
+        return qg.model_dump(mode="json")
 
     if action == "clue_discover":
         rev_id = str(params.get("revelation_id") or "rev_main")

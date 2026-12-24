@@ -16,7 +16,7 @@ import tempfile
 import urllib.error
 import urllib.parse
 import urllib.request
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
@@ -224,10 +224,15 @@ def dispatch_rpc_method(
     if method == "campaign.create":
         raw_rs = args.get("ruleset")
         ruleset_arg = str(raw_rs) if isinstance(raw_rs, str) and raw_rs.strip() else None
+        raw_adv_id = args.get("adventure_id")
+        adv_id_arg = (
+            str(raw_adv_id).strip() if isinstance(raw_adv_id, str) and raw_adv_id.strip() else None
+        )
         meta = store.create_campaign(
             str(args["campaign_id"]),
             str(args.get("name", args["campaign_id"])),
             ruleset_arg,
+            adventure_id=adv_id_arg,
             scene_seed=str(args["scene_seed"]) if args.get("scene_seed") else None,
             description=str(args.get("description", "")),
         )
@@ -460,6 +465,10 @@ def dispatch_rpc_method(
 
     if method == "ruleset.list":
         return store.list_rulesets()
+    if method == "adventure.list":
+        raw_rs_filter = args.get("ruleset_id")
+        rs_filter = str(raw_rs_filter).strip() if isinstance(raw_rs_filter, str) else None
+        return store.adventure_studio_service.list_adventures(rs_filter or None)
     if method == "ruleset.import":
         rs_path = _validate_rpc_file_path(store, str(args.get("path") or ""), seat_id=seat_id)
         return store.import_ruleset(rs_path)
@@ -496,12 +505,83 @@ def dispatch_rpc_method(
         "ruleset.list_paradigm_examples",
         "ruleset.evaluate_formula",
         "ruleset.simulate_balance",
+        "adventure.get",
+        "adventure.save",
+        "adventure.delete",
+        "adventure.lint",
+        "adventure.ruleset_context",
+        "adventure.estimate_threat",
+        "adventure.export",
+        "adventure.import",
     }
     if method in gm_studio_methods:
         if seat_role not in {"host", "gm", "co_gm", "host_player"}:
             raise PermissionError(f"RPC '{method}' requires Host/GM/Co-GM permission.")
         if method == "ruleset.get":
             return store.studio_service.get_ruleset(str(args["ruleset_id"]))
+        if method == "adventure.get":
+            return store.adventure_studio_service.get_adventure(
+                str(args.get("module_id") or "") or None,
+                from_active_session=bool(args.get("from_active_session", False)),
+            )
+        if method == "adventure.save":
+            raw_adv = args.get("adventure")
+            if not isinstance(raw_adv, Mapping):
+                raise ValueError("Missing 'adventure' mapping payload.")
+            return store.adventure_studio_service.save_adventure(
+                cast(Mapping[str, object], raw_adv),
+                apply_to_active_session=bool(args.get("apply_to_active_session", False)),
+            )
+        if method == "adventure.delete":
+            return store.adventure_studio_service.delete_adventure(str(args["module_id"]))
+        if method == "adventure.lint":
+            raw_adv = args.get("adventure")
+            if not isinstance(raw_adv, Mapping):
+                raise ValueError("Missing 'adventure' mapping payload.")
+            return store.adventure_studio_service.lint_adventure(
+                cast(Mapping[str, object], raw_adv)
+            )
+        if method == "adventure.ruleset_context":
+            raw_cat = args.get("category")
+            cat_val = str(raw_cat).strip() if isinstance(raw_cat, str) and raw_cat.strip() else None
+            return store.adventure_studio_service.get_ruleset_context(
+                str(args["ruleset_id"]),
+                compendium_query=str(args.get("compendium_query") or ""),
+                category=cat_val,
+                limit=int(str(args.get("limit", 30))),
+            )
+        if method == "adventure.estimate_threat":
+            raw_specs = args.get("adversaries", ())
+            adv_specs: list[Mapping[str, object]] = (
+                [
+                    cast(Mapping[str, object], item)
+                    for item in cast(Sequence[object], raw_specs)
+                    if isinstance(item, Mapping)
+                ]
+                if isinstance(raw_specs, Sequence) and not isinstance(raw_specs, str)
+                else []
+            )
+            return store.adventure_studio_service.estimate_module_encounter_threat(
+                str(args["ruleset_id"]),
+                adv_specs,
+                party_size=int(str(args.get("party_size", 2))),
+            )
+        if method == "adventure.export":
+            out_path = _validate_rpc_file_path(
+                store, str(args.get("output_path") or ""), seat_id=seat_id
+            )
+            return store.adventure_studio_service.export_adventure(str(args["module_id"]), out_path)
+        if method == "adventure.import":
+            src_path = _validate_rpc_file_path(
+                store, str(args.get("source_path") or ""), seat_id=seat_id
+            )
+            raw_ovr = args.get("module_id")
+            return store.adventure_studio_service.import_adventure(
+                src_path,
+                module_id_override=(
+                    str(raw_ovr).strip() if isinstance(raw_ovr, str) and raw_ovr.strip() else None
+                ),
+            )
         if method == "ruleset.save":
             raw_rs = args.get("ruleset")
             if not isinstance(raw_rs, Mapping):

@@ -75,8 +75,63 @@ export interface CampaignSummary {
   ruleset: string;
   ruleset_id?: string;
   ruleset_hash: string;
+  adventure_id?: string;
   description: string;
   created_order?: number;
+}
+
+export interface AdventureSummary {
+  module_id: string;
+  title: string;
+  subtitle: string;
+  ruleset_id: string;
+  source: "user" | "showcase" | "sandbox" | "active_session";
+  room_count: number;
+  npc_count: number;
+  item_count: number;
+  quest_count: number;
+  path: string;
+}
+
+export interface AdventureLintDiagnostic {
+  severity: "error" | "warning";
+  code: string;
+  target: string;
+  message: string;
+}
+
+export interface AdventureLintReport {
+  valid: boolean;
+  diagnostics: AdventureLintDiagnostic[];
+  summary: {
+    rooms: number;
+    reachable_rooms: number;
+    npcs: number;
+    items: number;
+    revelations: number;
+  };
+}
+
+export interface AdventureRulesetContext {
+  ruleset_id: string;
+  ruleset_name: string;
+  actions: Array<{
+    action_id: string;
+    label: string;
+    category: string;
+    resolution_id: string | null;
+    tiers: string[];
+  }>;
+  resource_pools: Array<{ pool_id: string; label: string }>;
+  conditions: Array<{ condition_id: string; label: string }>;
+  archetypes: Array<{ step_id: string; option_id: string; label: string }>;
+  compendium_entries: Array<{
+    entry_id: string;
+    name: string;
+    category: string;
+    summary: string;
+    structured_data: Record<string, unknown>;
+  }>;
 }
 
 export interface RulesetSummary {

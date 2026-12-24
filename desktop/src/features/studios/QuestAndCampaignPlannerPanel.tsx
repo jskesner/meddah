@@ -15,10 +15,16 @@ export function QuestAndCampaignPlannerPanel({
   const modeId = useId();
   const frontTitleId = useId();
   const clueLabelId = useId();
+  const clueRevSelectId = useId();
+  const revTitleId = useId();
+  const questTitleId = useId();
   const epTitleId = useId();
 
   const [frontTitle, setFrontTitle] = useState("");
   const [clueLabel, setClueLabel] = useState("");
+  const [selectedRevId, setSelectedRevId] = useState("");
+  const [revTitle, setRevTitle] = useState("");
+  const [questTitle, setQuestTitle] = useState("");
   const [epTitle, setEpTitle] = useState("");
   const [plannerStatus, setPlannerStatus] = useState("");
 
@@ -26,7 +32,11 @@ export function QuestAndCampaignPlannerPanel({
   const clueMatrix = liveDirector?.clue_matrix;
   const episodes = Object.values(plan?.episodes ?? {});
   const fronts = Object.values(plan?.front_threats ?? {});
-  const revMain = clueMatrix?.revelations?.rev_main ?? Object.values(clueMatrix?.revelations ?? {})[0];
+  const revelations = Object.values(clueMatrix?.revelations ?? {});
+  const activeRevId =
+    selectedRevId && clueMatrix?.revelations?.[selectedRevId]
+      ? selectedRevId
+      : (revelations[0]?.revelation_id ?? "rev_main");
   const questGraphs = (liveQuests?.quest_graphs ?? []) as Array<{
     quest_id?: string;
     title?: string;
@@ -186,35 +196,89 @@ export function QuestAndCampaignPlannerPanel({
         </button>
       </div>
 
-      <h3>Three-Clue Matrix ({revMain?.clue_sources.length ?? 0} sources)</h3>
-      {revMain && (
-        <ul className="drawer-list" aria-label="Mystery Clue Sources">
-          {revMain.clue_sources.map((src) => (
-            <li key={src.source_id} className="mud-log-row">
-              <span>
-                [{src.kind}] {src.label} — {src.discovered ? "Discovered" : "Hidden"}
-              </span>
-              {!src.discovered && (
-                <button
-                  type="button"
-                  className="btn btn-secondary"
-                  disabled={readOnly}
-                  onClick={() =>
-                    void runAction(
-                      "clue_discover",
-                      { revelation_id: revMain.revelation_id, source_id: src.source_id },
-                      `Marked clue '${src.label}' discovered`,
-                    )
-                  }
-                >
-                  Mark Discovered
-                </button>
-              )}
-            </li>
-          ))}
-        </ul>
-      )}
+      <h3>Three-Clue Matrix ({revelations.length} revelation(s))</h3>
+      {revelations.map((rev) => (
+        <div key={rev.revelation_id} className="vtt-tool-subpanel">
+          <strong>
+            {rev.title} ({rev.clue_sources.length} source(s))
+            {rev.clue_sources.length < 3 ? " — Warning: <3 clue sources" : ""}
+          </strong>
+          <ul className="drawer-list" aria-label={`Mystery Clue Sources (${rev.title})`}>
+            {rev.clue_sources.map((src) => (
+              <li key={src.source_id} className="mud-log-row">
+                <span>
+                  [{src.kind}] {src.label} — {src.discovered ? "Discovered" : "Hidden"}
+                </span>
+                {!src.discovered && (
+                  <button
+                    type="button"
+                    className="btn btn-secondary"
+                    disabled={readOnly}
+                    onClick={() =>
+                      void runAction(
+                        "clue_discover",
+                        { revelation_id: rev.revelation_id, source_id: src.source_id },
+                        `Marked clue '${src.label}' discovered`,
+                      )
+                    }
+                  >
+                    Mark Discovered
+                  </button>
+                )}
+              </li>
+            ))}
+          </ul>
+        </div>
+      ))}
       <div className="vtt-tool-subpanel">
+        <div className="control-inline">
+          <label htmlFor={revTitleId}>New Revelation Title</label>
+          <input
+            id={revTitleId}
+            type="text"
+            disabled={readOnly}
+            value={revTitle}
+            onChange={(e) => setRevTitle(e.target.value)}
+            placeholder="Secret behind the vault"
+          />
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={readOnly || !revTitle.trim()}
+          onClick={() => {
+            const t = revTitle.trim();
+            const rid = `rev_${t.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || Date.now().toString(36)}`;
+            void runAction(
+              "clue_upsert_revelation",
+              { revelation_id: rid, title: t },
+              `Added revelation '${t}'`,
+            );
+            setSelectedRevId(rid);
+            setRevTitle("");
+          }}
+        >
+          Add Revelation
+        </button>
+      </div>
+      <div className="vtt-tool-subpanel">
+        {revelations.length > 0 && (
+          <div className="control-inline">
+            <label htmlFor={clueRevSelectId}>Revelation</label>
+            <select
+              id={clueRevSelectId}
+              disabled={readOnly}
+              value={activeRevId}
+              onChange={(e) => setSelectedRevId(e.target.value)}
+            >
+              {revelations.map((rv) => (
+                <option key={rv.revelation_id} value={rv.revelation_id}>
+                  {rv.title}
+                </option>
+              ))}
+            </select>
+          </div>
+        )}
         <div className="control-inline">
           <label htmlFor={clueLabelId}>Add Mystery Clue Source</label>
           <input
@@ -235,13 +299,58 @@ export function QuestAndCampaignPlannerPanel({
             const srcId = `clue_${Date.now().toString(36).slice(-4)}`;
             void runAction(
               "clue_add_source",
-              { source_id: srcId, kind: "rumor", label: lbl },
+              { revelation_id: activeRevId, source_id: srcId, kind: "rumor", label: lbl },
               `Added clue source '${lbl}' to 3-Clue Matrix`,
             );
             setClueLabel("");
           }}
         >
           Add Clue Source
+        </button>
+      </div>
+
+      <div className="vtt-tool-subpanel">
+        <div className="control-inline">
+          <label htmlFor={questTitleId}>New Branching Quest Title</label>
+          <input
+            id={questTitleId}
+            type="text"
+            disabled={readOnly}
+            value={questTitle}
+            onChange={(e) => setQuestTitle(e.target.value)}
+            placeholder="Investigate the Signal"
+          />
+        </div>
+        <button
+          type="button"
+          className="btn btn-secondary"
+          disabled={readOnly || !questTitle.trim()}
+          onClick={() => {
+            const t = questTitle.trim();
+            const qid = `quest_${t.toLowerCase().replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "") || Date.now().toString(36)}`;
+            void runAction(
+              "quest_graph_upsert",
+              {
+                quest_graph: {
+                  quest_id: qid,
+                  title: t,
+                  current_stage_id: "stage_1",
+                  stages: {
+                    stage_1: {
+                      stage_id: "stage_1",
+                      title: "Opening Stage",
+                      player_summary: t,
+                      objectives: [],
+                    },
+                  },
+                },
+              },
+              `Added branching quest '${t}'`,
+            );
+            setQuestTitle("");
+          }}
+        >
+          Add Branching Quest
         </button>
       </div>
 

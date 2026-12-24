@@ -14,7 +14,9 @@ from collections.abc import Mapping, Sequence
 from pathlib import Path
 from typing import cast
 
+from app.cli.adventure_studio_service import AdventureStudioService
 from app.cli.models import (
+    AdventureModuleSpec,
     AiProviderChoice,
     CampaignMetadata,
     CheckpointSummary,
@@ -27,7 +29,11 @@ from app.cli.models import (
 )
 from app.cli.mud_session import MudSessionEngine
 from app.cli.session_runtime import SessionRuntime
-from app.cli.starter_adventure import resolve_sample_rulesets_dir
+from app.cli.starter_adventure import (
+    build_neutral_sandbox_adventure,
+    load_adventure_for_ruleset,
+    resolve_sample_rulesets_dir,
+)
 from app.cli.studio_service import RulesetStudioService
 from app.cli.tunnel_manager import TunnelProcessManager
 from app.ingestion import import_ruleset_data, import_ruleset_file, lint_ruleset_schema
@@ -130,12 +136,14 @@ class HeadlessLibraryStore:
         self.data_dir = Path(data_dir).resolve()
         self.campaigns_dir = self.data_dir / "campaigns"
         self.rulesets_dir = self.data_dir / "rulesets"
+        self.adventures_dir = self.data_dir / "adventures"
         self.backups_dir = self.data_dir / "backups"
         self.config_dir = self.data_dir / "config"
         self.logs_dir = self.data_dir / "logs"
         for sub in (
             self.campaigns_dir,
             self.rulesets_dir,
+            self.adventures_dir,
             self.backups_dir,
             self.config_dir,
             self.logs_dir,
@@ -174,6 +182,7 @@ class HeadlessLibraryStore:
         self._load_lobby_state()
         self.tunnel_manager = TunnelProcessManager()
         self.studio_service = RulesetStudioService(self)
+        self.adventure_studio_service = AdventureStudioService(self)
 
     def _save_lobby_state(self) -> None:
         payload = {
@@ -450,10 +459,11 @@ class HeadlessLibraryStore:
         name: str,
         ruleset_id_or_path: str | None = None,
         *,
+        adventure_id: str | None = None,
         scene_seed: str | None = None,
         description: str = "",
     ) -> CampaignMetadata:
-        """Create and initialize a playable campaign pinned to a validated ruleset."""
+        """Create and initialize a playable campaign pinned to a validated ruleset & adventure."""
         cid = _safe_id(campaign_id, "campaign_id")
         cdir = self._campaign_dir(cid)
         if cdir.exists():
@@ -467,13 +477,31 @@ class HeadlessLibraryStore:
             resolved_rs = str(available[0]["path"])
 
         ruleset, ruleset_path = self.load_ruleset(resolved_rs)
+        if adventure_id and adventure_id.strip():
+            adv_key = adventure_id.strip()
+            if adv_key == "sandbox":
+                adventure = build_neutral_sandbox_adventure(ruleset)
+            else:
+                adventure = self.adventure_studio_service.load_adventure_spec(
+                    adv_key, ruleset=ruleset
+                )
+        else:
+            adventure = load_adventure_for_ruleset(
+                ruleset,
+                ruleset_path=ruleset_path,
+                sample_rulesets_dir=self.sample_rulesets_dir,
+            )
+
         existing_count = len(self.list_campaigns())
+        adv_file = cdir / "adventure.json"
         meta = CampaignMetadata(
             campaign_id=cid,
             name=name.strip() or cid,
             ruleset_id=ruleset.manifest.package_id,
             ruleset_hash=ruleset.content_hash(),
             ruleset_path=str(ruleset_path),
+            adventure_id=adventure.module_id,
+            adventure_path=str(adv_file),
             scene_seed=scene_seed or f"seed_{cid}",
             description=description,
             created_order=existing_count + 1,
@@ -481,10 +509,12 @@ class HeadlessLibraryStore:
         cdir.mkdir(parents=True, exist_ok=True)
         (cdir / "campaign.json").write_text(meta.model_dump_json(indent=2), encoding="utf-8")
         (cdir / "ruleset.json").write_text(ruleset.model_dump_json(indent=2), encoding="utf-8")
+        adv_file.write_text(adventure.model_dump_json(indent=2), encoding="utf-8")
 
         engine = MudSessionEngine(
             meta,
             ruleset,
+            adventure=adventure,
             ruleset_path=ruleset_path,
             sample_rulesets_dir=self.sample_rulesets_dir,
         )
@@ -759,6 +789,12 @@ class HeadlessLibraryStore:
         meta = CampaignMetadata.model_validate_json((cdir / "campaign.json").read_text("utf-8"))
         ruleset, _ = import_ruleset_file(cdir / "ruleset.json")
         rs_path = Path(meta.ruleset_path) if meta.ruleset_path else None
+        adv_override: AdventureModuleSpec | None = None
+        adv_file = cdir / "adventure.json"
+        if adv_file.is_file():
+            adv_override = AdventureModuleSpec.model_validate_json(
+                adv_file.read_text(encoding="utf-8")
+            )
         snap_path = cdir / "session_snapshot.json"
         if snap_path.is_file():
             snap_raw = json.loads(snap_path.read_text(encoding="utf-8"))
@@ -766,12 +802,14 @@ class HeadlessLibraryStore:
                 return MudSessionEngine.from_snapshot_dict(
                     cast(Mapping[str, object], snap_raw),
                     ruleset,
+                    adventure=adv_override,
                     ruleset_path=rs_path,
                     sample_rulesets_dir=self.sample_rulesets_dir,
                 )
         return MudSessionEngine(
             meta,
             ruleset,
+            adventure=adv_override,
             ruleset_path=rs_path,
             sample_rulesets_dir=self.sample_rulesets_dir,
         )

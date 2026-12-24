@@ -1,12 +1,14 @@
 import { useState } from "react";
 import { AccessibleTabs } from "../../components/AccessibleTabs.tsx";
 import type { RulesetSummary, SeatRoleId, SessionSnapshot } from "../../services/types.ts";
+import { AdventureModuleStudio } from "./AdventureModuleStudio.tsx";
 import { RulesetAndCompendiumStudio } from "./RulesetAndCompendiumStudio.tsx";
 import { WorldAndDirectorStudio } from "./WorldAndDirectorStudio.tsx";
 
 const STUDIO_TOP_TABS = [
   { id: "ruleset_studio", label: "Ruleset, Compendium & Command Studio" },
   { id: "world_studio", label: "World, Dungeon, NPC, Oracle & Linter Studio" },
+  { id: "adventure_studio", label: "Adventure Module Studio" },
 ] as const;
 
 export function StudiosWorkspace({
@@ -62,6 +64,13 @@ export function StudiosWorkspace({
               onStudioAction={onStudioAction}
               onLibraryRpc={onLibraryRpc}
               onRefreshLibrary={onRefreshLibrary}
+            />
+          ) : tabId === "adventure_studio" ? (
+            <AdventureModuleStudio
+              availableRulesets={availableRulesets}
+              activeSessionMode={isConnected}
+              readOnly={!gmAccess}
+              onLibraryRpc={onLibraryRpc}
             />
           ) : (
             <WorldAndDirectorStudio
