@@ -20,6 +20,7 @@ from app.agents import (
     AiGmOrchestrator,
     CampaignArcPlan,
     CanonicalDeedLedger,
+    ClueMatrixLintIssue,
     ContextSectionInput,
     CustomTableRegistry,
     DeedFact,
@@ -39,6 +40,7 @@ from app.agents import (
     assemble_micro_prompt,
     build_gm_preset_config,
     compile_session_recap,
+    lint_quest_graphs,
     lint_three_clue_matrix,
     match_freeform_intent,
     resolve_improvised_stunt,
@@ -877,6 +879,10 @@ class SessionRuntime:
         if isinstance(raw.get("clue_matrix"), Mapping):
             with contextlib.suppress(ValueError):
                 self.clue_matrix = MysteryClueMatrix.model_validate(raw["clue_matrix"])
+                for rev in self.clue_matrix.revelations.values():
+                    for src in rev.clue_sources:
+                        if src.discovered:
+                            self.engine.discovered_clues.add(src.source_id)
         host_author = CommandAuthorRole(seat_id="seat_host", is_host=True, is_gm=True)
         raw_cmds = raw.get("custom_commands")
         if isinstance(raw_cmds, list):
@@ -2594,11 +2600,16 @@ class SessionRuntime:
                     entry_id=f"{npc.entity_id}_{t.topic_id}",
                     topic_label=t.topic_id,
                     keywords=t.keywords or (t.topic_id,),
+                    is_rumor=t.is_rumor,
+                    min_disposition_tier=t.min_disposition_tier,
+                    required_clue_ids=t.required_clue_ids,
+                    required_item_ids=t.required_item_ids,
                     default_response=t.response,
                     required_deed_tags=(t.required_flag,) if t.required_flag else (),
                     outcome=DialogueOutcomeSpec(
                         emit_deed_tag=t.grants_flag,
                         grant_item_ids=(t.gives_item_id,) if t.gives_item_id else (),
+                        reveal_clue_ids=(t.reveals_clue_id,) if t.reveals_clue_id else (),
                     ),
                 )
                 for t in npc.topics
@@ -3453,6 +3464,7 @@ class SessionRuntime:
             "tracked_quest_id": phase4_sections["tracked_quest_id"],
             "pending_quest_proposals": phase4_sections["pending_quest_proposals"],
             "pending_abandonments": phase4_sections["pending_abandonments"],
+            "discovered_clues": phase4_sections["discovered_clues"],
         }
 
         def _scrub_str(val: str) -> str:
@@ -5198,13 +5210,23 @@ class SessionRuntime:
                 raise PermissionError(
                     "Handout action 'reveal_handout' requires Host/GM permission."
                 )
+            hid = str(params["handout_id"])
             updated_ho, _ev = self.handout_store.set_visibility(
-                str(params["handout_id"]),
+                hid,
                 "all_party",
                 pop_up=bool(params.get("pop_up", False)),
                 actor_seat_id=seat_id,
             )
-            return {"revealed": True, "handout": updated_ho.model_dump(mode="json")}
+            from app.cli.session_director_ops import discover_clues_matching
+
+            clue_notes = discover_clues_matching(self, kind="handout", target_ids=(hid,))
+            out_ho: dict[str, object] = {
+                "revealed": True,
+                "handout": updated_ho.model_dump(mode="json"),
+            }
+            if clue_notes:
+                out_ho["clue_notes"] = clue_notes
+            return out_ho
 
         if action in {"show_handout", "whisper_handout"}:
             if not is_gm_view:
@@ -5229,13 +5251,19 @@ class SessionRuntime:
                 pop_up=pop_up,
                 actor_seat_id=seat_id,
             )
-            return {
+            from app.cli.session_director_ops import discover_clues_matching
+
+            clue_notes = discover_clues_matching(self, kind="handout", target_ids=(hid,))
+            out_sw: dict[str, object] = {
                 "handout": updated_ho.model_dump(mode="json"),
                 "event": vis_ev.model_dump(mode="json"),
                 "pop_up": pop_up,
                 "visibility_mode": vis_mode,
                 "allowed_seat_ids": list(allowed_seats),
             }
+            if clue_notes:
+                out_sw["clue_notes"] = clue_notes
+            return out_sw
 
         if action == "get_handout_media":
             hid = str(params["handout_id"])
@@ -5494,12 +5522,52 @@ class SessionRuntime:
                 ruleset=self.engine.ruleset,
             )
             f_issues = lint_dungeon_floors(self.dungeon_graph)
-            clue_issues = lint_three_clue_matrix(self.clue_matrix)
+            clue_issues = list(lint_three_clue_matrix(self.clue_matrix))
+            known_props = {p.prop_id for rm in self.engine.rooms.values() for p in rm.props}
+            known_items = set(self.engine._item_specs)
+            known_handouts = {
+                h.handout_id
+                for h in self.handout_store.list_handouts_for_seat(seat_id="seat_host", is_gm=True)
+            }
+            known_topics = {
+                f"{npc.entity_id}:{tp.topic_id}"
+                for npc in self.engine.adventure.npcs
+                for tp in npc.topics
+            } | {tp.topic_id for npc in self.engine.adventure.npcs for tp in npc.topics}
+            for rev_id, rev in sorted(self.clue_matrix.revelations.items()):
+                for src in rev.clue_sources:
+                    if not src.target_id:
+                        continue
+                    valid_targets = (
+                        known_props
+                        if src.kind == "room_prop"
+                        else known_items
+                        if src.kind == "item"
+                        else known_handouts
+                        if src.kind == "handout"
+                        else known_topics
+                    )
+                    if src.target_id not in valid_targets:
+                        clue_issues.append(
+                            ClueMatrixLintIssue(
+                                severity="warning",
+                                code="CLUE-UNBOUND-TARGET",
+                                revelation_id=rev_id,
+                                message=(
+                                    f"Clue '{src.source_id}' target_id '{src.target_id}' "
+                                    f"not found among {src.kind} targets."
+                                ),
+                            )
+                        )
+            quest_issues = lint_quest_graphs(
+                self.quests, known_node_ids=list(world_now.nodes.keys())
+            )
             return {
                 "ruleset_diagnostics": [d.model_dump(mode="json") for d in rs_report.diagnostics],
                 "world_issues": [i.model_dump(mode="json") for i in w_issues],
                 "floor_issues": [i.model_dump(mode="json") for i in f_issues],
                 "clue_issues": [i.model_dump(mode="json") for i in clue_issues],
+                "quest_issues": [i.model_dump(mode="json") for i in quest_issues],
             }
 
         if action == "timeskip_propose":

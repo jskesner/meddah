@@ -38,6 +38,7 @@ from app.agents import (
     SceneBeatCard,
     WeightedTableEntry,
     advance_episode_beat,
+    advance_episode_for_scene,
     advance_front_threat,
     build_gm_preset_config,
     discover_clue_source,
@@ -49,6 +50,7 @@ from app.agents import (
     finalize_quest_abandonment,
     gm_override_abandonment,
     match_freeform_intent,
+    player_safe_clue_summary,
     player_safe_quest_view,
     propose_emergent_quest,
     propose_quest_abandonment,
@@ -83,6 +85,7 @@ from app.cli.models import (
 )
 from app.cli.starter_adventure import _to_item_node
 from app.ingestion.compendium_index import CompendiumEntry, SourceCitation
+from app.media.contracts import AudioMoodTag
 from app.ruleset_vm.covert_ops import is_target_visible_to_observer, resolve_perceived_identity
 from app.ruleset_vm.inventory_graph import ItemNode, add_item
 from app.ruleset_vm.rng import DeterministicRngStream
@@ -246,7 +249,16 @@ def seed_phase4_quest_and_plan_state(rt: SessionRuntime) -> None:
         )
 
     main_qid = f"quest_{adv.module_id}_main"
-    if stages_map:
+    if adv.quest_graphs:
+        for raw_qg in adv.quest_graphs:
+            qg = QuestGraph.model_validate(raw_qg)
+            rt.quests[qg.quest_id] = qg
+        main_candidate = next(
+            (q.quest_id for q in rt.quests.values() if q.tier == "main_arc"),
+            next(iter(rt.quests), None),
+        )
+        rt.tracked_quest_id = main_candidate
+    elif stages_map:
         first_pending = next(
             (s.stage_id for s in stage_list if s.stage_id not in rt.engine.completed_stages),
             stage_list[-1].stage_id,
@@ -267,74 +279,110 @@ def seed_phase4_quest_and_plan_state(rt: SessionRuntime) -> None:
         )
         rt.tracked_quest_id = main_qid
 
-    prop_clues = [
-        ClueSourceSpec(
-            source_id=f"clue_prop_{rm.room_id}_{p.prop_id}",
-            kind="room_prop",
-            label=f"{p.name} ({rm.name})",
-        )
-        for rm in rt.engine.rooms.values()
-        for p in rm.props
-    ]
-    npc_clues = [
-        ClueSourceSpec(
-            source_id=f"clue_npc_{npc.entity_id}_{tp.topic_id}",
-            kind="npc_dialogue",
-            label=f"{npc.name}: {tp.topic_id}",
-        )
-        for npc in adv.npcs
-        for tp in npc.topics
-    ]
-    sources = tuple((prop_clues + npc_clues)[:8])
-    rt.clue_matrix = MysteryClueMatrix(
-        matrix_id=f"clues_{adv.module_id}",
-        title=adv.title,
-        revelations={
-            "rev_main": MysteryRevelationSpec(
-                revelation_id="rev_main",
-                title=adv.title,
-                clue_sources=sources,
+    if adv.clue_matrix is not None:
+        rt.clue_matrix = MysteryClueMatrix.model_validate(adv.clue_matrix)
+        for rev in rt.clue_matrix.revelations.values():
+            for src in rev.clue_sources:
+                if src.discovered:
+                    rt.engine.discovered_clues.add(src.source_id)
+    else:
+        prop_clues = [
+            ClueSourceSpec(
+                source_id=f"clue_prop_{rm.room_id}_{p.prop_id}",
+                kind="room_prop",
+                label=f"{p.name} ({rm.name})",
+                target_id=p.prop_id,
             )
-        },
-    )
+            for rm in rt.engine.rooms.values()
+            for p in rm.props
+        ]
+        npc_clues = [
+            ClueSourceSpec(
+                source_id=f"clue_npc_{npc.entity_id}_{tp.topic_id}",
+                kind="rumor" if tp.is_rumor else "npc_dialogue",
+                label=f"{npc.name}: {tp.topic_id}",
+                target_id=f"{npc.entity_id}:{tp.topic_id}",
+            )
+            for npc in adv.npcs
+            for tp in npc.topics
+        ]
+        sources = tuple((prop_clues + npc_clues)[:8])
+        rt.clue_matrix = MysteryClueMatrix(
+            matrix_id=f"clues_{adv.module_id}",
+            title=adv.title,
+            revelations={
+                "rev_main": MysteryRevelationSpec(
+                    revelation_id="rev_main",
+                    title=adv.title,
+                    clue_sources=sources,
+                )
+            },
+        )
 
-    scene_cards = tuple(
-        SceneBeatCard(
-            scene_id=f"scene_{idx + 1}",
-            title=st.title,
-            room_id=(
-                st.complete_if_visited_rooms[0]
-                if st.complete_if_visited_rooms
-                else adv.start_room_id
-            ),
-            summary=st.objective,
+    if adv.episodes:
+        episodes: dict[str, EpisodeBlueprint] = {}
+        for raw_ep in adv.episodes:
+            ep_obj = EpisodeBlueprint.model_validate(raw_ep)
+            episodes[ep_obj.episode_id] = ep_obj
+    else:
+        scene_cards = tuple(
+            SceneBeatCard(
+                scene_id=f"scene_{idx + 1}",
+                title=st.title,
+                room_id=(
+                    st.complete_if_visited_rooms[0]
+                    if st.complete_if_visited_rooms
+                    else adv.start_room_id
+                ),
+                summary=st.objective,
+            )
+            for idx, st in enumerate(stage_list)
         )
-        for idx, st in enumerate(stage_list)
-    )
-    ep = EpisodeBlueprint(
-        episode_id="ep_01",
-        title=f"{adv.title} — Episode 1",
-        scene_playlist=tuple(c.scene_id for c in scene_cards),
-        scene_cards=scene_cards,
-    )
-    fronts = {
-        f"front_{cid}": FrontThreatSpec(
-            front_id=f"front_{cid}",
-            title=cid.replace("_", " ").title(),
-            impending_doom=f"Clock '{cid}' reaches critical escalation.",
-            clock_id=cid,
-            segments=6,
-            current_value=min(6, max(0, val)),
-            resolved=(val >= 6),
+        ep = EpisodeBlueprint(
+            episode_id="ep_01",
+            title=f"{adv.title} — Episode 1",
+            scene_playlist=tuple(c.scene_id for c in scene_cards),
+            scene_cards=scene_cards,
         )
-        for cid, val in sorted(rt.engine.state.clocks.items())
-    }
+        episodes = {"ep_01": ep}
+
+    if adv.fronts:
+        fronts: dict[str, FrontThreatSpec] = {}
+        updated_clocks = dict(rt.engine.state.clocks)
+        clocks_changed = False
+        for raw_fr in adv.fronts:
+            fr_obj = FrontThreatSpec.model_validate(raw_fr)
+            if fr_obj.clock_id in updated_clocks:
+                cur_clk = min(fr_obj.segments, max(0, updated_clocks[fr_obj.clock_id]))
+                fr_obj = fr_obj.model_copy(
+                    update={"current_value": cur_clk, "resolved": cur_clk >= fr_obj.segments}
+                )
+            else:
+                updated_clocks[fr_obj.clock_id] = fr_obj.current_value
+                clocks_changed = True
+            fronts[fr_obj.front_id] = fr_obj
+        if clocks_changed:
+            rt.engine.state = rt.engine.state.model_copy(update={"clocks": updated_clocks})
+    else:
+        fronts = {
+            f"front_{cid}": FrontThreatSpec(
+                front_id=f"front_{cid}",
+                title=cid.replace("_", " ").title(),
+                impending_doom=f"Clock '{cid}' reaches critical escalation.",
+                clock_id=cid,
+                segments=6,
+                current_value=min(6, max(0, val)),
+                resolved=(val >= 6),
+            )
+            for cid, val in sorted(rt.engine.state.clocks.items())
+        }
     rt.campaign_plan = CampaignArcPlan(
         plan_id=f"plan_{adv.module_id}",
         title=adv.title,
-        act_titles=tuple(s.title for s in stage_list),
+        structure_mode=adv.campaign_structure_mode,
+        act_titles=adv.act_titles or tuple(s.title for s in stage_list),
         front_threats=fronts,
-        episodes={"ep_01": ep},
+        episodes=episodes,
     )
 
 
@@ -549,6 +597,222 @@ def handle_pre_engine_command(
     return None
 
 
+def discover_clues_matching(
+    rt: SessionRuntime,
+    *,
+    kind: ClueSourceKind | None = None,
+    target_ids: Sequence[str] = (),
+    source_ids: Sequence[str] = (),
+) -> list[str]:
+    """Discover matching ClueSourceSpecs, sync flags/quests, and return player-facing notes."""
+    src_set = {s for s in source_ids if s}
+    tgt_set = {t for t in target_ids if t}
+    if not src_set and not tgt_set:
+        return []
+    notes: list[str] = []
+    for rid in list(rt.clue_matrix.revelations):
+        rev = rt.clue_matrix.revelations.get(rid)
+        if rev is None:
+            continue
+        was_revealed = rev.revealed
+        matched_sources: list[tuple[str, str, str | None]] = []
+        for src in rev.clue_sources:
+            if src.discovered:
+                continue
+            direct_hit = src.source_id in src_set
+            kind_ok = kind is None or src.kind == kind
+            tgt_hit = kind_ok and (
+                (src.target_id is not None and src.target_id in tgt_set) or src.source_id in tgt_set
+            )
+            if direct_hit or tgt_hit:
+                matched_sources.append((src.source_id, src.label, src.grants_flag))
+        if not matched_sources:
+            continue
+        for sid, label, grants_flag in matched_sources:
+            rt.clue_matrix = discover_clue_source(rt.clue_matrix, rid, sid)
+            rt.engine.discovered_clues.add(sid)
+            notes.append(f"[CLUE DISCOVERED] {label}")
+            if grants_flag:
+                rt.engine.story_flags.add(grants_flag)
+                _advance_quests_for_trigger(rt, "rp_milestone", grants_flag)
+        updated_rev = rt.clue_matrix.revelations.get(rid)
+        if updated_rev is not None and updated_rev.revealed and not was_revealed:
+            summary = f": {updated_rev.secret_summary}" if updated_rev.secret_summary else ""
+            notes.append(f"[REVELATION UNLOCKED] {updated_rev.title}{summary}")
+            if updated_rev.grants_flag:
+                rt.engine.story_flags.add(updated_rev.grants_flag)
+                _advance_quests_for_trigger(rt, "rp_milestone", updated_rev.grants_flag)
+    return notes
+
+
+def advance_fronts_for_event(
+    rt: SessionRuntime,
+    *,
+    elapsed_delta: int = 0,
+    failed_roll: bool = False,
+    scene_changed: bool = False,
+    turn_increment: int = 0,
+) -> list[str]:
+    """Auto-advance Doomsday Fronts on elapsed time, failed rolls, scene changes, turns & flags."""
+    if not rt.campaign_plan.front_threats:
+        return []
+    notes: list[str] = []
+    fronts = dict(rt.campaign_plan.front_threats)
+    plan_changed = False
+    for fid in sorted(fronts):
+        front = fronts[fid]
+        if front.resolved:
+            continue
+        old_val = front.current_value
+        state_clk = rt.engine.state.clocks.get(front.clock_id, old_val)
+        if state_clk > old_val:
+            synced = min(front.segments, state_clk)
+            front = front.model_copy(
+                update={"current_value": synced, "resolved": synced >= front.segments}
+            )
+            fronts[fid] = front
+            plan_changed = True
+            old_val = synced
+            if front.resolved:
+                notes.append(f"[IMPENDING DOOM] {front.title}: {front.impending_doom}")
+                if front.doom_grants_flag:
+                    rt.engine.story_flags.add(front.doom_grants_flag)
+                    _advance_quests_for_trigger(rt, "rp_milestone", front.doom_grants_flag)
+                continue
+
+        steps = 0
+        acc_sec = front.accumulated_seconds
+        turns_acc = front.turns_since_advance
+        trig_flags = list(front.triggered_flags)
+        meta_changed = False
+
+        if front.advance_interval_seconds > 0 and elapsed_delta > 0:
+            acc_sec += elapsed_delta
+            ticks = acc_sec // front.advance_interval_seconds
+            acc_sec %= front.advance_interval_seconds
+            steps += ticks
+            meta_changed = True
+        if front.advance_on_failed_roll and failed_roll:
+            steps += 1
+        if front.advance_on_scene_change and scene_changed:
+            steps += 1
+        if front.advance_every_n_turns > 0 and turn_increment > 0:
+            turns_acc += turn_increment
+            ticks = turns_acc // front.advance_every_n_turns
+            turns_acc %= front.advance_every_n_turns
+            steps += ticks
+            meta_changed = True
+        for req_flag in front.advance_on_flags:
+            if req_flag in rt.engine.story_flags and req_flag not in trig_flags:
+                trig_flags.append(req_flag)
+                steps += 1
+                meta_changed = True
+
+        if steps > 0:
+            advanced = advance_front_threat(front, steps=steps).model_copy(
+                update={
+                    "accumulated_seconds": acc_sec,
+                    "turns_since_advance": turns_acc,
+                    "triggered_flags": tuple(trig_flags),
+                }
+            )
+            fronts[fid] = advanced
+            plan_changed = True
+            rt.engine._apply_new_event(
+                VmEvent(
+                    event_id=rt.engine._next_event_id(),
+                    event_type="CLOCK_ADVANCED",
+                    actor_id=f"front:{fid}",
+                    payload={"clock_id": advanced.clock_id, "new_value": advanced.current_value},
+                )
+            )
+            _advance_quests_for_trigger(rt, "clock", advanced.clock_id)
+            for idx in range(old_val, advanced.current_value):
+                if idx < len(advanced.grim_portents):
+                    notes.append(f"[GRIM PORTENT] {advanced.title}: {advanced.grim_portents[idx]}")
+            if advanced.resolved:
+                notes.append(f"[IMPENDING DOOM] {advanced.title}: {advanced.impending_doom}")
+                if advanced.doom_grants_flag:
+                    rt.engine.story_flags.add(advanced.doom_grants_flag)
+                    _advance_quests_for_trigger(rt, "rp_milestone", advanced.doom_grants_flag)
+        elif meta_changed:
+            fronts[fid] = front.model_copy(
+                update={
+                    "accumulated_seconds": acc_sec,
+                    "turns_since_advance": turns_acc,
+                    "triggered_flags": tuple(trig_flags),
+                }
+            )
+            plan_changed = True
+
+    if plan_changed:
+        rt.campaign_plan = rt.campaign_plan.model_copy(update={"front_threats": fronts})
+    return notes
+
+
+def advance_active_episode_for_turn(
+    rt: SessionRuntime,
+    *,
+    room_id: str,
+    scene_changed: bool,
+    turn_increment: int,
+) -> list[str]:
+    """Increment active EpisodeBlueprint turns and advance beats/mood on scene transitions."""
+    if not rt.campaign_plan.episodes:
+        return []
+    ep_id = (
+        "ep_01" if "ep_01" in rt.campaign_plan.episodes else next(iter(rt.campaign_plan.episodes))
+    )
+    ep = rt.campaign_plan.episodes[ep_id]
+    updated = ep
+    if turn_increment > 0:
+        updated = advance_episode_beat(updated, turns_delta=turn_increment)
+    if scene_changed:
+        updated = advance_episode_for_scene(updated, room_id)
+        card = next((c for c in updated.scene_cards if c.room_id == room_id), None)
+        valid_moods = {
+            "exploration",
+            "tavern",
+            "stealth_tension",
+            "combat_skirmish",
+            "combat_boss",
+            "victory_stinger",
+            "camp_rest",
+            "mystery",
+            "silence",
+        }
+        if card is not None and card.audio_mood in valid_moods:
+            rt.last_audio_cue = rt.audio_director.transition_mood(
+                cast(AudioMoodTag, card.audio_mood)
+            )
+    if updated == ep:
+        return []
+    eps = dict(rt.campaign_plan.episodes)
+    eps[ep_id] = updated
+    rt.campaign_plan = rt.campaign_plan.model_copy(update={"episodes": eps})
+    notes: list[str] = []
+    if updated.current_beat != ep.current_beat:
+        notes.append(f"[EPISODE BEAT] {updated.title}: {updated.current_beat}")
+    return notes
+
+
+def _is_failed_action_event(rt: SessionRuntime, ev: VmEvent) -> str | None:
+    if ev.event_type != "ACTION_EXECUTED":
+        return None
+    action_id = str(ev.payload.get("action_id") or "")
+    tier_id = str(ev.payload.get("tier_id") or "").strip().lower()
+    if not tier_id:
+        return None
+    act = rt.engine.ruleset.actions.get(action_id)
+    if act is not None and act.resolution_id and act.resolution_id in rt.engine.ruleset.resolutions:
+        for tier in rt.engine.ruleset.resolutions[act.resolution_id].tiers:
+            if tier.tier_id.lower() == tier_id and tier.outcome_kind is not None:
+                return action_id if tier.outcome_kind == "failure" else None
+    if tier_id in {"failure", "fail", "miss", "crit_fail", "critical_failure"}:
+        return action_id
+    return None
+
+
 def post_process_turn(
     rt: SessionRuntime,
     turn: MudTurnResult,
@@ -559,14 +823,18 @@ def post_process_turn(
     """Wire freeform AI GM orchestrator, DialogueBroker outcomes, Quest triggers & Scene digests."""
     cmd_lower = turn.command_raw.strip().lower()
     room_id = turn.current_room_id
+    extra_notes: list[str] = []
 
     if cmd_lower.startswith(("talk ", "ask ", "speak ")) and turn.error is None:
-        _sync_npc_dialogue_turn(rt, turn.command_raw, room_id=room_id, seat_id=seat_id)
+        extra_notes.extend(
+            _sync_npc_dialogue_turn(rt, turn.command_raw, room_id=room_id, seat_id=seat_id)
+        )
 
     if turn.category == "narrative_fallback":
         turn = _route_freeform_through_orchestrator(rt, turn, seat_id=seat_id)
 
-    if room_id != rt.last_deed_room_id:
+    scene_changed = room_id != rt.last_deed_room_id
+    if scene_changed:
         prior_events = tuple(rt.engine.event_log[-10:])
         rt.deed_ledger.record_scene_digest_from_events(
             rt.engine.campaign.campaign_id,
@@ -577,7 +845,11 @@ def post_process_turn(
         rt.last_deed_room_id = room_id
         _advance_quests_for_trigger(rt, "room", room_id)
 
+    failed_action_ids: set[str] = set()
     for ev in new_events:
+        failed_aid = _is_failed_action_event(rt, ev)
+        if failed_aid is not None:
+            failed_action_ids.add(failed_aid)
         if ev.event_type == "CLOCK_ADVANCED":
             cid = str(ev.payload.get("clock_id", ""))
             if cid:
@@ -600,18 +872,127 @@ def post_process_turn(
                         if tpl_id != str(raw_iid):
                             _advance_quests_for_trigger(rt, "item", tpl_id)
 
+    if rt.engine.last_interacted_prop_id:
+        prop_id = rt.engine.last_interacted_prop_id
+        cur_rm = rt.engine.rooms.get(room_id)
+        prop_spec = (
+            next((p for p in cur_rm.props if p.prop_id == prop_id), None)
+            if cur_rm is not None
+            else None
+        )
+        src_ids = (prop_spec.reveals_clue_id,) if prop_spec and prop_spec.reveals_clue_id else ()
+        extra_notes.extend(
+            discover_clues_matching(
+                rt,
+                kind="room_prop",
+                target_ids=(prop_id, f"clue_prop_{room_id}_{prop_id}"),
+                source_ids=src_ids,
+            )
+        )
+
+    if rt.engine.last_talked_topic is not None:
+        t_npc_id, t_topic_id = rt.engine.last_talked_topic
+        npc_spec = rt.engine._npc_specs.get(t_npc_id)
+        tp_spec = (
+            next((tp for tp in npc_spec.topics if tp.topic_id == t_topic_id), None)
+            if npc_spec is not None
+            else None
+        )
+        tp_targets = (
+            f"{t_npc_id}:{t_topic_id}",
+            f"{t_npc_id}_{t_topic_id}",
+            f"clue_npc_{t_npc_id}_{t_topic_id}",
+            t_topic_id,
+        )
+        tp_sources = (tp_spec.reveals_clue_id,) if tp_spec and tp_spec.reveals_clue_id else ()
+        if tp_spec is not None and tp_spec.is_rumor:
+            extra_notes.extend(
+                discover_clues_matching(
+                    rt, kind="rumor", target_ids=tp_targets, source_ids=tp_sources
+                )
+            )
+            extra_notes.extend(
+                discover_clues_matching(
+                    rt, kind="npc_dialogue", target_ids=tp_targets, source_ids=tp_sources
+                )
+            )
+        else:
+            extra_notes.extend(
+                discover_clues_matching(
+                    rt, kind="npc_dialogue", target_ids=tp_targets, source_ids=tp_sources
+                )
+            )
+
     for npc_id in sorted(rt.engine.defeated_npcs):
         _advance_quests_for_trigger(rt, "kill", npc_id)
     for held_id in _held_item_ids(rt):
         _advance_quests_for_trigger(rt, "item", held_id)
         pc_inv = rt.engine.state.entity_inventories.get(rt.engine.active_entity_id)
-        if pc_inv is not None and held_id in pc_inv.items:
-            tpl_id = pc_inv.items[held_id].template_id
-            if tpl_id != held_id:
-                _advance_quests_for_trigger(rt, "item", tpl_id)
+        tpl_id = pc_inv.items[held_id].template_id if pc_inv and held_id in pc_inv.items else ""
+        if tpl_id and tpl_id != held_id:
+            _advance_quests_for_trigger(rt, "item", tpl_id)
+        item_spec = rt.engine._item_specs.get(tpl_id or held_id) or rt.engine._item_specs.get(
+            held_id
+        )
+        extra_notes.extend(
+            discover_clues_matching(
+                rt,
+                kind="item",
+                target_ids=(held_id, tpl_id) if tpl_id else (held_id,),
+                source_ids=(
+                    (item_spec.reveals_clue_id,) if item_spec and item_spec.reveals_clue_id else ()
+                ),
+            )
+        )
 
     for q_flag in sorted(rt.engine.story_flags):
         _advance_quests_for_trigger(rt, "rp_milestone", q_flag)
+
+    turn_inc = 0 if (turn.category == "meta" or turn.error is not None) else 1
+    extra_notes.extend(
+        advance_fronts_for_event(
+            rt,
+            failed_roll=bool(failed_action_ids),
+            scene_changed=scene_changed,
+            turn_increment=turn_inc,
+        )
+    )
+    extra_notes.extend(
+        advance_active_episode_for_turn(
+            rt,
+            room_id=room_id,
+            scene_changed=scene_changed,
+            turn_increment=turn_inc,
+        )
+    )
+
+    for qid, quest in list(rt.quests.items()):
+        if quest.status != "active":
+            continue
+        cur_stage = quest.stages.get(quest.current_stage_id)
+        if cur_stage is None or not cur_stage.fail_forward_stage_id:
+            continue
+        clock_hit = cur_stage.fail_forward_on_clock_id is not None and rt.engine.state.clocks.get(
+            cur_stage.fail_forward_on_clock_id, 0
+        ) >= max(1, cur_stage.fail_forward_clock_threshold)
+        action_hit = (
+            cur_stage.fail_forward_on_failed_action_id is not None
+            and cur_stage.fail_forward_on_failed_action_id in failed_action_ids
+        )
+        if clock_hit or action_hit:
+            updated_q, changed = evaluate_quest_trigger(
+                quest,
+                "clock",
+                cur_stage.fail_forward_on_clock_id
+                or cur_stage.fail_forward_on_failed_action_id
+                or "",
+                fail_forward=True,
+            )
+            if changed:
+                rt.quests[qid] = updated_q
+                dest_st = updated_q.stages.get(updated_q.current_stage_id)
+                if dest_st is not None:
+                    extra_notes.append(f"[QUEST SHIFT] {updated_q.title}: {dest_st.title}")
 
     sync_adventure_quest_stages(rt)
     if rt.engine.adventure_outcome == "victory" or (
@@ -643,7 +1024,32 @@ def post_process_turn(
             if tpk_dec.intervened:
                 rt.last_mercy_decision = tpk_dec.model_dump(mode="json")
 
+    if extra_notes:
+        return turn.model_copy(update={"output_lines": (*turn.output_lines, *extra_notes)})
     return turn
+
+
+def _discover_clues_for_dialogue_reply(
+    rt: SessionRuntime,
+    npc_id: str,
+    matched_entry_id: str | None,
+) -> list[str]:
+    if not matched_entry_id:
+        return []
+    prof = rt.dialogue_broker.get_profile(npc_id)
+    entry = next((e for e in prof.knowledge_entries if e.entry_id == matched_entry_id), None)
+    topic_label = entry.topic_label if entry is not None else ""
+    targets = (
+        f"{npc_id}:{topic_label}" if topic_label else "",
+        matched_entry_id,
+        f"clue_npc_{npc_id}_{topic_label}" if topic_label else "",
+        topic_label,
+    )
+    notes: list[str] = []
+    if entry is not None and entry.is_rumor:
+        notes.extend(discover_clues_matching(rt, kind="rumor", target_ids=targets))
+    notes.extend(discover_clues_matching(rt, kind="npc_dialogue", target_ids=targets))
+    return notes
 
 
 def _sync_npc_dialogue_turn(
@@ -652,7 +1058,7 @@ def _sync_npc_dialogue_turn(
     *,
     room_id: str,
     seat_id: str,
-) -> None:
+) -> list[str]:
     """Mirror typed `talk`/`ask`/`speak` commands into DialogueBroker & Co-GM Whisper queue."""
     in_room_npcs = [
         npc
@@ -660,7 +1066,7 @@ def _sync_npc_dialogue_turn(
         if rt.engine.entity_rooms.get(npc.entity_id) == room_id
     ]
     if not in_room_npcs:
-        return
+        return []
     lower = raw_cmd.strip().lower()
     target_npc_id = in_room_npcs[0].entity_id
     for npc in in_room_npcs:
@@ -676,6 +1082,7 @@ def _sync_npc_dialogue_turn(
         held_items=_held_item_ids(rt),
         deed_tags=_current_deed_tags(rt),
     )
+    notes: list[str] = []
     if dir_resp.dialogue_reply is not None:
         if dir_resp.mode == "suggest_whisper":
             _queue_whisper(
@@ -689,6 +1096,12 @@ def _sync_npc_dialogue_turn(
             )
         elif dir_resp.mode == "auto_execute":
             apply_dialogue_outcome(rt, dir_resp.dialogue_reply.outcome, npc_id=target_npc_id)
+            notes.extend(
+                _discover_clues_for_dialogue_reply(
+                    rt, target_npc_id, dir_resp.dialogue_reply.matched_entry_id
+                )
+            )
+    return notes
 
 
 def _route_freeform_through_orchestrator(
@@ -886,6 +1299,8 @@ def _sync_overlay_rooms_to_engine(rt: SessionRuntime) -> None:
 
 def sync_adventure_quest_stages(rt: SessionRuntime) -> None:
     """Keep SessionRuntime main QuestGraph synced with MudSessionEngine.completed_stages."""
+    if rt.engine.adventure.quest_graphs:
+        return
     main_qid = f"quest_{rt.engine.adventure.module_id}_main"
     quest = rt.quests.get(main_qid)
     if quest is None:
@@ -970,10 +1385,8 @@ def apply_dialogue_outcome(
     if not isinstance(outcome, DialogueOutcomeSpec):
         return
     mutated = False
-    for cid in outcome.reveal_clue_ids:
-        for rid, rev in rt.clue_matrix.revelations.items():
-            if any(s.source_id == cid for s in rev.clue_sources):
-                rt.clue_matrix = discover_clue_source(rt.clue_matrix, rid, cid)
+    if outcome.reveal_clue_ids:
+        discover_clues_matching(rt, source_ids=outcome.reveal_clue_ids)
     if outcome.advance_clock_id and outcome.advance_clock_delta:
         cur_val = rt.engine.state.clocks.get(outcome.advance_clock_id, 0)
         next_val = max(0, cur_val + outcome.advance_clock_delta)
@@ -1256,6 +1669,7 @@ def build_phase4_snapshot_sections(
         "pending_abandonments": [
             p.model_dump(mode="json") for p in rt.pending_abandonments.values()
         ],
+        "discovered_clues": player_safe_clue_summary(rt.clue_matrix),
     }
 
 
@@ -1469,7 +1883,10 @@ def dispatch_phase4_director_action(
             deed_tags=_current_deed_tags(rt),
         )
         apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id, actor_entity_id=actor_eid)
+        clue_notes = _discover_clues_for_dialogue_reply(rt, npc_id, reply.matched_entry_id)
         out = reply.model_dump(mode="json")
+        if clue_notes:
+            out["clue_notes"] = clue_notes
         for txt_key in ("reply_text", "response_text", "text"):
             if isinstance(out.get(txt_key), str):
                 out[txt_key] = rt.safety_pipeline.filter_narrative_output(
@@ -1499,7 +1916,10 @@ def dispatch_phase4_director_action(
             deed_tags=_current_deed_tags(rt),
         )
         apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id, actor_entity_id=actor_eid)
+        clue_notes = _discover_clues_for_dialogue_reply(rt, npc_id, reply.matched_entry_id)
         out = reply.model_dump(mode="json")
+        if clue_notes:
+            out["clue_notes"] = clue_notes
         for txt_key in ("reply_text", "response_text", "text"):
             if isinstance(out.get(txt_key), str):
                 out[txt_key] = rt.safety_pipeline.filter_narrative_output(
@@ -1537,7 +1957,10 @@ def dispatch_phase4_director_action(
         )
         rt.engine._append_events(evts, new_state)
         apply_dialogue_outcome(rt, reply.outcome, npc_id=npc_id, actor_entity_id=actor_eid)
+        clue_notes = _discover_clues_for_dialogue_reply(rt, npc_id, reply.matched_entry_id)
         out = {**reply.model_dump(mode="json"), "emitted_events": len(evts)}
+        if clue_notes:
+            out["clue_notes"] = clue_notes
         for txt_key in ("reply_text", "response_text", "text"):
             if isinstance(out.get(txt_key), str):
                 out[txt_key] = rt.safety_pipeline.filter_narrative_output(
@@ -2139,6 +2562,16 @@ def dispatch_phase4_director_action(
         rev_id = str(params.get("revelation_id") or "rev_main")
         src_id = str(params["source_id"])
         rt.clue_matrix = discover_clue_source(rt.clue_matrix, rev_id, src_id)
+        rt.engine.discovered_clues.add(src_id)
+        rev = rt.clue_matrix.revelations.get(rev_id)
+        if rev is not None:
+            for src in rev.clue_sources:
+                if src.source_id == src_id and src.grants_flag:
+                    rt.engine.story_flags.add(src.grants_flag)
+                    _advance_quests_for_trigger(rt, "rp_milestone", src.grants_flag)
+            if rev.revealed and rev.grants_flag:
+                rt.engine.story_flags.add(rev.grants_flag)
+                _advance_quests_for_trigger(rt, "rp_milestone", rev.grants_flag)
         return rt.clue_matrix.model_dump(mode="json")
 
     if action == "episode_upsert":

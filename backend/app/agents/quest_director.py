@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -77,6 +77,7 @@ class QuestObjectiveSpec(BaseModel):
     completed: bool = False
     optional: bool = False
     target_poi_node_id: str | None = None
+    branch_next_stage_id: str | None = None
 
 
 class QuestStageSpec(BaseModel):
@@ -91,6 +92,9 @@ class QuestStageSpec(BaseModel):
     objectives: tuple[QuestObjectiveSpec, ...] = ()
     next_stage_id: str | None = None
     fail_forward_stage_id: str | None = None
+    fail_forward_on_clock_id: str | None = None
+    fail_forward_clock_threshold: int = Field(default=0, ge=0)
+    fail_forward_on_failed_action_id: str | None = None
     is_terminal_success: bool = False
     is_terminal_failure: bool = False
 
@@ -125,6 +129,8 @@ class ClueSourceSpec(BaseModel):
     kind: ClueSourceKind
     label: str = Field(min_length=1)
     location_id: str | None = None
+    target_id: str | None = None
+    grants_flag: str | None = None
     discovered: bool = False
 
 
@@ -137,6 +143,7 @@ class MysteryRevelationSpec(BaseModel):
     title: str = Field(min_length=1)
     secret_summary: str = ""
     clue_sources: tuple[ClueSourceSpec, ...] = ()
+    grants_flag: str | None = None
     revealed: bool = False
 
 
@@ -174,6 +181,15 @@ class FrontThreatSpec(BaseModel):
     segments: int = Field(default=6, ge=1)
     current_value: int = Field(default=0, ge=0)
     resolved: bool = False
+    advance_interval_seconds: int = Field(default=0, ge=0)
+    accumulated_seconds: int = Field(default=0, ge=0)
+    advance_on_failed_roll: bool = False
+    advance_on_scene_change: bool = False
+    advance_every_n_turns: int = Field(default=0, ge=0)
+    turns_since_advance: int = Field(default=0, ge=0)
+    advance_on_flags: tuple[str, ...] = ()
+    triggered_flags: tuple[str, ...] = ()
+    doom_grants_flag: str | None = None
 
 
 class SceneBeatCard(BaseModel):
@@ -252,13 +268,29 @@ def evaluate_quest_trigger(
 
     if fail_forward and stage.fail_forward_stage_id:
         next_id = stage.fail_forward_stage_id
-        completed_stages = (*quest.completed_stage_ids, stage.stage_id)
+        completed_stages = (
+            (*quest.completed_stage_ids, stage.stage_id)
+            if stage.stage_id not in quest.completed_stage_ids
+            else quest.completed_stage_ids
+        )
+        dest_stage = quest.stages.get(next_id)
+        next_status: QuestStatus = quest.status
+        if dest_stage is not None:
+            if dest_stage.is_terminal_failure:
+                next_status = "failed"
+            elif dest_stage.is_terminal_success:
+                next_status = "completed"
         updated = quest.model_copy(
-            update={"current_stage_id": next_id, "completed_stage_ids": completed_stages}
+            update={
+                "current_stage_id": next_id,
+                "completed_stage_ids": completed_stages,
+                "status": next_status,
+            }
         )
         return updated, True
 
     matched = False
+    branch_target: str | None = None
     new_objs: list[QuestObjectiveSpec] = []
     for obj in stage.objectives:
         if (
@@ -268,6 +300,8 @@ def evaluate_quest_trigger(
         ):
             new_objs.append(obj.model_copy(update={"completed": True}))
             matched = True
+            if branch_target is None and obj.branch_next_stage_id:
+                branch_target = obj.branch_next_stage_id
         else:
             new_objs.append(obj)
 
@@ -277,6 +311,31 @@ def evaluate_quest_trigger(
     next_stage = stage.model_copy(update={"objectives": tuple(new_objs)})
     stages_map = dict(quest.stages)
     stages_map[stage.stage_id] = next_stage
+
+    if branch_target and branch_target in stages_map:
+        completed_stages = (
+            (*quest.completed_stage_ids, stage.stage_id)
+            if stage.stage_id not in quest.completed_stage_ids
+            else quest.completed_stage_ids
+        )
+        dest_stage = stages_map[branch_target]
+        dest_has_req = any(not o.completed and not o.optional for o in dest_stage.objectives)
+        branch_status: QuestStatus = quest.status
+        if dest_stage.is_terminal_failure and not dest_has_req:
+            branch_status = "failed"
+        elif dest_stage.is_terminal_success and not dest_has_req:
+            branch_status = "completed"
+        return (
+            quest.model_copy(
+                update={
+                    "stages": stages_map,
+                    "completed_stage_ids": completed_stages,
+                    "current_stage_id": branch_target,
+                    "status": branch_status,
+                }
+            ),
+            True,
+        )
 
     req_done = all(obj.completed or obj.optional for obj in next_stage.objectives)
     if not req_done:
@@ -454,6 +513,43 @@ def discover_clue_source(
     return matrix.model_copy(update={"revelations": revs})
 
 
+def player_safe_clue_summary(matrix: MysteryClueMatrix) -> dict[str, object]:
+    """Return spoiler-safe discovered clues & revealed revelations only."""
+    discovered_clues: list[dict[str, object]] = []
+    revealed_revelations: list[dict[str, object]] = []
+    for rev_id in sorted(matrix.revelations):
+        rev = matrix.revelations[rev_id]
+        found_in_rev = 0
+        for src in rev.clue_sources:
+            if src.discovered:
+                found_in_rev += 1
+                discovered_clues.append(
+                    {
+                        "source_id": src.source_id,
+                        "kind": src.kind,
+                        "label": src.label,
+                        "location_id": src.location_id,
+                        "revelation_id": rev.revelation_id,
+                    }
+                )
+        if rev.revealed:
+            revealed_revelations.append(
+                {
+                    "revelation_id": rev.revelation_id,
+                    "title": rev.title,
+                    "secret_summary": rev.secret_summary,
+                    "discovered_count": found_in_rev,
+                    "total_sources": len(rev.clue_sources),
+                }
+            )
+    return {
+        "matrix_id": matrix.matrix_id,
+        "title": matrix.title,
+        "discovered_clues": discovered_clues,
+        "revealed_revelations": revealed_revelations,
+    }
+
+
 def lint_three_clue_matrix(matrix: MysteryClueMatrix) -> tuple[ClueMatrixLintIssue, ...]:
     """Verify every mystery revelation has >=3 clue sources (Zero-AI deadlock prevention)."""
     issues: list[ClueMatrixLintIssue] = []
@@ -471,6 +567,102 @@ def lint_three_clue_matrix(matrix: MysteryClueMatrix) -> tuple[ClueMatrixLintIss
                 )
             )
     return tuple(issues)
+
+
+def lint_quest_graphs(
+    quests: Mapping[str, QuestGraph],
+    *,
+    known_node_ids: Sequence[str] | None = None,
+) -> tuple[ClueMatrixLintIssue, ...]:
+    """Validate stage references, branch edges, and optional POI links on QuestGraphs."""
+    known_set = set(known_node_ids) if known_node_ids is not None else None
+    issues: list[ClueMatrixLintIssue] = []
+    for qid in sorted(quests):
+        quest = quests[qid]
+        if quest.current_stage_id not in quest.stages:
+            issues.append(
+                ClueMatrixLintIssue(
+                    severity="error",
+                    code="QUEST-BROKEN-EDGE",
+                    revelation_id=qid,
+                    message=(
+                        f"Quest '{quest.title}' current_stage_id '{quest.current_stage_id}' "
+                        "is missing from stages."
+                    ),
+                )
+            )
+        for sid in sorted(quest.stages):
+            stage = quest.stages[sid]
+            for label, target in (
+                ("next_stage_id", stage.next_stage_id),
+                ("fail_forward_stage_id", stage.fail_forward_stage_id),
+            ):
+                if target is not None and target not in quest.stages:
+                    issues.append(
+                        ClueMatrixLintIssue(
+                            severity="error",
+                            code="QUEST-BROKEN-EDGE",
+                            revelation_id=qid,
+                            message=(
+                                f"Quest '{quest.title}' stage '{sid}' {label} '{target}' "
+                                "does not exist."
+                            ),
+                        )
+                    )
+            for obj in stage.objectives:
+                if (
+                    obj.branch_next_stage_id is not None
+                    and obj.branch_next_stage_id not in quest.stages
+                ):
+                    issues.append(
+                        ClueMatrixLintIssue(
+                            severity="error",
+                            code="QUEST-BROKEN-EDGE",
+                            revelation_id=qid,
+                            message=(
+                                f"Quest '{quest.title}' stage '{sid}' objective "
+                                f"'{obj.objective_id}' branch_next_stage_id "
+                                f"'{obj.branch_next_stage_id}' does not exist."
+                            ),
+                        )
+                    )
+                if (
+                    known_set is not None
+                    and obj.target_poi_node_id is not None
+                    and obj.target_poi_node_id not in known_set
+                ):
+                    issues.append(
+                        ClueMatrixLintIssue(
+                            severity="warning",
+                            code="QUEST-UNKNOWN-POI",
+                            revelation_id=qid,
+                            message=(
+                                f"Quest '{quest.title}' objective '{obj.objective_id}' "
+                                f"references unknown POI '{obj.target_poi_node_id}'."
+                            ),
+                        )
+                    )
+    return tuple(issues)
+
+
+def advance_episode_for_scene(episode: EpisodeBlueprint, room_id: str) -> EpisodeBlueprint:
+    """Record a visited SceneBeatCard and advance episode beat along the scene playlist."""
+    matched_card = next((c for c in episode.scene_cards if c.room_id == room_id), None)
+    if matched_card is None:
+        return episode
+    completed = (
+        episode.completed_scenes
+        if matched_card.scene_id in episode.completed_scenes
+        else (*episode.completed_scenes, matched_card.scene_id)
+    )
+    next_beat = episode.current_beat
+    if matched_card.scene_id in episode.scene_playlist and len(episode.scene_playlist) > 1:
+        idx = episode.scene_playlist.index(matched_card.scene_id)
+        cur_idx = _BEAT_ORDER.index(episode.current_beat)
+        target_idx = min(4, int((idx / max(1, len(episode.scene_playlist) - 1)) * 4))
+        if target_idx > cur_idx:
+            next_beat = _BEAT_ORDER[target_idx]
+    return episode.model_copy(update={"completed_scenes": completed, "current_beat": next_beat})
 
 
 def advance_episode_beat(

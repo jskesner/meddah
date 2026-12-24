@@ -527,6 +527,24 @@ export interface SessionSnapshot {
     tracked_quest_id?: string | null;
     pending_quest_proposals?: Array<Record<string, unknown>>;
     pending_abandonments?: Array<Record<string, unknown>>;
+    discovered_clues?: {
+      matrix_id: string;
+      title: string;
+      discovered_clues: Array<{
+        source_id: string;
+        kind: string;
+        label: string;
+        location_id?: string | null;
+        revelation_id: string;
+      }>;
+      revealed_revelations: Array<{
+        revelation_id: string;
+        title: string;
+        secret_summary?: string;
+        discovered_count: number;
+        total_sources: number;
+      }>;
+    };
   };
   director?: {
     ai_status: {
