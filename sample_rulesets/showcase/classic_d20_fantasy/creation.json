@@ -1,9 +1,9 @@
 {
   "starting_pools": {
-    "hp": 12,
+    "hp": 10,
     "hit_dice": 1,
-    "spell_slots_1": 2,
-    "second_wind_uses": 1
+    "reaction_token": 1,
+    "xp": 0
   },
   "steps": [
     {
@@ -42,240 +42,517 @@
           "option_id": "barbarian",
           "label": "Barbarian",
           "requires": "true",
-          "property_bonuses": {
-            "str_score": 2,
-            "con_score": 1
-          },
-          "property_sets": {
-            "str_score": 15,
-            "con_score": 14,
-            "dex_score": 13
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 0,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0,
+            "rage_uses": 2
           },
           "granted_tags": [
             "class:barbarian",
             "martial",
-            "rage"
+            "save_prof:str",
+            "save_prof:con",
+            "skill_prof:athletics",
+            "skill_prof:survival"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "melee_strike",
+            "shove_prone",
+            "barbarian_rage"
+          ],
+          "starting_prepared_actions": []
         },
         {
           "option_id": "bard",
           "label": "Bard",
           "requires": "true",
-          "property_bonuses": {
-            "cha_score": 2,
-            "dex_score": 1
-          },
-          "property_sets": {
-            "cha_score": 15,
-            "dex_score": 14,
-            "con_score": 12
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 2,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0,
+            "bardic_inspiration": 2
           },
           "granted_tags": [
             "class:bard",
             "spellcaster",
-            "bardic"
+            "save_prof:dex",
+            "save_prof:cha",
+            "skill_prof:persuasion",
+            "skill_prof:performance"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "melee_strike",
+            "bardic_inspire",
+            "cure_wounds",
+            "faerie_fire",
+            "sleep_spell"
+          ],
+          "starting_prepared_actions": [
+            "cure_wounds",
+            "faerie_fire",
+            "sleep_spell"
+          ]
         },
         {
           "option_id": "cleric",
           "label": "Cleric",
           "requires": "true",
-          "property_bonuses": {
-            "wis_score": 2,
-            "con_score": 1
-          },
-          "property_sets": {
-            "wis_score": 15,
-            "con_score": 14,
-            "str_score": 12
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 2,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0
           },
           "granted_tags": [
             "class:cleric",
             "spellcaster",
-            "divine_domain"
+            "prepares_capabilities",
+            "save_prof:wis",
+            "save_prof:cha",
+            "skill_prof:medicine",
+            "skill_prof:religion"
           ],
           "granted_actions": [
-            "cure_wounds"
+            "melee_strike",
+            "sacred_flame",
+            "cure_wounds",
+            "guiding_bolt",
+            "bless",
+            "detect_magic"
+          ],
+          "starting_prepared_actions": [
+            "cure_wounds",
+            "guiding_bolt",
+            "bless"
           ]
         },
         {
           "option_id": "druid",
           "label": "Druid",
           "requires": "true",
-          "property_bonuses": {
-            "wis_score": 2,
-            "con_score": 1
-          },
-          "property_sets": {
-            "wis_score": 15,
-            "con_score": 14,
-            "dex_score": 12
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 2,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0,
+            "wild_shape_uses": 2
           },
           "granted_tags": [
             "class:druid",
             "spellcaster",
-            "druidic"
+            "prepares_capabilities",
+            "save_prof:int",
+            "save_prof:wis",
+            "skill_prof:nature",
+            "skill_prof:animal_handling"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "melee_strike",
+            "produce_flame",
+            "cure_wounds",
+            "entangle",
+            "faerie_fire",
+            "detect_magic"
+          ],
+          "starting_prepared_actions": [
+            "cure_wounds",
+            "entangle",
+            "faerie_fire"
+          ]
         },
         {
           "option_id": "fighter",
           "label": "Fighter",
           "requires": "true",
-          "property_bonuses": {
-            "str_score": 2,
-            "con_score": 1
-          },
+          "property_bonuses": {},
           "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 0,
+            "spell_slots_2": 0,
+            "second_wind_uses": 1
+          },
           "granted_tags": [
             "class:fighter",
             "martial",
-            "fighting_style"
+            "save_prof:str",
+            "save_prof:con",
+            "skill_prof:athletics",
+            "skill_prof:perception"
           ],
           "granted_actions": [
+            "melee_strike",
+            "ranged_attack",
+            "shove_prone",
             "second_wind"
-          ]
+          ],
+          "starting_prepared_actions": []
         },
         {
           "option_id": "monk",
           "label": "Monk",
           "requires": "true",
-          "property_bonuses": {
-            "dex_score": 2,
-            "wis_score": 1
-          },
-          "property_sets": {
-            "dex_score": 15,
-            "wis_score": 14,
-            "con_score": 12
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 0,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0
           },
           "granted_tags": [
             "class:monk",
             "martial",
-            "unarmored_defense"
+            "save_prof:str",
+            "save_prof:dex",
+            "skill_prof:acrobatics",
+            "skill_prof:stealth"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "melee_strike",
+            "stealth_check"
+          ],
+          "starting_prepared_actions": []
         },
         {
           "option_id": "paladin",
           "label": "Paladin",
           "requires": "true",
-          "property_bonuses": {
-            "str_score": 2,
-            "cha_score": 1
-          },
-          "property_sets": {
-            "str_score": 15,
-            "cha_score": 14,
-            "con_score": 13
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 0,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0,
+            "lay_on_hands_pool": 5
           },
           "granted_tags": [
             "class:paladin",
             "martial",
-            "divine_smite"
+            "prepares_capabilities",
+            "save_prof:wis",
+            "save_prof:cha",
+            "skill_prof:athletics",
+            "skill_prof:religion"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "melee_strike",
+            "shove_prone",
+            "lay_on_hands",
+            "bless"
+          ],
+          "starting_prepared_actions": [
+            "bless"
+          ]
         },
         {
           "option_id": "ranger",
           "label": "Ranger",
           "requires": "true",
-          "property_bonuses": {
-            "dex_score": 2,
-            "wis_score": 1
-          },
-          "property_sets": {
-            "dex_score": 15,
-            "wis_score": 14,
-            "con_score": 12
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 0,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0
           },
           "granted_tags": [
             "class:ranger",
             "martial",
-            "favored_enemy"
+            "save_prof:str",
+            "save_prof:dex",
+            "skill_prof:survival",
+            "skill_prof:stealth"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "melee_strike",
+            "ranged_attack",
+            "stealth_check"
+          ],
+          "starting_prepared_actions": []
         },
         {
           "option_id": "rogue",
           "label": "Rogue",
           "requires": "true",
-          "property_bonuses": {
-            "dex_score": 2,
-            "int_score": 1
-          },
-          "property_sets": {
-            "dex_score": 15,
-            "int_score": 14,
-            "con_score": 12
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 0,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0
           },
           "granted_tags": [
             "class:rogue",
             "sneak_attack",
-            "expertise"
+            "expertise:stealth",
+            "save_prof:dex",
+            "save_prof:int",
+            "skill_prof:stealth",
+            "skill_prof:sleight_of_hand"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "melee_strike",
+            "ranged_attack",
+            "sneak_attack",
+            "stealth_check"
+          ],
+          "starting_prepared_actions": []
         },
         {
           "option_id": "sorcerer",
           "label": "Sorcerer",
           "requires": "true",
-          "property_bonuses": {
-            "cha_score": 2,
-            "con_score": 1
-          },
-          "property_sets": {
-            "cha_score": 15,
-            "con_score": 14,
-            "dex_score": 12
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 2,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0
           },
           "granted_tags": [
             "class:sorcerer",
             "spellcaster",
-            "font_of_magic"
+            "save_prof:con",
+            "save_prof:cha",
+            "skill_prof:arcana",
+            "skill_prof:persuasion"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "fire_bolt",
+            "magic_missile",
+            "ward_shield",
+            "sleep_spell"
+          ],
+          "starting_prepared_actions": [
+            "magic_missile",
+            "ward_shield"
+          ]
         },
         {
           "option_id": "warlock",
           "label": "Warlock",
           "requires": "true",
-          "property_bonuses": {
-            "cha_score": 2,
-            "con_score": 1
-          },
-          "property_sets": {
-            "cha_score": 15,
-            "con_score": 14,
-            "dex_score": 12
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 1,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0
           },
           "granted_tags": [
             "class:warlock",
             "spellcaster",
-            "pact_magic"
+            "pact_magic",
+            "save_prof:wis",
+            "save_prof:cha",
+            "skill_prof:arcana",
+            "skill_prof:deception"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "eldritch_blast",
+            "melee_strike",
+            "faerie_fire",
+            "detect_magic"
+          ],
+          "starting_prepared_actions": [
+            "faerie_fire"
+          ]
         },
         {
           "option_id": "wizard",
           "label": "Wizard",
           "requires": "true",
-          "property_bonuses": {
-            "int_score": 2
-          },
-          "property_sets": {
-            "int_score": 15,
-            "con_score": 14,
-            "dex_score": 13
+          "property_bonuses": {},
+          "property_sets": {},
+          "pool_sets": {
+            "spell_slots_1": 2,
+            "spell_slots_2": 0,
+            "second_wind_uses": 0,
+            "arcane_recovery_uses": 1
           },
           "granted_tags": [
             "class:wizard",
             "spellcaster",
-            "arcane_recovery"
+            "prepares_capabilities",
+            "save_prof:int",
+            "save_prof:wis",
+            "skill_prof:arcana",
+            "skill_prof:investigation"
           ],
-          "granted_actions": []
+          "granted_actions": [
+            "fire_bolt",
+            "arcane_recovery",
+            "magic_missile",
+            "ward_shield",
+            "detect_magic",
+            "sleep_spell"
+          ],
+          "starting_prepared_actions": [
+            "magic_missile",
+            "ward_shield",
+            "detect_magic"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "package_pick",
+      "step_id": "background_selection",
+      "label": "SRD 5.1 Background",
+      "options": [
+        {
+          "option_id": "soldier",
+          "label": "Soldier",
+          "requires": "true",
+          "granted_tags": [
+            "background:soldier",
+            "skill_prof:athletics",
+            "skill_prof:intimidation"
+          ]
+        },
+        {
+          "option_id": "acolyte",
+          "label": "Acolyte",
+          "requires": "true",
+          "granted_tags": [
+            "background:acolyte",
+            "skill_prof:insight",
+            "skill_prof:religion"
+          ]
+        },
+        {
+          "option_id": "criminal",
+          "label": "Criminal",
+          "requires": "true",
+          "granted_tags": [
+            "background:criminal",
+            "skill_prof:deception",
+            "skill_prof:stealth"
+          ]
+        },
+        {
+          "option_id": "sage",
+          "label": "Sage",
+          "requires": "true",
+          "granted_tags": [
+            "background:sage",
+            "skill_prof:arcana",
+            "skill_prof:history"
+          ]
+        },
+        {
+          "option_id": "folk_hero",
+          "label": "Folk Hero",
+          "requires": "true",
+          "granted_tags": [
+            "background:folk_hero",
+            "skill_prof:animal_handling",
+            "skill_prof:survival"
+          ]
+        },
+        {
+          "option_id": "noble",
+          "label": "Noble",
+          "requires": "true",
+          "granted_tags": [
+            "background:noble",
+            "skill_prof:history",
+            "skill_prof:persuasion"
+          ]
+        }
+      ]
+    },
+    {
+      "kind": "package_pick",
+      "step_id": "ancestry_selection",
+      "label": "SRD 5.1 Ancestry / Species",
+      "options": [
+        {
+          "option_id": "human",
+          "label": "Human",
+          "requires": "true",
+          "property_bonuses": {
+            "str_score": 1,
+            "dex_score": 1,
+            "con_score": 1,
+            "int_score": 1,
+            "wis_score": 1,
+            "cha_score": 1
+          },
+          "granted_tags": [
+            "ancestry:human"
+          ]
+        },
+        {
+          "option_id": "elf",
+          "label": "Elf",
+          "requires": "true",
+          "property_bonuses": {
+            "dex_score": 2,
+            "wis_score": 1
+          },
+          "granted_tags": [
+            "ancestry:elf",
+            "darkvision",
+            "skill_prof:perception"
+          ]
+        },
+        {
+          "option_id": "dwarf",
+          "label": "Dwarf",
+          "requires": "true",
+          "property_bonuses": {
+            "con_score": 2,
+            "str_score": 1
+          },
+          "granted_tags": [
+            "ancestry:dwarf",
+            "darkvision"
+          ]
+        },
+        {
+          "option_id": "halfling",
+          "label": "Halfling",
+          "requires": "true",
+          "property_bonuses": {
+            "dex_score": 2,
+            "cha_score": 1
+          },
+          "granted_tags": [
+            "ancestry:halfling",
+            "lucky"
+          ]
+        },
+        {
+          "option_id": "dragonborn",
+          "label": "Dragonborn",
+          "requires": "true",
+          "property_bonuses": {
+            "str_score": 2,
+            "cha_score": 1
+          },
+          "granted_tags": [
+            "ancestry:dragonborn"
+          ]
+        },
+        {
+          "option_id": "tiefling",
+          "label": "Tiefling",
+          "requires": "true",
+          "property_bonuses": {
+            "cha_score": 2,
+            "int_score": 1
+          },
+          "granted_tags": [
+            "ancestry:tiefling",
+            "darkvision"
+          ]
         }
       ]
     }

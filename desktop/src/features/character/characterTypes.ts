@@ -100,6 +100,8 @@ export interface CapabilityEntry {
   usesMax?: number;
   active?: boolean;
   sustained?: boolean;
+  preparable?: boolean;
+  prepared?: boolean;
   reactionPolicy?: ReactionPolicy;
   formulaNote: string;
   defenseDelta?: number;

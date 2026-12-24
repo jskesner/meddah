@@ -205,6 +205,7 @@ class EntityState(BaseModel):
     aura_modifiers: dict[str, int | float] = Field(default_factory=dict)
     granted_actions: tuple[str, ...] = ()
     item_granted_actions: tuple[str, ...] = ()
+    prepared_actions: tuple[str, ...] = ()
     equipped_slots: dict[str, dict[str, ScalarValue]] = Field(default_factory=dict)
     available_forms: tuple[str, ...] = ()
     active_form: ActiveFormState | None = None
@@ -234,6 +235,7 @@ class ComputedEntityView(BaseModel):
     disguise_quality: int | float | None = None
     stealth_score: int | float | None = None
     granted_actions: tuple[str, ...] = ()
+    prepared_actions: tuple[str, ...] = ()
     equipped_slots: dict[str, dict[str, ScalarValue]] = Field(default_factory=dict)
 
     def to_eval_context(self) -> dict[str, object]:
@@ -253,6 +255,7 @@ class ComputedEntityView(BaseModel):
             "disguise_quality": self.disguise_quality,
             "stealth_score": self.stealth_score,
             "granted_actions": list(self.granted_actions),
+            "prepared_actions": list(self.prepared_actions),
             "equipped": dict(self.equipped_slots),
         }
         for prop_key, prop_val in self.properties.items():
@@ -275,6 +278,7 @@ VmEventType = Literal[
     "DECK_UPDATED",
     "RNG_ADVANCED",
     "CHARACTER_ADVANCED",
+    "CAPABILITIES_PREPARED",
     "FORM_CHANGED",
     "AWARENESS_CHANGED",
     "DISGUISE_CHANGED",
@@ -555,6 +559,7 @@ def compute_entity_view(ruleset: RulesetSchema, entity: EntityState) -> Computed
         disguise_quality=disguise_quality,
         stealth_score=stealth_score,
         granted_actions=eff_actions,
+        prepared_actions=entity.prepared_actions,
         equipped_slots=dict(entity.equipped_slots),
     )
 
@@ -927,6 +932,17 @@ def apply_event(ruleset: RulesetSchema, state: SceneState, event: VmEvent) -> Sc
                 "granted_actions": tuple(sorted(actions_set)),
             }
         )
+        return state.model_copy(update={"entities": updated_entities, "event_seq": next_seq})
+
+    if event.event_type == "CAPABILITIES_PREPARED":
+        entity_id = str(payload["entity_id"])
+        entity = state.entities[entity_id]
+        raw_prep = payload.get("prepared_actions", ())
+        cleaned: tuple[str, ...] = ()
+        if isinstance(raw_prep, Sequence) and not isinstance(raw_prep, str):
+            cleaned = tuple(sorted({str(x) for x in cast(Sequence[object], raw_prep) if x}))
+        updated_entities = dict(state.entities)
+        updated_entities[entity_id] = entity.model_copy(update={"prepared_actions": cleaned})
         return state.model_copy(update={"entities": updated_entities, "event_seq": next_seq})
 
     if event.event_type == "MODULE_OVERRIDE":
@@ -2339,6 +2355,17 @@ def execute_action(
             f"Action '{action_id}' is gated/blocked by active conditions on '{actor_id}'."
         )
 
+    actor_entity = state.entities[actor_id]
+    if (
+        action.preparable
+        and ("prepares_capabilities" in actor_entity.tags or bool(actor_entity.prepared_actions))
+        and action_id not in actor_entity.prepared_actions
+        and action_id not in actor_entity.item_granted_actions
+    ):
+        raise PermissionError(
+            f"Capability '{action_id}' is not currently prepared on '{actor_id}'."
+        )
+
     target_view = (
         compute_entity_view(ruleset, state.entities[target_id]) if target_id is not None else None
     )
@@ -2751,3 +2778,52 @@ def apply_sheet_override(
         },
     )
     return apply_event(ruleset, state, evt), evt
+
+
+def prepare_capabilities(
+    ruleset: RulesetSchema,
+    state: SceneState,
+    entity_id: str,
+    action_ids: Sequence[str],
+    *,
+    actor_seat_id: str = "player",
+) -> ActionResolutionResult:
+    """Update an entity's prepared preparable capabilities with limit validation."""
+    if entity_id not in state.entities:
+        raise KeyError(f"Unknown entity '{entity_id}'")
+    unique_ids = tuple(sorted({str(aid).strip() for aid in action_ids if str(aid).strip()}))
+    for aid in unique_ids:
+        action = ruleset.actions.get(aid)
+        if action is None:
+            raise KeyError(f"Unknown ruleset action '{aid}'")
+        if not action.preparable:
+            raise ValueError(f"Action '{aid}' is not marked preparable in this ruleset.")
+    limit_expr = ruleset.flow_config.preparation_limit_formula
+    if limit_expr is not None:
+        view = compute_entity_view(ruleset, state.entities[entity_id])
+        max_prep = max(
+            1,
+            _as_int_value(
+                evaluate_formula(limit_expr, {"@self": view.to_eval_context()}),
+                "preparation_limit_formula",
+            ),
+        )
+        if len(unique_ids) > max_prep:
+            raise ValueError(
+                f"Cannot prepare {len(unique_ids)} capabilities (limit is {max_prep})."
+            )
+    evt = VmEvent(
+        event_id=_next_event_id(state, 0),
+        event_type="CAPABILITIES_PREPARED",
+        actor_id=actor_seat_id,
+        payload={
+            "entity_id": entity_id,
+            "prepared_actions": list(unique_ids),
+        },
+    )
+    next_state = apply_event(ruleset, state, evt)
+    return ActionResolutionResult(
+        status="executed",
+        state=next_state,
+        events=(evt,),
+    )

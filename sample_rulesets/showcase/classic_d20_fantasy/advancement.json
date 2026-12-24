@@ -35,8 +35,7 @@
           "level": 1
         },
         "pool_max_bonuses": {
-          "hp": 6,
-          "spell_slots_1": 1
+          "hp": 6
         },
         "granted_actions": [],
         "granted_tags": [
@@ -47,8 +46,7 @@
         "tier": 4,
         "xp_required": 2700,
         "property_bonuses": {
-          "level": 1,
-          "str_score": 2
+          "level": 1
         },
         "pool_max_bonuses": {
           "hp": 6
@@ -81,7 +79,9 @@
         "property_bonuses": {
           "str_score": 1
         },
-        "granted_actions": [],
+        "granted_actions": [
+          "action_surge"
+        ],
         "granted_tags": [
           "subclass:battle_master",
           "maneuver_dice"
@@ -92,7 +92,9 @@
         "label": "Berserker",
         "requires": "has_tag(@self, 'class:barbarian')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "barbarian_rage"
+        ],
         "granted_tags": [
           "subclass:berserker"
         ]
@@ -102,7 +104,9 @@
         "label": "Lore",
         "requires": "has_tag(@self, 'class:bard')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "detect_magic"
+        ],
         "granted_tags": [
           "subclass:lore"
         ]
@@ -112,7 +116,10 @@
         "label": "Life",
         "requires": "has_tag(@self, 'class:cleric')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "lesser_restoration",
+          "channel_divinity_preserve"
+        ],
         "granted_tags": [
           "subclass:life"
         ]
@@ -122,7 +129,9 @@
         "label": "Land",
         "requires": "has_tag(@self, 'class:druid')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "moonbeam"
+        ],
         "granted_tags": [
           "subclass:land"
         ]
@@ -132,7 +141,9 @@
         "label": "Champion",
         "requires": "has_tag(@self, 'class:fighter')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "action_surge"
+        ],
         "granted_tags": [
           "subclass:champion"
         ]
@@ -142,7 +153,9 @@
         "label": "Open Hand",
         "requires": "has_tag(@self, 'class:monk')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "flurry_of_blows"
+        ],
         "granted_tags": [
           "subclass:open-hand"
         ]
@@ -152,7 +165,9 @@
         "label": "Devotion",
         "requires": "has_tag(@self, 'class:paladin')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "channel_divinity_preserve"
+        ],
         "granted_tags": [
           "subclass:devotion"
         ]
@@ -162,7 +177,9 @@
         "label": "Hunter",
         "requires": "has_tag(@self, 'class:ranger')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "ranged_attack"
+        ],
         "granted_tags": [
           "subclass:hunter"
         ]
@@ -172,7 +189,9 @@
         "label": "Thief",
         "requires": "has_tag(@self, 'class:rogue')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "sleight_of_hand_check"
+        ],
         "granted_tags": [
           "subclass:thief"
         ]
@@ -182,7 +201,9 @@
         "label": "Draconic",
         "requires": "has_tag(@self, 'class:sorcerer')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "scorching_ray"
+        ],
         "granted_tags": [
           "subclass:draconic"
         ]
@@ -192,7 +213,9 @@
         "label": "Fiend",
         "requires": "has_tag(@self, 'class:warlock')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "scorching_ray"
+        ],
         "granted_tags": [
           "subclass:fiend"
         ]
@@ -202,7 +225,9 @@
         "label": "Evocation",
         "requires": "has_tag(@self, 'class:wizard')",
         "property_bonuses": {},
-        "granted_actions": [],
+        "granted_actions": [
+          "scorching_ray"
+        ],
         "granted_tags": [
           "subclass:evocation"
         ]

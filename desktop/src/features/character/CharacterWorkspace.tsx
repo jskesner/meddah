@@ -179,11 +179,14 @@ export function CharacterWorkspace({
                 : "action_feat";
         const activeSet = new Set(liveCharacter.active_stances ?? []);
         const sustainedSet = new Set(liveCharacter.sustained_capabilities ?? []);
+        const preparedSet = new Set(liveCharacter.prepared_actions ?? []);
         const rawCosts = (c as { resource_costs?: unknown }).resource_costs;
         const firstCost = Array.isArray(rawCosts)
           ? (rawCosts[0] as { pool_id?: string; amount?: number } | undefined)
           : undefined;
-        const usesPoolId = firstCost?.pool_id;
+        const poolCostEntries =
+          c.pool_costs && typeof c.pool_costs === "object" ? Object.entries(c.pool_costs) : [];
+        const usesPoolId = firstCost?.pool_id ?? poolCostEntries[0]?.[0];
         const liveUsesRem =
           usesPoolId && typeof liveCharacter.pools[usesPoolId] === "number"
             ? liveCharacter.pools[usesPoolId]
@@ -192,18 +195,28 @@ export function CharacterWorkspace({
           usesPoolId && typeof liveCharacter.pool_maxes[usesPoolId] === "number"
             ? liveCharacter.pool_maxes[usesPoolId]
             : liveUsesRem;
+        const costLabel =
+          c.unlocked === false
+            ? `Locked: ${c.lock_reason ?? "locked"}`
+            : poolCostEntries.length > 0
+              ? poolCostEntries.map(([pk, amt]) => `${amt} ${pk}`).join(", ")
+              : firstCost?.pool_id
+                ? `${firstCost.amount ?? 1} ${firstCost.pool_id}`
+                : "VM";
         return {
           id: c.action_id,
           name: c.label || c.name || c.action_id,
           category: cat,
           actionCost: "1 Action",
-          resourceCost: c.unlocked === false ? `Locked: ${c.lock_reason ?? "locked"}` : "VM",
+          resourceCost: costLabel,
           usesRemaining: liveUsesRem,
           usesMax: liveUsesMax,
           formulaNote: c.description || c.action_id,
           command: c.action_id,
           active: activeSet.has(c.action_id),
           sustained: sustainedSet.has(c.action_id),
+          preparable: Boolean(c.preparable),
+          prepared: Boolean(c.prepared) || preparedSet.has(c.action_id),
           reactionPolicy:
             (liveCharacter.reaction_policies[c.action_id] as ReactionPolicy | undefined) ??
             "always_ask",
@@ -807,7 +820,20 @@ export function CharacterWorkspace({
                 capabilities={sheet.capabilities}
                 disablePlayerFacingRolls={sheet.disablePlayerFacingRolls}
                 reactionAvailable={sheet.reactionAvailable}
+                preparationLimit={liveCharacter?.preparation_limit ?? null}
                 onUseCapability={handleUseCapability}
+                onTogglePrepared={(id) => {
+                  if (isSpectator) return;
+                  if (onSheetAction) {
+                    void onSheetAction("prepare_capabilities", { toggle_action_id: id });
+                  }
+                  setSheet((prev) => ({
+                    ...prev,
+                    capabilities: prev.capabilities.map((c) =>
+                      c.id === id ? { ...c, prepared: !c.prepared } : c,
+                    ),
+                  }));
+                }}
                 onToggleSustained={(id) => {
                   if (isSpectator) return;
                   if (onSheetAction) {

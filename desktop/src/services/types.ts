@@ -448,6 +448,9 @@ export interface SessionSnapshot {
       label?: string;
       category?: string;
       description?: string;
+      pool_costs?: Record<string, string>;
+      preparable?: boolean;
+      prepared?: boolean;
       unlocked?: boolean;
       lock_reason?: string | null;
       unlock_hint?: string | null;
@@ -476,6 +479,8 @@ export interface SessionSnapshot {
     disable_player_facing_rolls: boolean;
     active_stances?: string[];
     sustained_capabilities?: string[];
+    prepared_actions?: string[];
+    preparation_limit?: number | null;
     can_edit_sheet?: boolean;
     table_policy?: {
       allow_player_sheet_override: boolean;

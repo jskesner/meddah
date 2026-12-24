@@ -177,6 +177,7 @@ class ActionBlock(BaseModel):
     target_override_formula: str | None = None
     modifier_override_formula: str | None = None
     default_effects: tuple[EffectSpec, ...] = ()
+    preparable: bool = False
     tags: tuple[str, ...] = ()
 
 
@@ -214,6 +215,7 @@ class RecoveryTierSpec(BaseModel):
     resets_pools_matching: tuple[str, ...] = ()
     clears_non_persistent_conditions: bool = False
     optional_action_id: str | None = None
+    allows_capability_preparation: bool = False
     is_default: bool = False
 
 
@@ -225,6 +227,7 @@ class FlowConfig(BaseModel):
     default_mode: Literal["freeform", "round_initiative", "popcorn_spotlight"] = "freeform"
     initiative_formula: str = "0"
     turn_pool_resets: tuple[str, ...] = ()
+    preparation_limit_formula: str | None = None
     recovery_tiers: dict[str, RecoveryTierSpec] = Field(default_factory=dict)
 
 
@@ -602,6 +605,12 @@ class RulesetSchema(BaseModel):
                         errors.append(
                             f"CovertOps disguise duration for '{src}' must be >= 0 (got {dur})"
                         )
+
+        if self.flow_config.preparation_limit_formula is not None:
+            try:
+                parse_formula(self.flow_config.preparation_limit_formula)
+            except FormulaError as exc:
+                errors.append(f"FlowConfig preparation_limit_formula: {exc.message}")
 
         return errors
 

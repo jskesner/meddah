@@ -239,6 +239,7 @@ from app.ruleset_vm import (
     match_concept_to_creation_draft,
     move_item,
     open_reaction_window,
+    prepare_capabilities,
     propose_time_skip,
     purchase_xp_store_item,
     remove_worn_item,
@@ -3431,6 +3432,7 @@ class SessionRuntime:
                     **a.model_dump(mode="json"),
                     "unlocked": unlocked,
                     "lock_reason": lock_msg or None,
+                    "prepared": a.action_id in lead_ent.prepared_actions,
                     "unlock_hint": (
                         (unlock_req.unlock_hint or None)
                         if (unlock_req is not None and not unlocked)
@@ -3438,6 +3440,14 @@ class SessionRuntime:
                     ),
                 }
             )
+        prep_limit_val: int | None = None
+        if self.engine.ruleset.flow_config.preparation_limit_formula is not None:
+            raw_prep_lim = evaluate_formula(
+                self.engine.ruleset.flow_config.preparation_limit_formula,
+                {"@self": lead_view.to_eval_context()},
+            )
+            if isinstance(raw_prep_lim, (int, float)) and not isinstance(raw_prep_lim, bool):
+                prep_limit_val = max(1, int(raw_prep_lim))
         module_payload = self._module_list_payload()
         can_toggle_campaign = (
             seat.seat_role == "host"
@@ -3676,6 +3686,8 @@ class SessionRuntime:
                 "disable_player_facing_rolls": self.disable_player_facing_rolls,
                 "active_stances": sorted(self.active_stances),
                 "sustained_capabilities": sorted(self.sustained_capabilities),
+                "prepared_actions": list(lead_ent.prepared_actions),
+                "preparation_limit": prep_limit_val,
                 "can_edit_sheet": seat_perms.can_direct_edit_sheet,
                 "table_policy": {
                     "allow_player_sheet_override": policy.allow_player_sheet_override,
@@ -4311,6 +4323,63 @@ class SessionRuntime:
             )
             return {"sustained_capabilities": sorted(self.sustained_capabilities)}
 
+        if action == "prepare_capabilities":
+            ent_now = self.engine.state.entities[eid]
+            if (
+                "action_ids" in params
+                and isinstance(params["action_ids"], Sequence)
+                and not isinstance(params["action_ids"], str)
+            ):
+                next_ids = [str(x).strip() for x in params["action_ids"] if str(x).strip()]
+            elif "toggle_action_id" in params:
+                tid = str(params["toggle_action_id"]).strip()
+                if not tid:
+                    raise ValueError("toggle_action_id must be non-empty.")
+                cur_set = set(ent_now.prepared_actions)
+                if tid in cur_set:
+                    cur_set.discard(tid)
+                else:
+                    cur_set.add(tid)
+                next_ids = sorted(cur_set)
+            else:
+                raise ValueError(
+                    "prepare_capabilities requires 'action_ids' or 'toggle_action_id'."
+                )
+            res = prepare_capabilities(
+                self.engine.ruleset,
+                self.engine.state,
+                eid,
+                next_ids,
+                actor_seat_id=seat_id,
+            )
+            self._commit_vm_events(res.events, next_state=res.state)
+            self.sync_event_store()
+            updated_ent = res.state.entities[eid]
+            prep_lim: int | None = None
+            if self.engine.ruleset.flow_config.preparation_limit_formula is not None:
+                upd_view = compute_entity_view(self.engine.ruleset, updated_ent)
+                raw_lim = evaluate_formula(
+                    self.engine.ruleset.flow_config.preparation_limit_formula,
+                    {"@self": upd_view.to_eval_context()},
+                )
+                if isinstance(raw_lim, (int, float)) and not isinstance(raw_lim, bool):
+                    prep_lim = max(1, int(raw_lim))
+            self.sheet_audit_log.insert(
+                0,
+                {
+                    "id": f"audit_{len(self.sheet_audit_log) + 1}",
+                    "action": "CAPABILITIES_PREPARED",
+                    "detail": (
+                        f"{seat_id} updated prepared capabilities "
+                        f"({len(updated_ent.prepared_actions)})."
+                    ),
+                },
+            )
+            return {
+                "prepared_actions": list(updated_ent.prepared_actions),
+                "preparation_limit": prep_lim,
+            }
+
         if action == "adjust_pool":
             if not _can_direct_edit():
                 raise PermissionError("Direct pool adjustment is disabled by table policy.")
@@ -4761,6 +4830,7 @@ class SessionRuntime:
                     "granted_actions": tuple(
                         sorted(set(old_ent.granted_actions) | set(created_ent.granted_actions))
                     ),
+                    "prepared_actions": created_ent.prepared_actions,
                 }
             )
             self.engine._apply_new_event(

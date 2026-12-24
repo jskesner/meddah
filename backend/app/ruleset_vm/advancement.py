@@ -106,8 +106,10 @@ class PackageOptionSpec(BaseModel):
     requires: str = "true"
     property_bonuses: dict[str, int | float] = Field(default_factory=_empty_str_float_dict)
     property_sets: dict[str, ScalarValue] = Field(default_factory=_empty_str_scalar_dict)
+    pool_sets: dict[str, int] = Field(default_factory=_empty_str_int_dict)
     granted_tags: tuple[str, ...] = ()
     granted_actions: tuple[str, ...] = ()
+    starting_prepared_actions: tuple[str, ...] = ()
     sub_choices: tuple[SubChoiceSpec, ...] = ()
 
 
@@ -207,6 +209,7 @@ class CreationSessionState(BaseModel):
     pools: dict[str, int] = Field(default_factory=_empty_str_int_dict)
     tags: tuple[str, ...] = ()
     granted_actions: tuple[str, ...] = ()
+    prepared_actions: tuple[str, ...] = ()
     pending_roll_pool: dict[str, tuple[int | float, ...]] = Field(default_factory=dict)
     lifepath_terms: int = Field(default=0, ge=0)
     lifepath_rank: int = Field(default=0, ge=0)
@@ -221,6 +224,7 @@ def _session_to_entity(session: CreationSessionState) -> EntityState:
         pools=dict(session.pools),
         tags=session.tags,
         granted_actions=session.granted_actions,
+        prepared_actions=session.prepared_actions,
     )
 
 
@@ -420,14 +424,19 @@ def apply_package_pick(
         raise PermissionError(f"Prerequisites not met for package option '{option_id}'.")
 
     props = dict(session.base_properties)
+    pools = dict(session.pools)
     tags = set(session.tags)
     actions = set(session.granted_actions)
+    prepared = set(session.prepared_actions)
 
     for k, val in option.property_sets.items():
         props[k] = val
+    for k, pool_val in option.pool_sets.items():
+        pools[k] = max(0, int(pool_val))
     _apply_bonuses(props, option.property_bonuses)
     tags.update(option.granted_tags)
     actions.update(option.granted_actions)
+    prepared.update(option.starting_prepared_actions)
 
     sel_map = sub_selections or {}
     for sub in option.sub_choices:
@@ -448,8 +457,10 @@ def apply_package_pick(
     return session.model_copy(
         update={
             "base_properties": props,
+            "pools": pools,
             "tags": tuple(sorted(tags)),
             "granted_actions": tuple(sorted(actions)),
+            "prepared_actions": tuple(sorted(prepared)),
             "completed_steps": _mark_completed(session.completed_steps, step.step_id),
         }
     )
@@ -559,6 +570,24 @@ def finalize_character(
     if missing:
         raise ValueError(f"Incomplete character creation steps: {missing}")
     entity = _session_to_entity(session)
+    init_view = compute_entity_view(ruleset, entity)
+    eval_ctx: dict[str, object] = {"@self": init_view.to_eval_context()}
+    updated_pools = dict(entity.pools)
+    pools_changed = False
+    for pool_id, pool_def in sorted(ruleset.resource_pools.items()):
+        if (
+            isinstance(pool_def.default_current, str)
+            and pool_id not in graph.starting_pools
+            and updated_pools.get(pool_id, 0) == 0
+        ):
+            raw_val = evaluate_formula(pool_def.default_current, eval_ctx)
+            if isinstance(raw_val, (int, float)) and not isinstance(raw_val, bool):
+                next_val = max(0, int(raw_val))
+                if next_val != updated_pools.get(pool_id, 0):
+                    updated_pools[pool_id] = next_val
+                    pools_changed = True
+    if pools_changed:
+        entity = entity.model_copy(update={"pools": updated_pools})
     return entity, compute_entity_view(ruleset, entity)
 
 

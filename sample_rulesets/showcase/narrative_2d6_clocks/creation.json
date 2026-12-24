@@ -21,6 +21,11 @@
           },
           "granted_tags": [
             "playbook:cutter"
+          ],
+          "granted_actions": [
+            "skirmish_action",
+            "command_action",
+            "battleborn"
           ]
         },
         {
@@ -32,6 +37,11 @@
           },
           "granted_tags": [
             "playbook:hound"
+          ],
+          "granted_actions": [
+            "hunt_action",
+            "survey_action",
+            "sharpshooter"
           ]
         },
         {
@@ -43,6 +53,11 @@
           },
           "granted_tags": [
             "playbook:leech"
+          ],
+          "granted_actions": [
+            "tinker_action",
+            "wreck_action",
+            "alchemical_bomb"
           ]
         },
         {
@@ -54,6 +69,12 @@
           },
           "granted_tags": [
             "playbook:lurk"
+          ],
+          "granted_actions": [
+            "infiltrate_action",
+            "slip_into_shadows",
+            "pickpocket_or_lift",
+            "ghost_veil"
           ]
         },
         {
@@ -65,6 +86,12 @@
           },
           "granted_tags": [
             "playbook:slide"
+          ],
+          "granted_actions": [
+            "sway_action",
+            "consort_action",
+            "assume_disguise",
+            "cloak_and_dagger"
           ]
         },
         {
@@ -76,6 +103,11 @@
           },
           "granted_tags": [
             "playbook:spider"
+          ],
+          "granted_actions": [
+            "consort_action",
+            "study_action",
+            "foresight"
           ]
         },
         {
@@ -87,6 +119,11 @@
           },
           "granted_tags": [
             "playbook:whisper"
+          ],
+          "granted_actions": [
+            "attune_action",
+            "study_action",
+            "compel_ghost"
           ]
         }
       ]

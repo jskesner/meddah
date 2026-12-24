@@ -587,6 +587,14 @@
           "title": "Pools",
           "type": "object"
         },
+        "prepared_actions": {
+          "default": [],
+          "items": {
+            "type": "string"
+          },
+          "title": "Prepared Actions",
+          "type": "array"
+        },
         "stealth_score": {
           "anyOf": [
             {

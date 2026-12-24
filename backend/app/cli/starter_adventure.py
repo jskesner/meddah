@@ -322,10 +322,16 @@ def _apply_archetype_option(
     ruleset: RulesetSchema,
     base_props: dict[str, ScalarValue],
     option: PackageOptionSpec | None,
-) -> tuple[dict[str, ScalarValue], tuple[str, ...], tuple[str, ...]]:
-    """Apply PackageOptionSpec property sets, bonuses, tags, and granted actions."""
+) -> tuple[
+    dict[str, ScalarValue],
+    tuple[str, ...],
+    tuple[str, ...],
+    dict[str, int],
+    tuple[str, ...],
+]:
+    """Apply PackageOptionSpec property sets, bonuses, tags, actions, pools & prepared list."""
     if option is None:
-        return base_props, (), ()
+        return base_props, (), (), {}, ()
     props = dict(base_props)
     for k, val in option.property_sets.items():
         props[k] = val
@@ -344,7 +350,13 @@ def _apply_archetype_option(
             props[k] = updated
         else:
             props[k] = delta
-    return props, option.granted_tags, option.granted_actions
+    return (
+        props,
+        option.granted_tags,
+        option.granted_actions,
+        dict(option.pool_sets),
+        option.starting_prepared_actions,
+    )
 
 
 def _apply_loadout(
@@ -427,11 +439,16 @@ def bootstrap_adventure_state(
     )
     lead_props, lead_pools = _baseline_maps_from_ruleset(ruleset, stat_offset=2)
     pc_archetype = _find_archetype_option(creation_graph, adventure.pc_archetype_id)
-    lead_props, pc_tags, pc_actions = _apply_archetype_option(ruleset, lead_props, pc_archetype)
+    lead_props, pc_tags, pc_actions, pc_pool_sets, pc_prepared = _apply_archetype_option(
+        ruleset, lead_props, pc_archetype
+    )
     if adventure.pc_archetype_id and creation_graph is not None:
         for pool_k, pool_val in creation_graph.starting_pools.items():
             if pool_k in lead_pools or pool_k in ruleset.resource_pools:
                 lead_pools[pool_k] = pool_val
+    for pool_k, pool_val in pc_pool_sets.items():
+        if pool_k in lead_pools or pool_k in ruleset.resource_pools:
+            lead_pools[pool_k] = max(0, int(pool_val))
     for pool_k, pool_val in adventure.pc_starting_pools.items():
         if pool_k in lead_pools or pool_k in ruleset.resource_pools:
             lead_pools[pool_k] = pool_val
@@ -445,9 +462,23 @@ def bootstrap_adventure_state(
         pools=lead_pools,
         tags=pc_tags,
         granted_actions=pc_actions,
+        prepared_actions=pc_prepared,
         available_forms=forms_list,
         is_player_controlled=True,
     )
+    lead_explicit_pools = set(pc_pool_sets) | set(adventure.pc_starting_pools)
+    if any(isinstance(p.default_current, str) for p in ruleset.resource_pools.values()):
+        from app.ruleset_vm import compute_entity_view, evaluate_formula
+
+        l_view = compute_entity_view(ruleset, lead_entity)
+        l_ctx: dict[str, object] = {"@self": l_view.to_eval_context()}
+        l_pools = dict(lead_entity.pools)
+        for pool_k, pool_def in sorted(ruleset.resource_pools.items()):
+            if isinstance(pool_def.default_current, str) and pool_k not in lead_explicit_pools:
+                raw_v = evaluate_formula(pool_def.default_current, l_ctx)
+                if isinstance(raw_v, (int, float)) and not isinstance(raw_v, bool):
+                    l_pools[pool_k] = max(0, int(raw_v))
+        lead_entity = lead_entity.model_copy(update={"pools": l_pools})
 
     entity_rooms: dict[str, str] = {"pc_lead": adventure.start_room_id}
     inventories: dict[str, InventoryGraphState] = {
@@ -485,9 +516,12 @@ def bootstrap_adventure_state(
     for npc in adventure.npcs:
         npc_props, npc_pools = _baseline_maps_from_ruleset(ruleset, stat_offset=npc.stat_offset)
         npc_archetype = _find_archetype_option(creation_graph, npc.archetype_id)
-        npc_props, npc_tags, npc_actions = _apply_archetype_option(
+        npc_props, npc_tags, npc_actions, npc_pool_sets, npc_prepared = _apply_archetype_option(
             ruleset, npc_props, npc_archetype
         )
+        for pool_k, pool_val in npc_pool_sets.items():
+            if pool_k in npc_pools or pool_k in ruleset.resource_pools:
+                npc_pools[pool_k] = max(0, int(pool_val))
         if npc.role in {"hostile", "boss"} and not npc.pool_overrides:
             npc_pools = {k: max(1, min(v, 8)) for k, v in npc_pools.items()}
         for pool_k, override_val in npc.pool_overrides.items():
@@ -519,9 +553,23 @@ def bootstrap_adventure_state(
             pools=npc_pools,
             tags=merged_npc_tags,
             granted_actions=npc_actions,
+            prepared_actions=npc_prepared,
             available_forms=forms_list if npc.role == "companion" else (),
             is_player_controlled=False,
         )
+        npc_explicit_pools = set(npc_pool_sets) | set(npc.pool_overrides)
+        if any(isinstance(p.default_current, str) for p in ruleset.resource_pools.values()):
+            from app.ruleset_vm import compute_entity_view, evaluate_formula
+
+            n_view = compute_entity_view(ruleset, npc_entity)
+            n_ctx: dict[str, object] = {"@self": n_view.to_eval_context()}
+            n_pools = dict(npc_entity.pools)
+            for pool_k, pool_def in sorted(ruleset.resource_pools.items()):
+                if isinstance(pool_def.default_current, str) and pool_k not in npc_explicit_pools:
+                    raw_v = evaluate_formula(pool_def.default_current, n_ctx)
+                    if isinstance(raw_v, (int, float)) and not isinstance(raw_v, bool):
+                        n_pools[pool_k] = max(0, int(raw_v))
+            npc_entity = npc_entity.model_copy(update={"pools": n_pools})
         npc_entity = _sync_with_base_actions(ruleset, npc_entity, npc_inv, npc_actions)
         entities.append(npc_entity)
         entity_rooms[npc.entity_id] = npc.room_id

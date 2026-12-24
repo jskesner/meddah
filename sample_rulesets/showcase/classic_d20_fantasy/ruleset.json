@@ -5,7 +5,7 @@
     "package_id": "classic_d20_fantasy",
     "name": "Classic d20 Fantasy (SRD 5.1)",
     "version": "0.6.0",
-    "description": "System Reference Document 5.1 (CC-BY-4.0) ruleset featuring d20 + modifier + proficiency, equipped weapon damage formulas, Armor Class, spell save DC, death saving throws, and short/long rest recovery.",
+    "description": "System Reference Document 5.1 (CC-BY-4.0) table-ready ruleset featuring all 6 saving throws, 18 skills with proficiency/expertise, class-authentic hit dice and pools, prepared spellcasting, Druid Wild Shape forms, stealth covert ops, and short/long rest.",
     "authors": [
       "Wizards of the Coast LLC (SRD 5.1)",
       "Meddah Ingestion Pipeline"
@@ -19,7 +19,9 @@
     "death_saves",
     "round_initiative",
     "equipped_weapon_damage",
-    "recovery_tiers"
+    "recovery_tiers",
+    "stealth",
+    "polymorph_and_forms"
   ],
   "properties": {
     "str_score": {
@@ -160,7 +162,7 @@
       "label": "Maximum Hit Points",
       "value_kind": "int",
       "default_value": 12,
-      "formula": "max(1, 10 + @self.con_mod + ((@self.level - 1) * max(1, 6 + @self.con_mod)))",
+      "formula": "has_tag(@self, 'class:barbarian') ? max(1, 12 + @self.con_mod + ((@self.level - 1) * max(1, 7 + @self.con_mod))) : ((has_tag(@self, 'class:wizard') || has_tag(@self, 'class:sorcerer')) ? max(1, 6 + @self.con_mod + ((@self.level - 1) * max(1, 4 + @self.con_mod))) : ((has_tag(@self, 'class:cleric') || has_tag(@self, 'class:druid') || has_tag(@self, 'class:bard') || has_tag(@self, 'class:monk') || has_tag(@self, 'class:rogue') || has_tag(@self, 'class:warlock')) ? max(1, 8 + @self.con_mod + ((@self.level - 1) * max(1, 5 + @self.con_mod))) : max(1, 10 + @self.con_mod + ((@self.level - 1) * max(1, 6 + @self.con_mod)))))",
       "category": "derived",
       "tags": []
     },
@@ -211,12 +213,278 @@
     },
     "perception_bonus": {
       "prop_id": "perception_bonus",
-      "label": "Perception Bonus",
+      "label": "Perception",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.wis_mod + (has_tag(@self, 'expertise:perception') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:perception') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "spell_attack_bonus": {
+      "prop_id": "spell_attack_bonus",
+      "label": "Spell Attack Bonus",
       "value_kind": "int",
       "default_value": 2,
-      "formula": "@self.wis_mod + @self.proficiency_bonus",
+      "formula": "@self.proficiency_bonus + max(@self.wis_mod, @self.int_mod, @self.cha_mod)",
       "category": "derived",
-      "tags": []
+      "tags": [
+        "spellcasting"
+      ]
+    },
+    "str_save_bonus": {
+      "prop_id": "str_save_bonus",
+      "label": "Strength Save",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.str_mod + (has_tag(@self, 'save_prof:str') ? @self.proficiency_bonus : 0)",
+      "category": "save",
+      "tags": [
+        "save"
+      ]
+    },
+    "dex_save_bonus": {
+      "prop_id": "dex_save_bonus",
+      "label": "Dexterity Save",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.dex_mod + (has_tag(@self, 'save_prof:dex') ? @self.proficiency_bonus : 0)",
+      "category": "save",
+      "tags": [
+        "save"
+      ]
+    },
+    "con_save_bonus": {
+      "prop_id": "con_save_bonus",
+      "label": "Constitution Save",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.con_mod + (has_tag(@self, 'save_prof:con') ? @self.proficiency_bonus : 0)",
+      "category": "save",
+      "tags": [
+        "save"
+      ]
+    },
+    "int_save_bonus": {
+      "prop_id": "int_save_bonus",
+      "label": "Intelligence Save",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.int_mod + (has_tag(@self, 'save_prof:int') ? @self.proficiency_bonus : 0)",
+      "category": "save",
+      "tags": [
+        "save"
+      ]
+    },
+    "wis_save_bonus": {
+      "prop_id": "wis_save_bonus",
+      "label": "Wisdom Save",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.wis_mod + (has_tag(@self, 'save_prof:wis') ? @self.proficiency_bonus : 0)",
+      "category": "save",
+      "tags": [
+        "save"
+      ]
+    },
+    "cha_save_bonus": {
+      "prop_id": "cha_save_bonus",
+      "label": "Charisma Save",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.cha_mod + (has_tag(@self, 'save_prof:cha') ? @self.proficiency_bonus : 0)",
+      "category": "save",
+      "tags": [
+        "save"
+      ]
+    },
+    "athletics_bonus": {
+      "prop_id": "athletics_bonus",
+      "label": "Athletics",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.str_mod + (has_tag(@self, 'expertise:athletics') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:athletics') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "acrobatics_bonus": {
+      "prop_id": "acrobatics_bonus",
+      "label": "Acrobatics",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.dex_mod + (has_tag(@self, 'expertise:acrobatics') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:acrobatics') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "sleight_of_hand_bonus": {
+      "prop_id": "sleight_of_hand_bonus",
+      "label": "Sleight of Hand",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.dex_mod + (has_tag(@self, 'expertise:sleight_of_hand') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:sleight_of_hand') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "stealth_bonus": {
+      "prop_id": "stealth_bonus",
+      "label": "Stealth",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.dex_mod + (has_tag(@self, 'expertise:stealth') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:stealth') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "arcana_bonus": {
+      "prop_id": "arcana_bonus",
+      "label": "Arcana",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.int_mod + (has_tag(@self, 'expertise:arcana') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:arcana') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "history_bonus": {
+      "prop_id": "history_bonus",
+      "label": "History",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.int_mod + (has_tag(@self, 'expertise:history') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:history') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "investigation_bonus": {
+      "prop_id": "investigation_bonus",
+      "label": "Investigation",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.int_mod + (has_tag(@self, 'expertise:investigation') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:investigation') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "nature_bonus": {
+      "prop_id": "nature_bonus",
+      "label": "Nature",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.int_mod + (has_tag(@self, 'expertise:nature') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:nature') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "religion_bonus": {
+      "prop_id": "religion_bonus",
+      "label": "Religion",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.int_mod + (has_tag(@self, 'expertise:religion') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:religion') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "animal_handling_bonus": {
+      "prop_id": "animal_handling_bonus",
+      "label": "Animal Handling",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.wis_mod + (has_tag(@self, 'expertise:animal_handling') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:animal_handling') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "insight_bonus": {
+      "prop_id": "insight_bonus",
+      "label": "Insight",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.wis_mod + (has_tag(@self, 'expertise:insight') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:insight') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "medicine_bonus": {
+      "prop_id": "medicine_bonus",
+      "label": "Medicine",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.wis_mod + (has_tag(@self, 'expertise:medicine') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:medicine') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "survival_bonus": {
+      "prop_id": "survival_bonus",
+      "label": "Survival",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.wis_mod + (has_tag(@self, 'expertise:survival') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:survival') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "deception_bonus": {
+      "prop_id": "deception_bonus",
+      "label": "Deception",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.cha_mod + (has_tag(@self, 'expertise:deception') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:deception') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "intimidation_bonus": {
+      "prop_id": "intimidation_bonus",
+      "label": "Intimidation",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.cha_mod + (has_tag(@self, 'expertise:intimidation') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:intimidation') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "performance_bonus": {
+      "prop_id": "performance_bonus",
+      "label": "Performance",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.cha_mod + (has_tag(@self, 'expertise:performance') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:performance') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
+    },
+    "persuasion_bonus": {
+      "prop_id": "persuasion_bonus",
+      "label": "Persuasion",
+      "value_kind": "int",
+      "default_value": 0,
+      "formula": "@self.cha_mod + (has_tag(@self, 'expertise:persuasion') ? (@self.proficiency_bonus * 2) : (has_tag(@self, 'skill_prof:persuasion') ? @self.proficiency_bonus : 0))",
+      "category": "skill",
+      "tags": [
+        "skill"
+      ]
     }
   },
   "resource_pools": {
@@ -240,15 +508,15 @@
       "pool_id": "spell_slots_1",
       "label": "1st-Level Spell Slots",
       "default_current": 2,
-      "max_formula": "2",
+      "max_formula": "((has_tag(@self, 'class:fighter') || has_tag(@self, 'class:barbarian') || has_tag(@self, 'class:rogue') || has_tag(@self, 'class:monk') || has_tag(@self, 'class:paladin') || has_tag(@self, 'class:ranger')) && !has_tag(@self, 'spellcaster')) ? 0 : (@self.level >= 3 ? 4 : (@self.level >= 2 ? 3 : 2))",
       "min_value": 0,
       "reset_on": "long_rest"
     },
     "second_wind_uses": {
       "pool_id": "second_wind_uses",
       "label": "Second Wind Uses",
-      "default_current": 1,
-      "max_formula": "1",
+      "default_current": "has_tag(@self, 'class:fighter') ? 1 : 0",
+      "max_formula": "has_tag(@self, 'class:fighter') ? 1 : 0",
       "min_value": 0,
       "reset_on": "short_rest"
     },
@@ -285,6 +553,78 @@
       "min_value": 0,
       "reset_on": "manual",
       "track_segments": 3
+    },
+    "spell_slots_2": {
+      "pool_id": "spell_slots_2",
+      "label": "2nd-Level Spell Slots",
+      "default_current": "((has_tag(@self, 'class:fighter') || has_tag(@self, 'class:barbarian') || has_tag(@self, 'class:rogue') || has_tag(@self, 'class:monk') || has_tag(@self, 'class:paladin') || has_tag(@self, 'class:ranger')) && !has_tag(@self, 'spellcaster')) ? 0 : (@self.level >= 3 ? 2 : 0)",
+      "max_formula": "((has_tag(@self, 'class:fighter') || has_tag(@self, 'class:barbarian') || has_tag(@self, 'class:rogue') || has_tag(@self, 'class:monk') || has_tag(@self, 'class:paladin') || has_tag(@self, 'class:ranger')) && !has_tag(@self, 'spellcaster')) ? 0 : (@self.level >= 3 ? 2 : 0)",
+      "min_value": 0,
+      "reset_on": "long_rest"
+    },
+    "action_surge_uses": {
+      "pool_id": "action_surge_uses",
+      "label": "Action Surge Uses",
+      "default_current": "has_tag(@self, 'class:fighter') && @self.level >= 2 ? 1 : 0",
+      "max_formula": "has_tag(@self, 'class:fighter') && @self.level >= 2 ? 1 : 0",
+      "min_value": 0,
+      "reset_on": "short_rest"
+    },
+    "wild_shape_uses": {
+      "pool_id": "wild_shape_uses",
+      "label": "Wild Shape Uses",
+      "default_current": "has_tag(@self, 'class:druid') ? 2 : 0",
+      "max_formula": "has_tag(@self, 'class:druid') ? 2 : 0",
+      "min_value": 0,
+      "reset_on": "short_rest"
+    },
+    "rage_uses": {
+      "pool_id": "rage_uses",
+      "label": "Rage Uses",
+      "default_current": "has_tag(@self, 'class:barbarian') ? (@self.level >= 3 ? 3 : 2) : 0",
+      "max_formula": "has_tag(@self, 'class:barbarian') ? (@self.level >= 3 ? 3 : 2) : 0",
+      "min_value": 0,
+      "reset_on": "long_rest"
+    },
+    "ki_points": {
+      "pool_id": "ki_points",
+      "label": "Ki Points",
+      "default_current": "has_tag(@self, 'class:monk') && @self.level >= 2 ? @self.level : 0",
+      "max_formula": "has_tag(@self, 'class:monk') && @self.level >= 2 ? @self.level : 0",
+      "min_value": 0,
+      "reset_on": "short_rest"
+    },
+    "bardic_inspiration": {
+      "pool_id": "bardic_inspiration",
+      "label": "Bardic Inspiration",
+      "default_current": "has_tag(@self, 'class:bard') ? max(1, @self.cha_mod) : 0",
+      "max_formula": "has_tag(@self, 'class:bard') ? max(1, @self.cha_mod) : 0",
+      "min_value": 0,
+      "reset_on": "long_rest"
+    },
+    "channel_divinity_uses": {
+      "pool_id": "channel_divinity_uses",
+      "label": "Channel Divinity Uses",
+      "default_current": "(has_tag(@self, 'class:cleric') || has_tag(@self, 'class:paladin')) && @self.level >= 2 ? 1 : 0",
+      "max_formula": "(has_tag(@self, 'class:cleric') || has_tag(@self, 'class:paladin')) && @self.level >= 2 ? 1 : 0",
+      "min_value": 0,
+      "reset_on": "short_rest"
+    },
+    "lay_on_hands_pool": {
+      "pool_id": "lay_on_hands_pool",
+      "label": "Lay on Hands Pool",
+      "default_current": "has_tag(@self, 'class:paladin') ? (@self.level * 5) : 0",
+      "max_formula": "has_tag(@self, 'class:paladin') ? (@self.level * 5) : 0",
+      "min_value": 0,
+      "reset_on": "long_rest"
+    },
+    "arcane_recovery_uses": {
+      "pool_id": "arcane_recovery_uses",
+      "label": "Arcane Recovery Uses",
+      "default_current": "has_tag(@self, 'class:wizard') ? 1 : 0",
+      "max_formula": "has_tag(@self, 'class:wizard') ? 1 : 0",
+      "min_value": 0,
+      "reset_on": "long_rest"
     }
   },
   "resolutions": {
@@ -418,7 +758,7 @@
     },
     "d20_spell_save": {
       "mech_id": "d20_spell_save",
-      "label": "SRD 5.1 Saving Throw",
+      "label": "SRD 5.1 Wisdom Saving Throw",
       "randomizer": {
         "kind": "dice_formula",
         "formula": "1d20",
@@ -437,8 +777,8 @@
         "reshuffle_on_empty": true,
         "base_value": 0
       },
-      "modifier_formula": "@self.wis_mod + @self.proficiency_bonus",
-      "target_formula": "@self.spell_save_dc",
+      "modifier_formula": "@self.wis_save_bonus",
+      "target_formula": "exists(@target) ? @target.spell_save_dc : 12",
       "resolution_mode": "standard",
       "tiers": [
         {
@@ -453,15 +793,7 @@
           "label": "Save Failed",
           "condition": "true",
           "outcome_kind": "failure",
-          "effects": [
-            {
-              "kind": "modify_pool",
-              "target_scope": "self",
-              "target_key": "hp",
-              "formula": "-roll('1d4')",
-              "forced": false
-            }
-          ]
+          "effects": []
         }
       ]
     },
@@ -669,6 +1001,705 @@
           ]
         }
       ]
+    },
+    "d20_saving_throw": {
+      "mech_id": "d20_saving_throw",
+      "label": "SRD 5.1 Ability Saving Throw",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "0",
+      "target_formula": "exists(@target) ? @target.spell_save_dc : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "resisted",
+          "label": "Save Succeeded",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": []
+        },
+        {
+          "tier_id": "save_fail",
+          "label": "Save Failed",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_sacred_flame": {
+      "mech_id": "d20_sacred_flame",
+      "label": "Sacred Flame (Target DEX Save)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "exists(@target) ? @target.dex_save_bonus : 0",
+      "target_formula": "@self.spell_save_dc",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "evaded",
+          "label": "Target Evaded Sacred Flame",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "failure",
+          "effects": []
+        },
+        {
+          "tier_id": "seared",
+          "label": "Target Seared (1d8 Radiant)",
+          "condition": "true",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('1d8')",
+              "forced": false
+            }
+          ]
+        }
+      ]
+    },
+    "d20_spell_attack_1d10": {
+      "mech_id": "d20_spell_attack_1d10",
+      "label": "Ranged Spell Attack (1d10)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.spell_attack_bonus",
+      "target_formula": "exists(@target) ? @target.armor_class : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical Hit (2d10)",
+          "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('2d10')",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Hit (1d10)",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('1d10')",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_guiding_bolt_attack": {
+      "mech_id": "d20_guiding_bolt_attack",
+      "label": "Guiding Bolt (4d6 Radiant)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.spell_attack_bonus",
+      "target_formula": "exists(@target) ? @target.armor_class : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical Hit (8d6 Radiant)",
+          "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('8d6')",
+              "forced": false
+            },
+            {
+              "kind": "add_condition",
+              "target_scope": "target",
+              "target_key": "faerie_lit",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Hit (4d6 Radiant)",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('4d6')",
+              "forced": false
+            },
+            {
+              "kind": "add_condition",
+              "target_scope": "target",
+              "target_key": "faerie_lit",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_entangle_save": {
+      "mech_id": "d20_entangle_save",
+      "label": "Entangle (Target STR Save)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "exists(@target) ? @target.str_save_bonus : 0",
+      "target_formula": "@self.spell_save_dc",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "resisted",
+          "label": "Broke Free",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "failure",
+          "effects": []
+        },
+        {
+          "tier_id": "entangled",
+          "label": "Restrained by Vines",
+          "condition": "true",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "add_condition",
+              "target_scope": "target",
+              "target_key": "restrained",
+              "formula": "3",
+              "forced": false
+            }
+          ]
+        }
+      ]
+    },
+    "d20_shove_check": {
+      "mech_id": "d20_shove_check",
+      "label": "Shove Check (Athletics vs Strength)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.athletics_bonus",
+      "target_formula": "exists(@target) ? (10 + @target.str_mod) : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "shoved",
+          "label": "Knocked Prone",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "add_condition",
+              "target_scope": "target",
+              "target_key": "prone",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "resisted",
+          "label": "Target Held Ground",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_stealth_check": {
+      "mech_id": "d20_stealth_check",
+      "label": "SRD 5.1 Stealth Check",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.stealth_bonus",
+      "target_formula": "12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "hidden",
+          "label": "Hidden in Shadows",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "add_condition",
+              "target_scope": "self",
+              "target_key": "hidden",
+              "formula": "2",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "spotted",
+          "label": "Spotted",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_sneak_attack": {
+      "mech_id": "d20_sneak_attack",
+      "label": "Sneak Attack (Finesse/Ranged +1d6)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.ranged_attack_bonus",
+      "target_formula": "exists(@target) ? @target.armor_class : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical Sneak Attack",
+          "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, roll('4d6') + @self.dex_mod)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Sneak Attack Hit",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, roll('2d6') + @self.dex_mod)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_beast_bite": {
+      "mech_id": "d20_beast_bite",
+      "label": "Wild Shape Bite Attack",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.attack_bonus",
+      "target_formula": "exists(@target) ? @target.armor_class : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical Bite (4d6 + STR & Prone)",
+          "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, roll('4d6') + @self.str_mod)",
+              "forced": false
+            },
+            {
+              "kind": "add_condition",
+              "target_scope": "target",
+              "target_key": "prone",
+              "formula": "1",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Bite Hit (2d6 + STR)",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, roll('2d6') + @self.str_mod)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_beast_claw": {
+      "mech_id": "d20_beast_claw",
+      "label": "Wild Shape Claw Attack",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.attack_bonus",
+      "target_formula": "exists(@target) ? @target.armor_class : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical Claws (4d6 + STR)",
+          "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, roll('4d6') + @self.str_mod)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Claw Hit (2d6 + STR)",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-max(1, roll('2d6') + @self.str_mod)",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_scorching_ray": {
+      "mech_id": "d20_scorching_ray",
+      "label": "Scorching Ray (3 Rays, 6d6 Fire)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "@self.spell_attack_bonus",
+      "target_formula": "exists(@target) ? @target.armor_class : 12",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "crit",
+          "label": "Critical Ray Burst (12d6 Fire)",
+          "condition": "@roll.raw_max >= 20",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('12d6')",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "hit",
+          "label": "Ray Hit (6d6 Fire)",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('6d6')",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "miss",
+          "label": "Miss",
+          "condition": "true",
+          "outcome_kind": "failure",
+          "effects": []
+        }
+      ]
+    },
+    "d20_moonbeam_save": {
+      "mech_id": "d20_moonbeam_save",
+      "label": "Moonbeam (Target CON Save, 2d10 Radiant)",
+      "randomizer": {
+        "kind": "dice_formula",
+        "formula": "1d20",
+        "pool_size_formula": "1",
+        "die_sides": 6,
+        "success_threshold": 5,
+        "glitch_face": 1,
+        "glitch_ratio": 0.5,
+        "zero_pool_mode": "empty",
+        "step_die_formula": "",
+        "explode": false,
+        "face_symbols": {},
+        "coin_heads_label": "heads",
+        "coin_tails_label": "tails",
+        "draw_count": 1,
+        "reshuffle_on_empty": true,
+        "base_value": 0
+      },
+      "modifier_formula": "exists(@target) ? @target.con_save_bonus : 0",
+      "target_formula": "@self.spell_save_dc",
+      "resolution_mode": "standard",
+      "tiers": [
+        {
+          "tier_id": "resisted",
+          "label": "Half Radiant Damage (1d10)",
+          "condition": "@roll.total >= @roll.target",
+          "outcome_kind": "partial",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('1d10')",
+              "forced": false
+            }
+          ]
+        },
+        {
+          "tier_id": "seared",
+          "label": "Full Radiant Damage (2d10)",
+          "condition": "true",
+          "outcome_kind": "success",
+          "effects": [
+            {
+              "kind": "modify_pool",
+              "target_scope": "target",
+              "target_key": "hp",
+              "formula": "-roll('2d10')",
+              "forced": false
+            }
+          ]
+        }
+      ]
     }
   },
   "conditions": {
@@ -818,6 +1849,88 @@
       "capability_blocks": [],
       "persistent_flag": false,
       "visual_priority": 0
+    },
+    "restrained": {
+      "condition_id": "restrained",
+      "label": "Restrained",
+      "description": "Speed becomes 0; attack rolls have disadvantage (-2).",
+      "property_modifiers": {
+        "attack_bonus": "-2"
+      },
+      "blocks_tags": [],
+      "capability_blocks": [],
+      "persistent_flag": false,
+      "default_duration_turns": 3,
+      "visual_priority": 1
+    },
+    "hidden": {
+      "condition_id": "hidden",
+      "label": "Hidden",
+      "description": "Concealed from observers until revealed or attacking.",
+      "property_modifiers": {},
+      "blocks_tags": [],
+      "capability_blocks": [],
+      "persistent_flag": false,
+      "default_duration_turns": 2,
+      "visual_priority": 1
+    },
+    "blessed": {
+      "condition_id": "blessed",
+      "label": "Blessed (+2 Attack)",
+      "description": "Bolstered by divine or tactical favor (+2 to attacks).",
+      "property_modifiers": {
+        "attack_bonus": "2"
+      },
+      "blocks_tags": [],
+      "capability_blocks": [],
+      "persistent_flag": false,
+      "default_duration_turns": 10,
+      "visual_priority": 1
+    },
+    "raging": {
+      "condition_id": "raging",
+      "label": "Raging (+2 Attack)",
+      "description": "Primal battle fury adds +2 to melee attacks.",
+      "property_modifiers": {
+        "attack_bonus": "2"
+      },
+      "blocks_tags": [
+        "spell"
+      ],
+      "capability_blocks": [],
+      "persistent_flag": false,
+      "default_duration_turns": 10,
+      "visual_priority": 2
+    },
+    "faerie_lit": {
+      "condition_id": "faerie_lit",
+      "label": "Faerie Lit (-2 AC)",
+      "description": "Outlined in bright light, making strikes easier to land (-2 AC).",
+      "property_modifiers": {
+        "armor_class": "-2"
+      },
+      "blocks_tags": [],
+      "capability_blocks": [],
+      "persistent_flag": false,
+      "default_duration_turns": 5,
+      "visual_priority": 1
+    },
+    "asleep": {
+      "condition_id": "asleep",
+      "label": "Asleep",
+      "description": "Slumbering helplessly until woken or taking damage.",
+      "property_modifiers": {},
+      "blocks_tags": [
+        "action",
+        "reaction"
+      ],
+      "capability_blocks": [
+        "vocal",
+        "somatic"
+      ],
+      "persistent_flag": false,
+      "default_duration_turns": 3,
+      "visual_priority": 2
     }
   },
   "actions": {
@@ -831,6 +1944,7 @@
       "allow_reactions": true,
       "requires_target": true,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "attack",
@@ -847,6 +1961,7 @@
       "allow_reactions": true,
       "requires_target": true,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "attack",
@@ -863,6 +1978,7 @@
       "allow_reactions": false,
       "requires_target": false,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "spell",
@@ -871,22 +1987,15 @@
     },
     "sacred_flame": {
       "action_id": "sacred_flame",
-      "label": "Sacred Flame (Cantrip)",
-      "category": "action",
-      "resolution_id": "d20_spell_save",
-      "requires": "exists(@target) && @target.pools.hp > 0",
+      "label": "Sacred Flame (Cantrip, 1d8 Radiant)",
+      "category": "power",
+      "resolution_id": "d20_sacred_flame",
+      "requires": "has_tag(@self, 'spellcaster') && exists(@target) && @target.pools.hp > 0",
       "pool_costs": {},
       "allow_reactions": false,
       "requires_target": true,
-      "default_effects": [
-        {
-          "kind": "modify_pool",
-          "target_scope": "target",
-          "target_key": "hp",
-          "formula": "-roll('1d8')",
-          "forced": false
-        }
-      ],
+      "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "spell",
@@ -903,6 +2012,7 @@
       "allow_reactions": false,
       "requires_target": false,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "skill"
@@ -912,7 +2022,7 @@
       "action_id": "second_wind",
       "label": "Second Wind (1d10 + Level)",
       "category": "action",
-      "requires": "@self.pools.second_wind_uses > 0",
+      "requires": "has_tag(@self, 'class:fighter') && @self.pools.second_wind_uses > 0",
       "pool_costs": {
         "second_wind_uses": "1"
       },
@@ -927,6 +2037,7 @@
           "forced": false
         }
       ],
+      "preparable": false,
       "tags": [
         "action",
         "class_feature"
@@ -935,7 +2046,7 @@
     "cure_wounds": {
       "action_id": "cure_wounds",
       "label": "Cure Wounds (1st-Level Spell)",
-      "category": "action",
+      "category": "power",
       "requires": "@self.pools.spell_slots_1 > 0",
       "pool_costs": {
         "spell_slots_1": "1"
@@ -951,6 +2062,7 @@
           "forced": false
         }
       ],
+      "preparable": true,
       "tags": [
         "action",
         "spell",
@@ -978,6 +2090,7 @@
           "forced": false
         }
       ],
+      "preparable": true,
       "tags": [
         "reaction",
         "spell"
@@ -993,6 +2106,7 @@
       "allow_reactions": false,
       "requires_target": true,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "medicine"
@@ -1002,19 +2116,13 @@
       "action_id": "shove_prone",
       "label": "Shove Prone (Athletics)",
       "category": "action",
+      "resolution_id": "d20_shove_check",
       "requires": "exists(@target) && @target.pools.hp > 0",
       "pool_costs": {},
       "allow_reactions": false,
       "requires_target": true,
-      "default_effects": [
-        {
-          "kind": "add_condition",
-          "target_scope": "target",
-          "target_key": "prone",
-          "formula": "1",
-          "forced": false
-        }
-      ],
+      "default_effects": [],
+      "preparable": false,
       "tags": [
         "action",
         "melee"
@@ -1022,11 +2130,11 @@
     },
     "lesser_restoration": {
       "action_id": "lesser_restoration",
-      "label": "Lesser Restoration (2nd-Tier / Scroll)",
-      "category": "action",
-      "requires": "@self.pools.spell_slots_1 > 0",
+      "label": "Lesser Restoration (2nd-Level Spell)",
+      "category": "power",
+      "requires": "@self.level >= 3 && @self.pools.spell_slots_2 > 0",
       "pool_costs": {
-        "spell_slots_1": "1"
+        "spell_slots_2": "1"
       },
       "allow_reactions": false,
       "requires_target": false,
@@ -1072,8 +2180,23 @@
           "target_key": "incapacitated",
           "formula": "0",
           "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "restrained",
+          "formula": "0",
+          "forced": false
+        },
+        {
+          "kind": "remove_condition",
+          "target_scope": "self",
+          "target_key": "asleep",
+          "formula": "0",
+          "forced": false
         }
       ],
+      "preparable": true,
       "tags": [
         "action",
         "spell",
@@ -1090,8 +2213,908 @@
       "allow_reactions": false,
       "requires_target": false,
       "default_effects": [],
+      "preparable": false,
       "tags": [
         "death_save"
+      ]
+    },
+    "str_save": {
+      "action_id": "str_save",
+      "label": "Strength Saving Throw",
+      "category": "action",
+      "resolution_id": "d20_saving_throw",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.str_save_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "save"
+      ]
+    },
+    "dex_save": {
+      "action_id": "dex_save",
+      "label": "Dexterity Saving Throw",
+      "category": "action",
+      "resolution_id": "d20_saving_throw",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.dex_save_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "save"
+      ]
+    },
+    "con_save": {
+      "action_id": "con_save",
+      "label": "Constitution Saving Throw",
+      "category": "action",
+      "resolution_id": "d20_saving_throw",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.con_save_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "save"
+      ]
+    },
+    "int_save": {
+      "action_id": "int_save",
+      "label": "Intelligence Saving Throw",
+      "category": "action",
+      "resolution_id": "d20_saving_throw",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.int_save_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "save"
+      ]
+    },
+    "wis_save": {
+      "action_id": "wis_save",
+      "label": "Wisdom Saving Throw",
+      "category": "action",
+      "resolution_id": "d20_saving_throw",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.wis_save_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "save"
+      ]
+    },
+    "cha_save": {
+      "action_id": "cha_save",
+      "label": "Charisma Saving Throw",
+      "category": "action",
+      "resolution_id": "d20_saving_throw",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.cha_save_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "save"
+      ]
+    },
+    "athletics_check": {
+      "action_id": "athletics_check",
+      "label": "Athletics Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.athletics_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "acrobatics_check": {
+      "action_id": "acrobatics_check",
+      "label": "Acrobatics Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.acrobatics_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "sleight_of_hand_check": {
+      "action_id": "sleight_of_hand_check",
+      "label": "Sleight of Hand Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.sleight_of_hand_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "stealth_check": {
+      "action_id": "stealth_check",
+      "label": "Stealth Check",
+      "category": "action",
+      "resolution_id": "d20_stealth_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill",
+        "stealth"
+      ]
+    },
+    "arcana_check": {
+      "action_id": "arcana_check",
+      "label": "Arcana Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.arcana_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "history_check": {
+      "action_id": "history_check",
+      "label": "History Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.history_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "investigation_check": {
+      "action_id": "investigation_check",
+      "label": "Investigation Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.investigation_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "nature_check": {
+      "action_id": "nature_check",
+      "label": "Nature Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.nature_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "religion_check": {
+      "action_id": "religion_check",
+      "label": "Religion Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.religion_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "animal_handling_check": {
+      "action_id": "animal_handling_check",
+      "label": "Animal Handling Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.animal_handling_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "insight_check": {
+      "action_id": "insight_check",
+      "label": "Insight Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.insight_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "medicine_check": {
+      "action_id": "medicine_check",
+      "label": "Medicine Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.medicine_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "perception_check": {
+      "action_id": "perception_check",
+      "label": "Perception Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.perception_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "survival_check": {
+      "action_id": "survival_check",
+      "label": "Survival Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.survival_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "deception_check": {
+      "action_id": "deception_check",
+      "label": "Deception Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.deception_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "intimidation_check": {
+      "action_id": "intimidation_check",
+      "label": "Intimidation Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.intimidation_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "performance_check": {
+      "action_id": "performance_check",
+      "label": "Performance Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.performance_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "persuasion_check": {
+      "action_id": "persuasion_check",
+      "label": "Persuasion Check",
+      "category": "action",
+      "resolution_id": "d20_ability_check",
+      "requires": "true",
+      "pool_costs": {},
+      "allow_reactions": false,
+      "requires_target": false,
+      "modifier_override_formula": "@self.persuasion_bonus",
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "skill"
+      ]
+    },
+    "action_surge": {
+      "action_id": "action_surge",
+      "label": "Action Surge (+1 Reaction & Blessed)",
+      "category": "action",
+      "requires": "has_tag(@self, 'class:fighter') && @self.level >= 2 && @self.pools.action_surge_uses > 0",
+      "pool_costs": {
+        "action_surge_uses": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "self",
+          "target_key": "reaction_token",
+          "formula": "1",
+          "forced": false
+        },
+        {
+          "kind": "add_condition",
+          "target_scope": "self",
+          "target_key": "blessed",
+          "formula": "1",
+          "forced": false
+        }
+      ],
+      "preparable": false,
+      "tags": [
+        "action",
+        "class_feature"
+      ]
+    },
+    "barbarian_rage": {
+      "action_id": "barbarian_rage",
+      "label": "Rage (Barbarian Stance)",
+      "category": "stance",
+      "requires": "has_tag(@self, 'class:barbarian') && @self.pools.rage_uses > 0",
+      "pool_costs": {
+        "rage_uses": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "add_condition",
+          "target_scope": "self",
+          "target_key": "raging",
+          "formula": "10",
+          "forced": false
+        }
+      ],
+      "preparable": false,
+      "tags": [
+        "stance",
+        "class_feature"
+      ]
+    },
+    "sneak_attack": {
+      "action_id": "sneak_attack",
+      "label": "Sneak Attack (2d6 + DEX)",
+      "category": "action",
+      "resolution_id": "d20_sneak_attack",
+      "requires": "has_tag(@self, 'class:rogue') && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "attack",
+        "class_feature"
+      ]
+    },
+    "lay_on_hands": {
+      "action_id": "lay_on_hands",
+      "label": "Lay on Hands (Restore 5 HP)",
+      "category": "action",
+      "requires": "has_tag(@self, 'class:paladin') && @self.pools.lay_on_hands_pool >= 5",
+      "pool_costs": {
+        "lay_on_hands_pool": "5"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "self",
+          "target_key": "hp",
+          "formula": "5",
+          "forced": false
+        }
+      ],
+      "preparable": false,
+      "tags": [
+        "action",
+        "healing",
+        "class_feature"
+      ]
+    },
+    "bardic_inspire": {
+      "action_id": "bardic_inspire",
+      "label": "Bardic Inspiration (Grant Blessed)",
+      "category": "action",
+      "requires": "has_tag(@self, 'class:bard') && @self.pools.bardic_inspiration > 0",
+      "pool_costs": {
+        "bardic_inspiration": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "add_condition",
+          "target_scope": "self",
+          "target_key": "blessed",
+          "formula": "3",
+          "forced": false
+        }
+      ],
+      "preparable": false,
+      "tags": [
+        "action",
+        "class_feature"
+      ]
+    },
+    "flurry_of_blows": {
+      "action_id": "flurry_of_blows",
+      "label": "Flurry of Blows (1 Ki, 2d4 + DEX)",
+      "category": "action",
+      "requires": "has_tag(@self, 'class:monk') && @self.level >= 2 && @self.pools.ki_points > 0 && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {
+        "ki_points": "1"
+      },
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "target",
+          "target_key": "hp",
+          "formula": "-max(1, roll('2d4') + @self.dex_mod)",
+          "forced": false
+        }
+      ],
+      "preparable": false,
+      "tags": [
+        "action",
+        "attack",
+        "melee",
+        "class_feature"
+      ]
+    },
+    "arcane_recovery": {
+      "action_id": "arcane_recovery",
+      "label": "Arcane Recovery (+1 1st-Level Slot)",
+      "category": "action",
+      "requires": "has_tag(@self, 'class:wizard') && @self.pools.arcane_recovery_uses > 0",
+      "pool_costs": {
+        "arcane_recovery_uses": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "self",
+          "target_key": "spell_slots_1",
+          "formula": "1",
+          "forced": false
+        }
+      ],
+      "preparable": false,
+      "tags": [
+        "action",
+        "class_feature"
+      ]
+    },
+    "channel_divinity_preserve": {
+      "action_id": "channel_divinity_preserve",
+      "label": "Channel Divinity: Preserve Life",
+      "category": "action",
+      "requires": "(has_tag(@self, 'class:cleric') || has_tag(@self, 'class:paladin')) && @self.level >= 2 && @self.pools.channel_divinity_uses > 0",
+      "pool_costs": {
+        "channel_divinity_uses": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "self",
+          "target_key": "hp",
+          "formula": "@self.level * 5",
+          "forced": false
+        }
+      ],
+      "preparable": false,
+      "tags": [
+        "action",
+        "healing",
+        "class_feature"
+      ]
+    },
+    "bite_attack": {
+      "action_id": "bite_attack",
+      "label": "Beast Bite (2d6 + STR)",
+      "category": "action",
+      "resolution_id": "d20_beast_bite",
+      "requires": "@self.active_form_id != null && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "attack",
+        "melee"
+      ]
+    },
+    "claw_attack": {
+      "action_id": "claw_attack",
+      "label": "Beast Claws (2d6 + STR)",
+      "category": "action",
+      "resolution_id": "d20_beast_claw",
+      "requires": "@self.active_form_id != null && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "attack",
+        "melee"
+      ]
+    },
+    "fire_bolt": {
+      "action_id": "fire_bolt",
+      "label": "Fire Bolt (Cantrip, 1d10 Fire)",
+      "category": "power",
+      "resolution_id": "d20_spell_attack_1d10",
+      "requires": "has_tag(@self, 'spellcaster') && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "spell",
+        "cantrip",
+        "attack"
+      ]
+    },
+    "produce_flame": {
+      "action_id": "produce_flame",
+      "label": "Produce Flame (Cantrip, 1d10 Fire)",
+      "category": "power",
+      "resolution_id": "d20_spell_attack_1d10",
+      "requires": "has_tag(@self, 'class:druid') && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "spell",
+        "cantrip",
+        "attack"
+      ]
+    },
+    "eldritch_blast": {
+      "action_id": "eldritch_blast",
+      "label": "Eldritch Blast (Cantrip, 1d10 Force)",
+      "category": "power",
+      "resolution_id": "d20_spell_attack_1d10",
+      "requires": "has_tag(@self, 'class:warlock') && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {},
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": false,
+      "tags": [
+        "action",
+        "spell",
+        "cantrip",
+        "attack"
+      ]
+    },
+    "magic_missile": {
+      "action_id": "magic_missile",
+      "label": "Magic Missile (1st-Level, 3d4+3 Force)",
+      "category": "power",
+      "requires": "@self.pools.spell_slots_1 > 0 && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [
+        {
+          "kind": "modify_pool",
+          "target_scope": "target",
+          "target_key": "hp",
+          "formula": "-(roll('3d4') + 3)",
+          "forced": false
+        }
+      ],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell",
+        "attack"
+      ]
+    },
+    "guiding_bolt": {
+      "action_id": "guiding_bolt",
+      "label": "Guiding Bolt (1st-Level, 4d6 Radiant)",
+      "category": "power",
+      "resolution_id": "d20_guiding_bolt_attack",
+      "requires": "@self.pools.spell_slots_1 > 0 && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell",
+        "attack"
+      ]
+    },
+    "bless": {
+      "action_id": "bless",
+      "label": "Bless (1st-Level, +2 Attack)",
+      "category": "power",
+      "requires": "@self.pools.spell_slots_1 > 0",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "add_condition",
+          "target_scope": "self",
+          "target_key": "blessed",
+          "formula": "10",
+          "forced": false
+        }
+      ],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell"
+      ]
+    },
+    "entangle": {
+      "action_id": "entangle",
+      "label": "Entangle (1st-Level, Restrain)",
+      "category": "power",
+      "resolution_id": "d20_entangle_save",
+      "requires": "@self.pools.spell_slots_1 > 0 && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell"
+      ]
+    },
+    "faerie_fire": {
+      "action_id": "faerie_fire",
+      "label": "Faerie Fire (1st-Level, -2 AC)",
+      "category": "power",
+      "requires": "@self.pools.spell_slots_1 > 0 && exists(@target)",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": true,
+      "default_effects": [
+        {
+          "kind": "add_condition",
+          "target_scope": "target",
+          "target_key": "faerie_lit",
+          "formula": "5",
+          "forced": false
+        }
+      ],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell"
+      ]
+    },
+    "sleep_spell": {
+      "action_id": "sleep_spell",
+      "label": "Sleep (1st-Level, Slumber)",
+      "category": "power",
+      "requires": "@self.pools.spell_slots_1 > 0 && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": true,
+      "default_effects": [
+        {
+          "kind": "add_condition",
+          "target_scope": "target",
+          "target_key": "asleep",
+          "formula": "3",
+          "forced": false
+        }
+      ],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell"
+      ]
+    },
+    "detect_magic": {
+      "action_id": "detect_magic",
+      "label": "Detect Magic (1st-Level Ritual)",
+      "category": "power",
+      "requires": "@self.pools.spell_slots_1 > 0",
+      "pool_costs": {
+        "spell_slots_1": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": false,
+      "default_effects": [
+        {
+          "kind": "emit_message",
+          "target_scope": "self",
+          "target_key": "detect_magic",
+          "formula": "0",
+          "forced": false
+        }
+      ],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell"
+      ]
+    },
+    "scorching_ray": {
+      "action_id": "scorching_ray",
+      "label": "Scorching Ray (2nd-Level, 6d6 Fire)",
+      "category": "power",
+      "resolution_id": "d20_scorching_ray",
+      "requires": "@self.level >= 3 && @self.pools.spell_slots_2 > 0 && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {
+        "spell_slots_2": "1"
+      },
+      "allow_reactions": true,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell",
+        "attack"
+      ]
+    },
+    "moonbeam": {
+      "action_id": "moonbeam",
+      "label": "Moonbeam (2nd-Level, 2d10 Radiant)",
+      "category": "power",
+      "resolution_id": "d20_moonbeam_save",
+      "requires": "@self.level >= 3 && @self.pools.spell_slots_2 > 0 && exists(@target) && @target.pools.hp > 0",
+      "pool_costs": {
+        "spell_slots_2": "1"
+      },
+      "allow_reactions": false,
+      "requires_target": true,
+      "default_effects": [],
+      "preparable": true,
+      "tags": [
+        "action",
+        "spell"
       ]
     }
   },
@@ -1126,13 +3149,96 @@
     }
   },
   "decks": {},
-  "forms": {},
+  "forms": {
+    "wild_shape_wolf": {
+      "form_id": "wild_shape_wolf",
+      "label": "Dire Wolf (Wild Shape)",
+      "description": "SRD 5.1 beast form: STR 17, DEX 15, CON 15, 37 HP, Bite attack. Spells blocked while shifted.",
+      "requires": "has_tag(@self, 'class:druid')",
+      "pool_costs": {
+        "wild_shape_uses": "1"
+      },
+      "property_mode": "replace_subset",
+      "property_values": {
+        "str_score": 17,
+        "dex_score": 15,
+        "con_score": 15
+      },
+      "property_deltas": {},
+      "pool_policies": {
+        "hp": {
+          "mode": "separate_form_pool",
+          "initial_formula": "37",
+          "max_formula": "37",
+          "overflow_to_base": true,
+          "auto_revert_on_zero": true
+        }
+      },
+      "action_mode": "merge",
+      "granted_actions": [
+        "bite_attack"
+      ],
+      "blocked_tags": [
+        "spell"
+      ],
+      "granted_tags": [
+        "wild_shape",
+        "beast_form"
+      ],
+      "gear_handling": "merge_into_form",
+      "suppress_gear_auras": true,
+      "default_duration_turns": 60,
+      "size_category": "large"
+    },
+    "wild_shape_brown_bear": {
+      "form_id": "wild_shape_brown_bear",
+      "label": "Brown Bear (Wild Shape)",
+      "description": "SRD 5.1 beast form: STR 19, DEX 10, CON 16, 34 HP, Bite & Claw attacks. Spells blocked while shifted.",
+      "requires": "has_tag(@self, 'class:druid')",
+      "pool_costs": {
+        "wild_shape_uses": "1"
+      },
+      "property_mode": "replace_subset",
+      "property_values": {
+        "str_score": 19,
+        "dex_score": 10,
+        "con_score": 16
+      },
+      "property_deltas": {},
+      "pool_policies": {
+        "hp": {
+          "mode": "separate_form_pool",
+          "initial_formula": "34",
+          "max_formula": "34",
+          "overflow_to_base": true,
+          "auto_revert_on_zero": true
+        }
+      },
+      "action_mode": "merge",
+      "granted_actions": [
+        "bite_attack",
+        "claw_attack"
+      ],
+      "blocked_tags": [
+        "spell"
+      ],
+      "granted_tags": [
+        "wild_shape",
+        "beast_form"
+      ],
+      "gear_handling": "merge_into_form",
+      "suppress_gear_auras": true,
+      "default_duration_turns": 60,
+      "size_category": "large"
+    }
+  },
   "flow_config": {
     "default_mode": "round_initiative",
     "initiative_formula": "@self.initiative_bonus",
     "turn_pool_resets": [
       "reaction_token"
     ],
+    "preparation_limit_formula": "max(1, max(@self.int_mod, @self.wis_mod, @self.cha_mod) + @self.level)",
     "recovery_tiers": {
       "short_rest": {
         "tier_id": "short_rest",
@@ -1142,6 +3248,7 @@
           "short_rest"
         ],
         "clears_non_persistent_conditions": false,
+        "allows_capability_preparation": false,
         "is_default": true
       },
       "long_rest": {
@@ -1153,8 +3260,38 @@
           "long_rest"
         ],
         "clears_non_persistent_conditions": true,
+        "allows_capability_preparation": true,
         "is_default": false
       }
+    }
+  },
+  "covert_ops": {
+    "stealth": {
+      "hide_action_ids": [
+        "stealth_check"
+      ],
+      "hidden_condition_ids": [
+        "hidden"
+      ],
+      "detection_action_ids": [
+        "perception_check",
+        "skill_check"
+      ],
+      "awareness_levels": [
+        "unaware",
+        "suspected",
+        "searching",
+        "detected"
+      ],
+      "detected_level": "detected",
+      "unaware_level": "unaware",
+      "visible_levels": [],
+      "sensory_bypass_tags": {},
+      "sync_hidden_condition_on_detect": true,
+      "noisy_action_tags": [
+        "attack",
+        "spell"
+      ]
     }
   },
   "inventory_config": {

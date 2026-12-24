@@ -62,6 +62,7 @@ from app.ruleset_vm import (
     is_target_visible_to_observer,
     list_available_forms,
     list_disguise_presets,
+    prepare_capabilities,
     propose_time_skip,
     remove_worn_item,
     replay_events,
@@ -2371,8 +2372,75 @@ class MudSessionEngine:
             lines.append(f"Recovered pools: {pools_fmt}")
         if clearable_conds:
             lines.append(f"Cleared conditions: {', '.join(clearable_conds)}")
+        actor_after = self.state.entities.get(self.active_entity_id)
+        if (
+            selected_tier is not None
+            and selected_tier.allows_capability_preparation
+            and actor_after is not None
+            and "prepares_capabilities" in actor_after.tags
+        ):
+            lines.append(
+                "You may adjust your prepared capabilities using `prepare <action_id ...>`."
+            )
         lines.extend(self._evaluate_world_progress())
         return self._make_turn_result(raw=raw, category="time_control", lines=lines)
+
+    def _handle_prepare_cmd(self, raw: str, tokens: list[str], seat_id: str) -> MudTurnResult:
+        actor = self.state.entities[self.active_entity_id]
+        preparable_ids = sorted(aid for aid, act in self.ruleset.actions.items() if act.preparable)
+        if not preparable_ids:
+            return self._make_turn_result(
+                raw=raw,
+                category="system",
+                lines=("This ruleset has no preparable capabilities.",),
+            )
+        sub_args = [tok.strip() for tok in tokens[1:] if tok.strip()]
+        if not sub_args or sub_args[0].lower() in {"list", "status"}:
+            limit_note = ""
+            if self.ruleset.flow_config.preparation_limit_formula is not None:
+                from app.ruleset_vm import evaluate_formula
+
+                view = compute_entity_view(self.ruleset, actor)
+                raw_lim = evaluate_formula(
+                    self.ruleset.flow_config.preparation_limit_formula,
+                    {"@self": view.to_eval_context()},
+                )
+                if isinstance(raw_lim, (int, float)) and not isinstance(raw_lim, bool):
+                    limit_note = f" (limit {max(1, int(raw_lim))})"
+            cur_list = ", ".join(actor.prepared_actions) if actor.prepared_actions else "none"
+            avail_list = ", ".join(preparable_ids)
+            return self._make_turn_result(
+                raw=raw,
+                category="observation",
+                lines=(
+                    f"Prepared{limit_note}: {cur_list}",
+                    f"Preparable: {avail_list}",
+                    "Usage: prepare <action_id> [action_id ...]",
+                ),
+            )
+        try:
+            res = prepare_capabilities(
+                self.ruleset,
+                self.state,
+                self.active_entity_id,
+                sub_args,
+                actor_seat_id=seat_id,
+            )
+        except (KeyError, ValueError) as exc:
+            return self._make_turn_result(
+                raw=raw,
+                category="error",
+                lines=(str(exc),),
+                error=str(exc),
+            )
+        self._append_events(res.events, res.state)
+        prepared_now = res.state.entities[self.active_entity_id].prepared_actions
+        label = ", ".join(prepared_now) if prepared_now else "none"
+        return self._make_turn_result(
+            raw=raw,
+            category="action",
+            lines=(f"Prepared capabilities updated: {label}",),
+        )
 
     def _handle_manual_roll_cmd(self, raw: str, tokens: list[str]) -> MudTurnResult:
         sub = tokens[1].lower() if len(tokens) > 1 else "status"
@@ -3344,6 +3412,8 @@ class MudSessionEngine:
             return self._handle_unlock(raw, tokens[1:])
         if cmd_word in {"rest", "recover", "camp"}:
             return self._handle_rest(raw, eff_seat, tokens[1:])
+        if cmd_word == "prepare":
+            return self._handle_prepare_cmd(raw, tokens, eff_seat)
         if cmd_word in {"search", "investigate", "open"}:
             room = self._current_room()
             rem_tok = " ".join(
