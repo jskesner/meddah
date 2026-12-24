@@ -213,12 +213,15 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
     )
     eng_d20 = MudSessionEngine(meta_d20, d20_rs, ruleset_path=d20_path)
     assert eng_d20.adventure.title == "The Sunken Crypt of Ashfall"
+    assert eng_d20.state.entities["pc_lead"].name == "Rowan Vance"
 
-    # ward_shield is locked at start until Ward Litany + astrolabe check are completed
+    # Authentic SRD Fighter kit: no artificial lock on ward_shield, AC 18 from chain mail + shield
+    from app.ruleset_vm import compute_entity_view
+
+    rowan_view = compute_entity_view(d20_rs, eng_d20.state.entities["pc_lead"])
+    assert rowan_view.properties["armor_class"] == 18
     acts_start = eng_d20.execute_command("actions")
-    assert any("ward_shield (" in ln and "[LOCKED:" in ln for ln in acts_start.output_lines)
-    locked_ward = eng_d20.execute_command("use ward_shield")
-    assert locked_ward.error == "Action is locked."
+    assert all("ward_shield (" not in ln or "[LOCKED:" not in ln for ln in acts_start.output_lines)
 
     # Briefing, quest, hint, dialogue, prop reveal, take/drop/use consumable
     brief = eng_d20.execute_command("briefing")
@@ -238,7 +241,7 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
     assert "Dropped" in "\n".join(drop_res.output_lines)
     assert eng_d20.execute_command("take healing_draught").error is None
 
-    # Watchtower: astrolabe requires Archivist Shade seal dialogue first, then unlocks ward_shield
+    # Watchtower: astrolabe requires Archivist Shade seal dialogue first, then uses real wis_save
     eng_d20.execute_command("south")
     eng_d20.execute_command("east")
     early_astro = eng_d20.execute_command("search fallen_astrolabe")
@@ -247,13 +250,11 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
 
     seal_talk = eng_d20.execute_command("ask npc_archivist_shade about seal")
     assert "learned_ward_litany" in eng_d20.story_flags
-    assert "ward_shield" in "\n".join(seal_talk.output_lines)
+    assert "Wisdom saving throw" in "\n".join(seal_talk.output_lines)
     while "astrolabe_lore" not in eng_d20.story_flags:
         if eng_d20.state.entities["pc_lead"].pools["hp"] <= 4:
             eng_d20.execute_command("rest")
         eng_d20.execute_command("search fallen_astrolabe")
-    acts_unlocked = eng_d20.execute_command("actions")
-    assert all("[LOCKED:" not in ln for ln in acts_unlocked.output_lines)
     eng_d20.execute_command("rest")
     eng_d20.execute_command("west")
     eng_d20.execute_command("north")
@@ -268,6 +269,8 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
     assert eng_d20.execute_command("rest").error is not None
 
     while "npc_crypt_warden" not in eng_d20.defeated_npcs:
+        if eng_d20.state.entities["pc_lead"].pools["hp"] <= 5:
+            eng_d20.execute_command("use second_wind")
         eng_d20.execute_command("use melee_strike npc_crypt_warden")
     dead_hit = eng_d20.execute_command("use melee_strike npc_crypt_warden")
     assert any("already defeated" in ln for ln in dead_hit.output_lines)
@@ -285,17 +288,10 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
     assert rest_ok.error is None
     assert eng_d20.verify_replay_hash() is True
 
-    # Bone Sentinel boss rebounds attacks without warded_shield, then falls once ward_shield is up
+    # Bone Sentinel boss takes direct SRD weapon strikes (no artificial shield-only lock)
     eng_d20.execute_command("north")
     before_boss_hp = eng_d20.state.entities["npc_bone_sentinel"].pools["hp"]
-    rebound = eng_d20.execute_command("use melee_strike npc_bone_sentinel")
-    assert any("arcane shell" in ln.lower() for ln in rebound.output_lines)
-    assert eng_d20.state.entities["npc_bone_sentinel"].pools["hp"] == before_boss_hp
-
-    ward_res = eng_d20.execute_command("use ward_shield")
-    assert ward_res.error is None
-    assert "warded_shield" in eng_d20.state.entities["pc_lead"].conditions
-    for _ in range(4):
+    for _ in range(8):
         eng_d20.execute_command("use melee_strike npc_bone_sentinel")
         if eng_d20.state.entities["npc_bone_sentinel"].pools["hp"] < before_boss_hp:
             break
@@ -334,3 +330,84 @@ def test_mud_showcase_adventures_dialogue_props_gates_combat_rest_and_rewind(
     assert eng_2d6.state.entities["pc_lead"].pools["stress"] == 0
     assert eng_2d6.state.entities["pc_lead"].pools["playbook_xp"] == 3
     assert eng_2d6.verify_replay_hash() is True
+
+
+def test_action_unlock_requirements_and_vulnerable_condition_engine_mechanics() -> None:
+    """Keep generic engine coverage for action_unlock_requirements & boss condition shields."""
+    from app.cli.models import ActionUnlockSpec, AdventureModuleSpec, AdventureNpcSpec, RoomNodeSpec
+    from app.ruleset_vm import ActionBlock, ConditionBlock, EffectSpec
+
+    base_rs = _make_covert_and_forms_engine().ruleset
+    attack_action = next(iter(base_rs.actions))
+    rs = base_rs.model_copy(
+        update={
+            "conditions": {
+                **base_rs.conditions,
+                "warded": ConditionBlock(condition_id="warded", label="Warded"),
+            },
+            "actions": {
+                **base_rs.actions,
+                "raise_ward": ActionBlock(
+                    action_id="raise_ward",
+                    label="Raise Ward",
+                    category="action",
+                    default_effects=(
+                        EffectSpec(
+                            kind="add_condition",
+                            target_scope="self",
+                            target_key="warded",
+                            formula="1",
+                        ),
+                    ),
+                ),
+            },
+        }
+    )
+    adv = AdventureModuleSpec(
+        module_id="synth_unlock_test",
+        title="Unlock Test",
+        ruleset_id=rs.manifest.package_id,
+        start_room_id="r1",
+        rooms=(
+            RoomNodeSpec(
+                room_id="r1",
+                name="Hall",
+                description="Test hall.",
+                npc_ids=("boss_1",),
+            ),
+        ),
+        npcs=(
+            AdventureNpcSpec(
+                entity_id="boss_1",
+                name="Shielded Golem",
+                room_id="r1",
+                role="boss",
+                description="Protected by a ward.",
+                greeting="Clank!",
+                vulnerable_only_if_actor_condition="warded",
+                invulnerable_narrative="Your strike rebounds off its arcane shell!",
+            ),
+        ),
+        action_unlock_requirements={
+            "raise_ward": ActionUnlockSpec(
+                required_flag="learned_ward",
+                locked_description="Ward is sealed until learned.",
+            )
+        },
+    )
+    meta = CampaignMetadata(
+        campaign_id="camp_unlock",
+        name="Unlock Test",
+        ruleset_id=rs.manifest.package_id,
+        ruleset_hash=rs.content_hash(),
+        scene_seed="unlock_seed",
+    )
+    eng = MudSessionEngine(meta, rs, adventure=adv)
+    locked = eng.execute_command("use raise_ward")
+    assert locked.error == "Action is locked."
+    rebound = eng.execute_command(f"use {attack_action} boss_1")
+    assert any("arcane shell" in ln.lower() for ln in rebound.output_lines)
+    eng.story_flags.add("learned_ward")
+    ward_ok = eng.execute_command("use raise_ward")
+    assert ward_ok.error is None
+    assert "warded" in eng.state.entities["pc_lead"].conditions

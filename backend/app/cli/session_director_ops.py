@@ -348,21 +348,28 @@ def seed_phase4_quest_and_plan_state(rt: SessionRuntime) -> None:
 
     if adv.fronts:
         fronts: dict[str, FrontThreatSpec] = {}
-        updated_clocks = dict(rt.engine.state.clocks)
-        clocks_changed = False
+        existing_clocks = dict(rt.engine.state.clocks)
         for raw_fr in adv.fronts:
             fr_obj = FrontThreatSpec.model_validate(raw_fr)
-            if fr_obj.clock_id in updated_clocks:
-                cur_clk = min(fr_obj.segments, max(0, updated_clocks[fr_obj.clock_id]))
+            if fr_obj.clock_id in existing_clocks:
+                cur_clk = min(fr_obj.segments, max(0, existing_clocks[fr_obj.clock_id]))
                 fr_obj = fr_obj.model_copy(
                     update={"current_value": cur_clk, "resolved": cur_clk >= fr_obj.segments}
                 )
             else:
-                updated_clocks[fr_obj.clock_id] = fr_obj.current_value
-                clocks_changed = True
+                existing_clocks[fr_obj.clock_id] = fr_obj.current_value
+                rt.engine._apply_new_event(
+                    VmEvent(
+                        event_id=rt.engine._next_event_id(),
+                        event_type="CLOCK_ADVANCED",
+                        actor_id=f"front:{fr_obj.front_id}",
+                        payload={
+                            "clock_id": fr_obj.clock_id,
+                            "new_value": fr_obj.current_value,
+                        },
+                    )
+                )
             fronts[fr_obj.front_id] = fr_obj
-        if clocks_changed:
-            rt.engine.state = rt.engine.state.model_copy(update={"clocks": updated_clocks})
     else:
         fronts = {
             f"front_{cid}": FrontThreatSpec(

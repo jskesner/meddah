@@ -1,16 +1,16 @@
 {
   "module_id": "lighthouse_at_devils_reef",
   "title": "The Lighthouse at Devil's Reef",
-  "subtitle": "Grimdark Percentile d100 Horror & Investigation",
+  "subtitle": "Grimdark Percentile d100 Horror — 3-Act Coastal Investigation",
   "ruleset_id": "grimdark_d100_investigative",
   "opening_briefing": [
     "November gale winds tear across Devil's Reef, where the lighthouse lamp has shifted from amber warning to an unnatural violet stare.",
-    "Three ships have grounded since Tuesday. Dr. Arthur Blackwood awaits you on the storm pier with half-burnt telegrams.",
-    "Gather three solid leads (`clues_uncovered`), recover the keeper's iron key, withstand the horrors in the surf-caves, and disrupt the Fresnel prism at the summit."
+    "You are Clara Marlowe, a coastal private investigator summoned after three ships grounded on clear bearings. Dr. Arthur Blackwood awaits you on the storm pier.",
+    "Check the Fog Signal House and Radio Shack (`#maritime-distress`), investigate the sea caves and tide grotto for the pelagic rite, and ascend the lighthouse gallery to shatter, banish, or quarantine the violet prism."
   ],
   "victory_epilogue": [
-    "A heavy brass wrench meets the violet prism inside the Fresnel lens. Glass chimes once—then shatters into harmless grey dust.",
-    "Below the gallery, the crushing pressure behind your eyes breaks cleanly as ordinary golden lantern oil catches once more.",
+    "The violet corona above Devil's Reef breaks cleanly into harmless darkness as ordinary golden harbor oil catches once more.",
+    "Below the gallery, the crushing pressure behind your eyes eases into clean Atlantic salt wind.",
     "You have survived and broken the nightmare of Devil's Reef!"
   ],
   "defeat_epilogue": [
@@ -19,20 +19,98 @@
   ],
   "defeat_pool_id": "sanity",
   "start_room_id": "storm_pier",
+  "flow_mode": "freeform",
+  "campaign_structure_mode": "serialized_acts",
+  "act_titles": [
+    "Act I: The Gale & Distress Band",
+    "Act II: Beneath Devil's Reef",
+    "Act III: The Violet Gallery"
+  ],
+  "recommended_theme": "obsidian_grimdark",
+  "default_time_of_day": "night",
+  "world_clock_start_seconds": 79200,
+  "pc_name": "Clara Marlowe",
+  "pc_archetype_id": "private_investigator",
+  "pc_background": "Maritime Claims Investigator",
+  "pc_motivation": "Account for three missing mail packets and stop tonight's steamer from wrecking on Devil's Reef.",
+  "pc_biography": "Former insurance adjuster for the northern shipping syndicate, Clara Marlowe carries a service revolver, a sharp eye for altered manifests, and stubborn nerve against salt-soaked folklore.",
+  "pc_loadout": [
+    {
+      "item_id": "service_revolver",
+      "slot": "main_hand"
+    },
+    {
+      "item_id": "oilskin_coat",
+      "wear": true
+    }
+  ],
   "starter_item_ids": [
     "storm_lantern",
-    "field_notebook"
+    "field_notebook",
+    "service_revolver",
+    "oilskin_coat"
+  ],
+  "languages": [
+    {
+      "language_id": "common",
+      "label": "Common",
+      "family_group": "standard",
+      "script_alphabet": "latin"
+    },
+    {
+      "language_id": "pelagic_cipher",
+      "label": "Pelagic Cipher",
+      "family_group": "maritime_occult",
+      "script_alphabet": "wave_glyphs",
+      "is_secret_cant": true
+    }
+  ],
+  "comms_channels": [
+    {
+      "preset_id": "maritime_distress",
+      "label": "Maritime Distress Band",
+      "frequency_or_address": "156.8 MHz",
+      "aliases": [
+        "distress",
+        "vhf16"
+      ],
+      "semantic_tags": [
+        "radio",
+        "maritime"
+      ],
+      "tier": "canonical_ruleset",
+      "is_encrypted": false
+    },
+    {
+      "preset_id": "coast_guard_relay",
+      "label": "Coast Guard Relay",
+      "frequency_or_address": "#maritime-distress",
+      "aliases": [
+        "relay",
+        "guard"
+      ],
+      "semantic_tags": [
+        "radio",
+        "emergency"
+      ],
+      "location_scope": "radio_shack",
+      "tier": "canonical_ruleset",
+      "is_encrypted": false
+    }
   ],
   "rooms": [
     {
       "room_id": "storm_pier",
       "name": "Storm-Lashed Pier",
       "floor_index": 0,
-      "description": "Salt spray freezes along splintered pilings where Dr. Blackwood shields a fluttering oil lantern against the surf.",
+      "z_stratum": "Z0",
+      "exposure_type": "outdoor",
+      "description": "Salt spray freezes along splintered pilings where Dr. Blackwood shields a fluttering oil lantern between the fog signal house west, the quay north, and the lighthouse rotunda east.",
       "ambient_entry_text": "Violet light sweeps sluggishly across churning black swells.",
       "exits": {
         "north": "boathouse_quay",
-        "east": "lighthouse_base"
+        "east": "lighthouse_base",
+        "west": "fog_signal_house"
       },
       "npc_ids": [
         "comp_blackwood"
@@ -51,6 +129,11 @@
           "short_description": "A splintered launch wedged between basalt teeth, smeared with copperish brine.",
           "examine_text": "No oars remain, only claw-deep gouges in the gunwale and a waterproof leather dispatch pouch.",
           "check_action_id": "investigate_clue",
+          "success_tier_ids": [
+            "critical",
+            "special",
+            "regular"
+          ],
           "success_text": "You record anomalous tide-mark readings and pocket a torn shipping log.",
           "failure_text": "Ice-cold spray blinds you momentarily; step back and examine the skiff again carefully.",
           "grants_flag": "found_skiff_log",
@@ -59,13 +142,95 @@
       ]
     },
     {
+      "room_id": "fog_signal_house",
+      "name": "Fog Signal House",
+      "floor_index": 0,
+      "z_stratum": "Z0",
+      "exposure_type": "indoor",
+      "description": "Brass compressed-air tanks line damp brick walls beneath a silent diaphone horn connecting the pier east to the radio shack north.",
+      "ambient_entry_text": "A low resonant hum vibrates straight through your boot soles.",
+      "exits": {
+        "east": "storm_pier",
+        "north": "radio_shack"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "steam whistle valve"
+      ],
+      "props": [
+        {
+          "prop_id": "steam_whistle_valve",
+          "name": "Steam Whistle Manifold",
+          "aliases": [
+            "valve",
+            "whistle",
+            "horn"
+          ],
+          "short_description": "A frozen copper air-valve humming at an unnatural bass pitch.",
+          "examine_text": "Pressing your ear to the pipe isolates rhythmic clicks repeating beneath the reef.",
+          "check_action_id": "listen_roll",
+          "success_tier_ids": [
+            "success"
+          ],
+          "success_text": "You distinguish regular Morse intervals pulsing underneath the crashing tide—someone is transmitting from inside the reef!",
+          "failure_text": "Gale wind whistles through the shutters; wait for a lull and listen again.",
+          "grants_flag": "heard_subsurface_hum",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "radio_shack",
+      "name": "Coastal Radio Shack",
+      "floor_index": 0,
+      "z_stratum": "Z0",
+      "exposure_type": "indoor",
+      "description": "Vacuum tubes glow dull amber above a salt-pitted Marconi transceiver tuned to 156.8 MHz (`#maritime-distress`), while Operator Greaves hunches over torn paper tapes.",
+      "ambient_entry_text": "White static crackles steadily through Bakelite headphones.",
+      "exits": {
+        "south": "fog_signal_house",
+        "east": "boathouse_quay"
+      },
+      "npc_ids": [
+        "npc_operator_greaves"
+      ],
+      "prop_notes": [
+        "marconi transceiver"
+      ],
+      "props": [
+        {
+          "prop_id": "marconi_transceiver",
+          "name": "Marconi Distress Transceiver",
+          "aliases": [
+            "transceiver",
+            "radio",
+            "marconi"
+          ],
+          "short_description": "A heavy mahogany wireless rig locked onto the maritime distress band.",
+          "examine_text": "Stacks of coiled dispatch logs conceal an annotated codebook matching the reef's pulse.",
+          "check_action_id": "library_research",
+          "success_tier_ids": [
+            "success"
+          ],
+          "success_text": "You cross-reference the distress tapes and recover the Pelagic Cipher Codebook!",
+          "failure_text": "Static drowns the carrier wave; re-index the tape reel and try again.",
+          "reveals_item_id": "cipher_codebook",
+          "grants_flag": "decoded_distress_band",
+          "one_time": false
+        }
+      ]
+    },
+    {
       "room_id": "boathouse_quay",
       "name": "Quay Boathouse",
       "floor_index": 0,
-      "description": "Tarred rope coils hang beside a damp slipway leading down into floodlit sea caves and north toward the keeper's cottage.",
+      "z_stratum": "Z0",
+      "exposure_type": "outdoor",
+      "description": "Tarred rope coils hang beside a damp slipway descending into sea caves, with the radio shack west and the keeper's cottage north.",
       "ambient_entry_text": "The winch chain hums faintly with deep sub-surface vibrations.",
       "exits": {
         "south": "storm_pier",
+        "west": "radio_shack",
         "north": "keeper_cottage",
         "down": "sea_cave_cistern"
       },
@@ -87,6 +252,11 @@
           "short_description": "A salt-warped desk ledger pinned beside an emergency medical locker.",
           "examine_text": "Margins repeat identical coordinates beneath a tin of pungent ammonium salts.",
           "check_action_id": "investigate_clue",
+          "success_tier_ids": [
+            "critical",
+            "special",
+            "regular"
+          ],
           "success_text": "You decode the ciphered tide annotations and salvage a phial of Smelling Salts from the cabinet!",
           "failure_text": "Smudged ink makes your head throb, though the unlocked cabinet holds smelling salts within reach.",
           "grants_flag": "studied_tide_ledger",
@@ -99,10 +269,13 @@
       "room_id": "keeper_cottage",
       "name": "Keeper's Stone Cottage",
       "floor_index": 0,
-      "description": "A cold peat hearth illuminates salt-stained maritime charts and a heavy riveted strongbox bolted beneath the bunk.",
+      "z_stratum": "Z0",
+      "exposure_type": "indoor",
+      "description": "A cold peat hearth illuminates salt-stained maritime charts, a heavy strongbox under the cot, and a narrow door east into the kelp drying shed.",
       "ambient_entry_text": "Every brass pendulum on the mantelpiece ticks backward by halves.",
       "exits": {
-        "south": "boathouse_quay"
+        "south": "boathouse_quay",
+        "east": "kelp_drying_shed"
       },
       "npc_ids": [],
       "prop_notes": [
@@ -119,7 +292,10 @@
           ],
           "short_description": "Leather-bound watch entries ending abruptly three nights ago.",
           "examine_text": "Thick charcoal scrawls describe 'a second moon rising inside the prism oil'.",
-          "check_action_id": "investigate_clue",
+          "check_action_id": "library_research",
+          "success_tier_ids": [
+            "success"
+          ],
           "success_text": "Cross-referencing the handwriting confirms the tower door opens only with the Keeper's Iron Key.",
           "failure_text": "The frantic handwriting slips from focus for a second—take a breath and inspect it again.",
           "grants_flag": "read_keepers_journal",
@@ -142,16 +318,59 @@
       ]
     },
     {
+      "room_id": "kelp_drying_shed",
+      "name": "Kelp Drying Shed",
+      "floor_index": 0,
+      "z_stratum": "Z0",
+      "exposure_type": "indoor",
+      "description": "Curtains of blackened kelp hang above brine barrels and an iron chute descending into the tide grotto.",
+      "ambient_entry_text": "Salt crystals rattle softly in the timber rafters.",
+      "exits": {
+        "west": "keeper_cottage",
+        "down": "tide_grotto"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "brine crate"
+      ],
+      "props": [
+        {
+          "prop_id": "brine_crate",
+          "name": "Copper-Bound Brine Crate",
+          "aliases": [
+            "crate",
+            "brine"
+          ],
+          "short_description": "A salvage packing crate stamped with Trinity survey markings.",
+          "examine_text": "Nestled in oiled felt lies a heavy silver tuning fork inscribed with harmonic notches.",
+          "check_action_id": "investigate_clue",
+          "success_tier_ids": [
+            "critical",
+            "special",
+            "regular"
+          ],
+          "success_text": "You unwrap an intact Silver Tuning Fork tuned precisely to counter the lighthouse prism's pitch!",
+          "failure_text": "Brine stings your knuckles on the corroded lid; steady your grip and pry it open again.",
+          "reveals_item_id": "silver_tuning_fork",
+          "grants_flag": "found_tuning_fork",
+          "one_time": false
+        }
+      ]
+    },
+    {
       "room_id": "sea_cave_cistern",
       "name": "Submerged Sea-Cave Cistern",
       "floor_index": -1,
-      "description": "Black tidewater laps around a basalt pillar carved with rings older than any coastal chart.",
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
+      "description": "Black tidewater laps around a basalt pillar carved with rings older than any coastal chart, opening east into a cavernous tide grotto.",
       "ambient_entry_text": "An oily phosphorescence ripples across the underground pool.",
       "entry_hazard_action_id": "witness_horror",
       "entry_hazard_flag": "cistern_vision_seen",
       "entry_hazard_text": "Through the dark mirror of the cistern, something pale and multi-eyed opens beneath the keel stones!",
       "exits": {
-        "up": "boathouse_quay"
+        "up": "boathouse_quay",
+        "east": "tide_grotto"
       },
       "npc_ids": [],
       "prop_notes": [
@@ -168,10 +387,142 @@
           ],
           "short_description": "Basalt carved with counter-spiral geometry matching the lighthouse lens.",
           "examine_text": "Faint copper rivets mark a fracture flaw in the resonance pattern.",
-          "check_action_id": "investigate_clue",
-          "success_text": "You trace the harmonic fault-line—proof that shattering the lantern prism will collapse the reef resonance!",
-          "failure_text": "The spiral carving twists your depth perception; recover with smelling salts or push your luck.",
+          "check_action_id": "occult_research",
+          "success_tier_ids": [
+            "success"
+          ],
+          "success_text": "You trace the Pelagic counter-glyphs—proof that harmonic banishment or shattering the prism will silence the reef!",
+          "failure_text": "The spiral carving twists your depth perception; calm your nerves and examine the glyphs again.",
           "grants_flag": "discovered_counter_glyph",
+          "one_time": false
+        }
+      ]
+    },
+    {
+      "room_id": "tide_grotto",
+      "name": "Echoing Tide Grotto",
+      "floor_index": -1,
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
+      "description": "Cold surf surges around a barnacled shrine below the drying shed while pale shadows cling to wet ledges leading south to the oil vault.",
+      "ambient_entry_text": "Water drops chime in precise eerie sevenths against limestone.",
+      "exits": {
+        "west": "sea_cave_cistern",
+        "up": "kelp_drying_shed",
+        "south": "basement_oil_vault"
+      },
+      "npc_ids": [
+        "npc_reef_stalker"
+      ],
+      "prop_notes": [
+        "drowned shrine"
+      ],
+      "props": [
+        {
+          "prop_id": "drowned_shrine",
+          "name": "Drowned Basalt Shrine",
+          "aliases": [
+            "shrine",
+            "altar"
+          ],
+          "short_description": "A flooded slab inlaid with brass astrolabe arcs matching the lighthouse prism.",
+          "examine_text": "Wet charcoal rubbings preserve the full Pelagic Rite alongside its silencing counter-chord.",
+          "check_action_id": "occult_research",
+          "success_tier_ids": [
+            "success"
+          ],
+          "success_text": "You secure a dry rubbing of the Pelagic Rite—unlocking the lighthouse watchroom's blind spot!",
+          "failure_text": "Tide spray blurs the chalk lines; wait for the swell to recede and copy them again.",
+          "reveals_item_id": "pelagic_rubbing",
+          "grants_flag": "decoded_pelagic_rite",
+          "one_time": false
+        }
+      ],
+      "vtt_map": {
+        "scene_id": "scene_tide_grotto",
+        "room_id": "tide_grotto",
+        "floor_id": "floor_-1",
+        "scale": {
+          "topology": "square",
+          "diagonal_metric": "chebyshev",
+          "cell_distance": 5.0,
+          "distance_unit": "ft",
+          "scale_preset": "skirmish",
+          "width_cells": 12,
+          "height_cells": 10
+        },
+        "cell_elevations": {
+          "5,4": 1.0,
+          "6,4": 1.0
+        },
+        "difficult_cells": [
+          "2,2",
+          "3,2",
+          "9,7",
+          "10,7"
+        ],
+        "walls": [
+          {
+            "wall_id": "grotto_shelf",
+            "x1": 2.0,
+            "y1": 6.0,
+            "x2": 5.0,
+            "y2": 6.0,
+            "movement_block": "normal",
+            "sight_block": "terrain_ledge",
+            "light_block": false,
+            "cover_grade": "half"
+          }
+        ],
+        "lights": [
+          {
+            "light_id": "grotto_bio_glow",
+            "x": 6.0,
+            "y": 4.0,
+            "bright_radius_cells": 4.0,
+            "dim_radius_cells": 8.0,
+            "color_tint": "#6cf0d8",
+            "enabled": true
+          }
+        ]
+      }
+    },
+    {
+      "room_id": "basement_oil_vault",
+      "name": "Basement Paraffin Vault",
+      "floor_index": -1,
+      "z_stratum": "Z-1",
+      "exposure_type": "underground",
+      "description": "Heavy brass tanks pump pressurized paraffin upward to the lighthouse gallery via a riveted manifold directly beneath the rotunda stairs.",
+      "ambient_entry_text": "Warm kerosene fumes hang thick beneath the vaulted ceiling.",
+      "exits": {
+        "north": "tide_grotto",
+        "up": "lighthouse_base"
+      },
+      "npc_ids": [],
+      "prop_notes": [
+        "paraffin manifold"
+      ],
+      "props": [
+        {
+          "prop_id": "paraffin_manifold",
+          "name": "Paraffin Feed Manifold",
+          "aliases": [
+            "manifold",
+            "valve",
+            "pump"
+          ],
+          "short_description": "Copper pressure valves governing the beacon's fuel feed and stairwell latch.",
+          "examine_text": "Bleeder pins reveal a manual bypass that drops pressure on the tower grille above.",
+          "check_action_id": "investigate_clue",
+          "success_tier_ids": [
+            "critical",
+            "special",
+            "regular"
+          ],
+          "success_text": "Pressure hisses clear! You release the hydraulic latch barring the stairwell overhead.",
+          "failure_text": "A stiff brass collar resists your wrench; steady your footing and try again.",
+          "grants_flag": "manifold_cut",
           "one_time": false
         }
       ]
@@ -180,17 +531,21 @@
       "room_id": "lighthouse_base",
       "name": "Lighthouse Entrance Rotunda",
       "floor_index": 0,
+      "z_stratum": "Z0",
+      "exposure_type": "indoor",
       "description": "Damp spiral iron stairs climb upward past flaking whitewash where the Hollowed Keeper stands rigid beside an iron grille.",
       "ambient_entry_text": "Wet footsteps echo vertically from the lantern room high overhead.",
       "exits": {
         "west": "storm_pier",
+        "down": "basement_oil_vault",
         "up": "watchroom_landing"
       },
       "exit_gates": {
         "up": {
           "required_item_id": "tower_iron_key",
-          "locked_description": "The wrought-iron stairwell grille (`up`) is padlocked with a rusted sea-iron clasp (`tower_iron_key` needed from the Keeper's Cottage).",
-          "unlock_description": "You turn the Tower Iron Key in the brine-crusted lock and push up onto the iron stairs."
+          "required_flag": "manifold_cut",
+          "locked_description": "The wrought-iron stairwell grille (`up`) is padlocked with a rusted sea-iron clasp (needs `tower_iron_key` or releasing the `manifold_cut` latch below).",
+          "unlock_description": "You open the brine-crusted grille and step upward onto the spiral iron stairs."
         }
       },
       "npc_ids": [
@@ -199,12 +554,57 @@
       "prop_notes": [
         "iron stairwell grille"
       ],
-      "props": []
+      "props": [],
+      "vtt_map": {
+        "scene_id": "scene_lighthouse_base",
+        "room_id": "lighthouse_base",
+        "floor_id": "floor_0",
+        "scale": {
+          "topology": "square",
+          "diagonal_metric": "chebyshev",
+          "cell_distance": 5.0,
+          "distance_unit": "ft",
+          "scale_preset": "skirmish",
+          "width_cells": 10,
+          "height_cells": 10
+        },
+        "cell_elevations": {
+          "4,1": 1.0,
+          "5,1": 1.0
+        },
+        "difficult_cells": [],
+        "walls": [
+          {
+            "wall_id": "lh_grille",
+            "x1": 3.0,
+            "y1": 2.0,
+            "x2": 7.0,
+            "y2": 2.0,
+            "movement_block": "normal",
+            "sight_block": "none",
+            "light_block": false,
+            "door_state": "locked"
+          }
+        ],
+        "lights": [
+          {
+            "light_id": "lh_lantern",
+            "x": 5.0,
+            "y": 6.0,
+            "bright_radius_cells": 3.0,
+            "dim_radius_cells": 6.0,
+            "color_tint": "#ffd27d",
+            "enabled": true
+          }
+        ]
+      }
     },
     {
       "room_id": "watchroom_landing",
       "name": "Mid-Tower Watchroom Landing",
       "floor_index": 1,
+      "z_stratum": "Z+1",
+      "exposure_type": "windowed_indoor",
       "description": "Brass barometer needles spin in tight frantic circles around an observation desk overlooking Devil's Reef.",
       "ambient_entry_text": "Salt wind shrieks around cracked casement mullions.",
       "exits": {
@@ -215,8 +615,9 @@
         "up": {
           "required_clock_key": "clues_uncovered",
           "required_clock_min": 3,
-          "locked_description": "A shimmering violet barrier seals the trapdoor to the Lantern Gallery until you uncover enough evidence (`clues_uncovered >= 3`) to locate its blind spot.",
-          "unlock_description": "Armed with three solid investigative leads, you spot the dead-angle beneath the trapdoor and climb into the Lantern Gallery!"
+          "required_flag": "decoded_pelagic_rite",
+          "locked_description": "A shimmering violet barrier seals the trapdoor to the Lantern Gallery until you uncover three leads (`clues_uncovered >= 3`) or decode the Pelagic Rite.",
+          "unlock_description": "You spot the harmonic dead-angle beneath the trapdoor and climb into the Lantern Gallery!"
         }
       },
       "npc_ids": [],
@@ -234,6 +635,11 @@
           "short_description": "Stamped telegraph tape trailing out of an unplugged maritime receiver.",
           "examine_text": "The paper tape trembles despite zero battery current, recording impossible latitude lines.",
           "check_action_id": "investigate_clue",
+          "success_tier_ids": [
+            "critical",
+            "special",
+            "regular"
+          ],
           "success_text": "You correlate the telegraph pulses with the lantern mirror spacing!",
           "failure_text": "Your pulse spikes against the barometer needle—examine it again or push investigation.",
           "grants_flag": "decoded_harmonic_log",
@@ -245,7 +651,9 @@
       "room_id": "lantern_gallery",
       "name": "Lantern Gallery Summit",
       "floor_index": 2,
-      "description": "Great curved glass panes shudder around a blinding violet Fresnel Lens rotating above an iron catwalk.",
+      "z_stratum": "Z+2",
+      "exposure_type": "windowed_indoor",
+      "description": "Great curved glass panes shudder around a blinding violet Fresnel Lens flanked by an acoustic brass resonator and a sealed beacon archive.",
       "ambient_entry_text": "Violet corona arcs snap between the brass lamp ribs.",
       "entry_hazard_action_id": "witness_horror",
       "entry_hazard_flag": "summit_vision_seen",
@@ -255,7 +663,9 @@
       },
       "npc_ids": [],
       "prop_notes": [
-        "fresnel lens"
+        "fresnel lens",
+        "acoustic resonator",
+        "beacon log archive"
       ],
       "props": [
         {
@@ -271,16 +681,91 @@
           "check_action_id": "push_investigation",
           "success_tier_ids": [
             "critical",
-            "extreme",
-            "hard",
+            "special",
             "regular",
-            "failure"
+            "failure",
+            "fumble"
           ],
           "success_text": "Driving your pry-bar into the harmonic seam cracks the violet prism cleanly in two!",
           "grants_flag": "beacon_restored",
           "one_time": true
+        },
+        {
+          "prop_id": "acoustic_resonator",
+          "name": "Brass Acoustic Resonator",
+          "aliases": [
+            "resonator",
+            "fork"
+          ],
+          "short_description": "A notched mounting bracket tuned to cancel the prism's alien harmonic.",
+          "examine_text": "Striking the Silver Tuning Fork against this bracket banishes the resonance without shattering the harbor lens.",
+          "required_item_id": "silver_tuning_fork",
+          "missing_requirement_text": "You need the Silver Tuning Fork from the Kelp Drying Shed to sound the counter-chord.",
+          "success_text": "The silver fork rings pure and clear—peeling the violet distortion off the Fresnel glass until golden harbor light shines clean!",
+          "grants_flag": "beacon_banished",
+          "one_time": true
+        },
+        {
+          "prop_id": "beacon_log_archive",
+          "name": "Sealed Beacon Archive",
+          "aliases": [
+            "archive",
+            "shutter"
+          ],
+          "short_description": "Heavy lead shutters designed to isolate the prism beam until naval investigators arrive.",
+          "examine_text": "Applying the Pelagic Rite dampens the signal safely behind lead plates—keeping the reef secret contained.",
+          "required_flag": "decoded_pelagic_rite",
+          "missing_requirement_text": "Decode the Pelagic Rite in the Tide Grotto first to safely shutter the beacon.",
+          "success_text": "Lead shutters slam home over the violet prism, quarantining Devil's Reef in silence for the Coast Guard relay.",
+          "grants_flag": "beacon_contained_secret",
+          "one_time": true
         }
-      ]
+      ],
+      "vtt_map": {
+        "scene_id": "scene_lantern_gallery",
+        "room_id": "lantern_gallery",
+        "floor_id": "floor_2",
+        "scale": {
+          "topology": "square",
+          "diagonal_metric": "chebyshev",
+          "cell_distance": 5.0,
+          "distance_unit": "ft",
+          "scale_preset": "skirmish",
+          "width_cells": 10,
+          "height_cells": 10
+        },
+        "cell_elevations": {
+          "4,4": 1.0,
+          "5,4": 1.0,
+          "4,5": 1.0,
+          "5,5": 1.0
+        },
+        "difficult_cells": [],
+        "walls": [
+          {
+            "wall_id": "gallery_railing",
+            "x1": 1.0,
+            "y1": 1.0,
+            "x2": 9.0,
+            "y2": 1.0,
+            "movement_block": "normal",
+            "sight_block": "none",
+            "light_block": false,
+            "cover_grade": "half"
+          }
+        ],
+        "lights": [
+          {
+            "light_id": "gallery_violet_prism",
+            "x": 5.0,
+            "y": 5.0,
+            "bright_radius_cells": 6.0,
+            "dim_radius_cells": 10.0,
+            "color_tint": "#b27cff",
+            "enabled": true
+          }
+        ]
+      }
     }
   ],
   "npcs": [
@@ -289,8 +774,9 @@
       "name": "Dr. Arthur Blackwood",
       "room_id": "storm_pier",
       "role": "companion",
+      "archetype_id": "antiquarian",
       "description": "An intense university antiquarian clutching oilskin notebooks against the gale.",
-      "greeting": "\"Keep your nerves steady, Clara. Every bizarre phenomenon here leaves measurable physical traces—log three clear leads before stepping onto the lantern gallery.\"",
+      "greeting": "\"Keep your nerves steady, Clara. Check the skiff here, the radio shack west, or the quay boathouse north—log three clear leads before stepping onto the lantern gallery.\"",
       "stat_offset": 0,
       "topics": [
         {
@@ -300,7 +786,7 @@
             "lighthouse",
             "light"
           ],
-          "response": "\"Ordinary paraffin lamps don't bend starlight green. Check the skiff here, the quay boathouse north, and the keeper's cottage.\""
+          "response": "\"Ordinary paraffin lamps don't bend starlight violet. Check the skiff, the radio shack, and the keeper's cottage.\""
         },
         {
           "topic_id": "ritual",
@@ -309,8 +795,54 @@
             "prism",
             "clues"
           ],
-          "response": "\"If cosmic dread triggers a Bout of Madness (`bout_of_madness`), calm methodical research stalls—rely on emergency Smelling Salts, take a rest breather, or push an urgent check with Luck!\"",
+          "response": "\"If dread rattles your nerves, rely on emergency Smelling Salts, take a breather, or spend Luck to push an urgent check!\"",
           "grants_flag": "blackwood_notes"
+        },
+        {
+          "topic_id": "radio",
+          "keywords": [
+            "radio",
+            "distress",
+            "frequency",
+            "greaves"
+          ],
+          "response": "\"Operator Greaves monitors 156.8 MHz (`#maritime-distress`) west past the fog signal house. He's recorded strange pulses beneath the tide.\""
+        }
+      ]
+    },
+    {
+      "entity_id": "npc_operator_greaves",
+      "name": "Operator Greaves",
+      "room_id": "radio_shack",
+      "role": "neutral",
+      "description": "A pale wireless operator tapping rhythmically beside vacuum tubes glowing dimly against the storm.",
+      "greeting": "\"156.8 MHz hasn't cleared since Tuesday. Someone keeps keying coordinates straight out of the surf.\"",
+      "safety_tags": [
+        "isolation",
+        "cosmic_horror"
+      ],
+      "stat_offset": 0,
+      "topics": [
+        {
+          "topic_id": "distress",
+          "keywords": [
+            "distress",
+            "radio",
+            "signal",
+            "steamer"
+          ],
+          "response": "\"The night mail steamer clears the outer buoy before midnight. If we don't silence that violet beam on `#maritime-distress`, she'll drive straight onto the teeth.\""
+        },
+        {
+          "topic_id": "cipher",
+          "keywords": [
+            "cipher",
+            "code",
+            "pelagic",
+            "tape"
+          ],
+          "response": "\"Search the Marconi transceiver right beside me—the codebook matches markings carved down in the flooded sea caves.\"",
+          "grants_flag": "greaves_cipher_lead"
         }
       ]
     },
@@ -346,6 +878,29 @@
       ]
     },
     {
+      "entity_id": "npc_reef_stalker",
+      "name": "Brine-Slick Reef Stalker",
+      "room_id": "tide_grotto",
+      "role": "hostile",
+      "description": "A hunched amphibian silhouette glistening with phosphorescent kelp clinging near the flooded shrine.",
+      "greeting": "Wet claws scrape across limestone as a slick silhouette rises out of the tide pool!",
+      "defeated_description": "The pale creature slips back beneath the black swells, leaving only salt froth.",
+      "safety_tags": [
+        "body_horror",
+        "thalassophobia"
+      ],
+      "stat_offset": -1,
+      "pool_overrides": {
+        "hp": 10
+      },
+      "combat_action_id": "brawl_attack",
+      "counter_action_id": "witness_horror",
+      "retaliates_on_attack": true,
+      "defeat_pool_id": "hp",
+      "defeat_narrative": "With a guttural hiss, the stalker plunges back into the black surge.",
+      "defeat_grants_flag": "stalker_driven_off"
+    },
+    {
       "entity_id": "npc_hollowed_keeper",
       "name": "Hollowed Keeper",
       "room_id": "lighthouse_base",
@@ -353,6 +908,10 @@
       "description": "Lightkeeper Silas Vance stares sightlessly past your shoulder, seawater dripping steadily from cuffs and eyelids.",
       "greeting": "\"The tide counts inward... do you hear the bell beneath the reef?\" His jaw unhinges slightly as seawater pours across the tiles.",
       "defeated_description": "Keeper Silas sits slumped calmly against the wall now that you understand the reef's geometric signal.",
+      "safety_tags": [
+        "body_horror",
+        "mind_control"
+      ],
       "stat_offset": 0,
       "counter_action_id": "witness_horror",
       "counter_narrative": "Keeper Silas whispers an impossible chord that echoes straight inside your skull!",
@@ -363,6 +922,35 @@
     }
   ],
   "items": [
+    {
+      "item_id": "service_revolver",
+      "name": "Service Revolver (.38)",
+      "description": "A blued steel six-shot revolver kept oiled against salt air.",
+      "attachable_nodes": [
+        "main_hand"
+      ],
+      "item_stats": {
+        "damage_die": "1d10",
+        "weapon_category": "firearm"
+      },
+      "weight": 2.0,
+      "tags": [
+        "weapon",
+        "firearm"
+      ]
+    },
+    {
+      "item_id": "oilskin_coat",
+      "name": "Waxed Oilskin Trenchcoat",
+      "description": "Heavy maritime weather gear shielding against gale spray and brine.",
+      "wearable_layer": "overlayer",
+      "wearable_slot": "torso",
+      "weight": 4.0,
+      "tags": [
+        "clothing",
+        "weather"
+      ]
+    },
     {
       "item_id": "storm_lantern",
       "name": "Pressurized Storm Lantern",
@@ -380,6 +968,39 @@
       ]
     },
     {
+      "item_id": "cipher_codebook",
+      "name": "Pelagic Cipher Codebook",
+      "description": "Water-stained key translating maritime distress pulses into geometric notations.",
+      "room_id": "radio_shack",
+      "hidden": true,
+      "tags": [
+        "document",
+        "cipher"
+      ]
+    },
+    {
+      "item_id": "silver_tuning_fork",
+      "name": "Silver Tuning Fork",
+      "description": "An engraved harmonic fork capable of canceling the lighthouse prism's violet hum.",
+      "room_id": "kelp_drying_shed",
+      "hidden": true,
+      "tags": [
+        "harmonic",
+        "quest"
+      ]
+    },
+    {
+      "item_id": "pelagic_rubbing",
+      "name": "Pelagic Rite Rubbing",
+      "description": "Charcoal rubbing taken from the drowned shrine inside the tide grotto.",
+      "room_id": "tide_grotto",
+      "hidden": true,
+      "tags": [
+        "occult",
+        "quest"
+      ]
+    },
+    {
       "item_id": "smelling_salts",
       "name": "Medical Smelling Salts",
       "description": "A sharp ammonium phial capable of snapping an investigator out of acute shock.",
@@ -390,7 +1011,8 @@
         "sanity": 6
       },
       "use_remove_conditions": [
-        "bout_of_madness"
+        "shaken",
+        "temporary_insanity"
       ],
       "consumable": true,
       "tags": [
@@ -409,16 +1031,199 @@
       ]
     }
   ],
+  "handouts": [
+    {
+      "handout_id": "ho_shipping_telegram",
+      "title": "Harbor Distress Telegram",
+      "kind": "document",
+      "markdown_body": "**PRIORITY — 156.8 MHz**\n\nThree vessels grounded off Devil's Reef under clear radar. Mail steamer *SS Meridian* clears outer buoy at midnight. Confirm status of keeper Silas Vance.",
+      "visibility_mode": "all_party"
+    },
+    {
+      "handout_id": "ho_pelagic_tablet",
+      "title": "Tide Grotto Glyph Transcript",
+      "kind": "document",
+      "language_id": "pelagic_cipher",
+      "markdown_body": "Strike the silver harmonic beside the violet glass, or seal the shutter behind lead before the deep tide answers the lamp.",
+      "visibility_mode": "all_party"
+    },
+    {
+      "handout_id": "ho_keeper_fragment",
+      "title": "Torn Keeper Watch Entry",
+      "kind": "document",
+      "markdown_body": "Nov 14 — The beam bent green, then violet. Locked the stair grille and hid the key beneath my cot. Do NOT look straight into the sea cistern.",
+      "visibility_mode": "all_party"
+    }
+  ],
+  "codex_entries": [
+    {
+      "entry_id": "codex_devils_reef",
+      "category": "location",
+      "title": "Devil's Reef",
+      "summary": "A jagged basalt headland notorious for sudden Atlantic fog banks and misplaced currents.",
+      "discovered_all_party": true
+    },
+    {
+      "entry_id": "codex_fresnel_lens",
+      "category": "artifact",
+      "title": "Devil's Reef Fresnel Lens",
+      "summary": "A first-order stepped prism now emitting an anomalous violet corona.",
+      "discovered_all_party": true
+    },
+    {
+      "entry_id": "codex_hollowed_keeper",
+      "category": "npc",
+      "title": "Lightkeeper Silas Vance",
+      "summary": "Veteran keeper of Devil's Reef, entranced by harmonic feedback from the lantern.",
+      "discovered_all_party": false
+    },
+    {
+      "entry_id": "codex_reef_stalker",
+      "category": "bestiary",
+      "title": "Tide Grotto Stalker",
+      "summary": "An amphibious hunter drawn up into the flooded basalt caverns by the violet light.",
+      "discovered_all_party": false
+    }
+  ],
+  "clue_matrix": {
+    "matrix_id": "clues_devils_reef",
+    "title": "Devil's Reef Evidence Board",
+    "revelations": {
+      "rev_prism_anomaly": {
+        "revelation_id": "rev_prism_anomaly",
+        "title": "The Violet Prism Is Broadcasting a Harmonic Signal",
+        "secret_summary": "The lighthouse beam is acting as a resonant beacon calling ships—and deeper things—toward the reef.",
+        "grants_flag": "knows_prism_signal",
+        "clue_sources": [
+          {
+            "source_id": "clue_reef_skiff",
+            "kind": "room_prop",
+            "label": "Barnacle-Crusted Skiff Log",
+            "location_id": "storm_pier",
+            "target_id": "beached_skiff"
+          },
+          {
+            "source_id": "clue_reef_greaves",
+            "kind": "npc_dialogue",
+            "label": "Operator Greaves' Distress Tape",
+            "location_id": "radio_shack",
+            "target_id": "npc_operator_greaves"
+          },
+          {
+            "source_id": "clue_reef_codebook",
+            "kind": "item",
+            "label": "Pelagic Cipher Codebook",
+            "location_id": "radio_shack",
+            "target_id": "cipher_codebook"
+          }
+        ]
+      },
+      "rev_silencing_methods": {
+        "revelation_id": "rev_silencing_methods",
+        "title": "Three Ways to Silence the Beacon",
+        "secret_summary": "At the summit, you can shatter the prism, banish it harmonically with the silver fork, or seal it behind lead shutters.",
+        "grants_flag": "knows_beacon_options",
+        "clue_sources": [
+          {
+            "source_id": "clue_reef_monolith",
+            "kind": "room_prop",
+            "label": "Barnacle-Etched Monolith",
+            "location_id": "sea_cave_cistern",
+            "target_id": "barnacle_monolith"
+          },
+          {
+            "source_id": "clue_reef_fork",
+            "kind": "item",
+            "label": "Silver Tuning Fork",
+            "location_id": "kelp_drying_shed",
+            "target_id": "silver_tuning_fork"
+          },
+          {
+            "source_id": "clue_reef_rubbing",
+            "kind": "item",
+            "label": "Pelagic Rite Rubbing",
+            "location_id": "tide_grotto",
+            "target_id": "pelagic_rubbing"
+          }
+        ]
+      }
+    }
+  },
+  "quest_graphs": [
+    {
+      "quest_id": "quest_devils_reef_main",
+      "title": "Silence the Violet Beacon",
+      "tier": "main_arc",
+      "status": "active",
+      "giver_npc_id": "comp_blackwood",
+      "current_stage_id": "dr_act1_leads",
+      "linked_poi_node_ids": [
+        "storm_pier",
+        "radio_shack",
+        "keeper_cottage",
+        "tide_grotto",
+        "lighthouse_base",
+        "lantern_gallery"
+      ],
+      "stages": {
+        "dr_act1_leads": {
+          "stage_id": "dr_act1_leads",
+          "title": "Act I: Trace the Distress Band",
+          "player_summary": "Examine the skiff, interview Operator Greaves in the radio shack, and recover the Tower Iron Key.",
+          "next_stage_id": "dr_act2_caves",
+          "objectives": [
+            {
+              "objective_id": "obj_first_lead",
+              "description": "Uncover your first physical lead at Devil's Reef.",
+              "trigger_kind": "clock",
+              "trigger_target": "clues_uncovered",
+              "target_poi_node_id": "storm_pier"
+            }
+          ]
+        },
+        "dr_act2_caves": {
+          "stage_id": "dr_act2_caves",
+          "title": "Act II: Descend Beneath the Reef",
+          "player_summary": "Investigate the sea-cave cistern and tide grotto to locate the Pelagic Rite or release the oil vault manifold.",
+          "next_stage_id": "dr_act3_summit",
+          "objectives": [
+            {
+              "objective_id": "obj_reef_key",
+              "description": "Recover the Tower Iron Key from the Keeper's Cottage.",
+              "trigger_kind": "item",
+              "trigger_target": "tower_iron_key",
+              "target_poi_node_id": "keeper_cottage"
+            }
+          ]
+        },
+        "dr_act3_summit": {
+          "stage_id": "dr_act3_summit",
+          "title": "Act III: Ascend & End the Signal",
+          "player_summary": "Reach the Lantern Gallery and shatter the prism, banish it with the Silver Tuning Fork, or seal it behind lead shutters.",
+          "is_terminal_success": true,
+          "objectives": [
+            {
+              "objective_id": "obj_end_beacon",
+              "description": "Resolve the Violet Fresnel Lens atop Devil's Reef.",
+              "trigger_kind": "rp_milestone",
+              "trigger_target": "beacon_restored",
+              "target_poi_node_id": "lantern_gallery"
+            }
+          ]
+        }
+      }
+    }
+  ],
   "quest_stages": [
     {
       "stage_id": "d100_stage_1",
       "title": "Gather the First Lead at Devil's Reef",
-      "objective": "Speak with Dr. Blackwood and inspect evidence (`search beached_skiff`, `search tide_ledger`, or `search keepers_journal`) to log at least 1 clue.",
+      "objective": "Speak with Dr. Blackwood and inspect evidence (`search beached_skiff`, `search tide_ledger`, or `search marconi_transceiver`) to log at least 1 clue.",
       "hint": "Try `talk comp_blackwood`, then `search beached_skiff`, `north`, `search tide_ledger`.",
       "complete_if_clocks": {
         "clues_uncovered": 1
       },
-      "completion_narrative": "Your first investigative lead ties the beacon anomaly to a deliberate lens alteration."
+      "completion_narrative": "Your first investigative lead ties the beacon anomaly to a deliberate harmonic alteration."
     },
     {
       "stage_id": "d100_stage_2",
@@ -433,12 +1238,12 @@
     {
       "stage_id": "d100_stage_3",
       "title": "Assemble Three Reef Clues",
-      "objective": "Uncover 3 total leads (`clues_uncovered >= 3`) across the reef, cistern (`down`), and watchroom (`up`).",
-      "hint": "Investigate props (`search keepers_journal`, `search barnacle_monolith`, `search harmonic_log`) or spend Luck with `use push_investigation` if calm research is blocked by `bout_of_madness`.",
+      "objective": "Uncover 3 total leads (`clues_uncovered >= 3`) across the reef, radio shack, cistern (`down`), and watchroom (`up`).",
+      "hint": "Investigate props (`search keepers_journal`, `search barnacle_monolith`, `search harmonic_log`) or spend Luck with `use push_investigation`.",
       "complete_if_clocks": {
         "clues_uncovered": 3
       },
-      "completion_narrative": "Three converging sightings reveal the fracture flaw inside the Fresnel lens."
+      "completion_narrative": "Three converging sightings reveal the fracture flaw and harmonic pitch inside the Fresnel lens."
     },
     {
       "stage_id": "d100_stage_4",
@@ -452,33 +1257,156 @@
     },
     {
       "stage_id": "d100_stage_5",
-      "title": "Shatter the Violet Prism",
-      "objective": "Disrupt the Violet Fresnel Lens in the Lantern Gallery (`search fresnel_lens` or `use fresnel_lens`).",
-      "hint": "In `lantern_gallery`, type `search fresnel_lens` (costs 5 Luck to force the lens seam open).",
+      "title": "Silence the Violet Prism",
+      "objective": "Shatter the lens (`search fresnel_lens`), harmonize it (`use acoustic_resonator` with the Silver Tuning Fork), or seal it (`use beacon_log_archive`).",
+      "hint": "In `lantern_gallery`, type `search fresnel_lens` (or `use acoustic_resonator` / `use beacon_log_archive`).",
       "complete_if_flags": [
+        "beacon_restored",
+        "beacon_banished",
+        "beacon_contained_secret"
+      ],
+      "completion_narrative": "The violet corona fades off Devil's Reef!"
+    }
+  ],
+  "fronts": [
+    {
+      "front_id": "front_mail_steamer",
+      "title": "Approaching Mail Steamer",
+      "impending_doom": "The night mail steamer SS Meridian drives blind onto the basalt teeth of Devil's Reef.",
+      "grim_portents": [
+        "Distant foghorns sound faintly across the northern swells.",
+        "Red masthead flares streak momentarily beyond the rain wall.",
+        "Engine vibrations echo along the outer bell buoy.",
+        "Searchlights sweep violently toward the reef shoals."
+      ],
+      "clock_id": "steamer_approach",
+      "segments": 6,
+      "current_value": 0,
+      "advance_every_n_turns": 7,
+      "advance_on_failed_roll": false,
+      "advance_on_scene_change": false,
+      "doom_grants_flag": "steamer_grounded"
+    }
+  ],
+  "episodes": [
+    {
+      "episode_id": "ep_devils_reef",
+      "title": "The Lighthouse at Devil's Reef — 3-Act Investigation",
+      "season_number": 1,
+      "episode_number": 1,
+      "target_turns": 45,
+      "scene_playlist": [
+        "scene_pier",
+        "scene_radio",
+        "scene_grotto",
+        "scene_gallery"
+      ],
+      "scene_cards": [
+        {
+          "scene_id": "scene_pier",
+          "title": "Storm Pier Arrival",
+          "room_id": "storm_pier",
+          "npc_ids": [
+            "comp_blackwood"
+          ],
+          "audio_mood": "exploration",
+          "handout_ids": [
+            "ho_shipping_telegram"
+          ],
+          "summary": "Brief with Dr. Blackwood and inspect the beached skiff."
+        },
+        {
+          "scene_id": "scene_radio",
+          "title": "156.8 MHz Distress Band",
+          "room_id": "radio_shack",
+          "npc_ids": [
+            "npc_operator_greaves"
+          ],
+          "audio_mood": "stealth_tension",
+          "summary": "Cross-reference the Marconi tapes and recover the Pelagic codebook."
+        },
+        {
+          "scene_id": "scene_grotto",
+          "title": "The Drowned Shrine",
+          "room_id": "tide_grotto",
+          "npc_ids": [
+            "npc_reef_stalker"
+          ],
+          "audio_mood": "combat_skirmish",
+          "handout_ids": [
+            "ho_pelagic_tablet"
+          ],
+          "summary": "Survive the flooded grotto and copy the Pelagic Rite."
+        },
+        {
+          "scene_id": "scene_gallery",
+          "title": "The Violet Summit",
+          "room_id": "lantern_gallery",
+          "audio_mood": "victory_stinger",
+          "summary": "Shatter, banish, or quarantine the violet Fresnel lens."
+        }
+      ]
+    }
+  ],
+  "endings": [
+    {
+      "ending_id": "harmonic_banishment",
+      "title": "Harmonic Banishment",
+      "outcome": "victory",
+      "required_flags": [
+        "beacon_banished"
+      ],
+      "epilogue": "The pure silver chord stripped the alien violet glow off the Fresnel lens intact. Golden harbor light swings clean across the Atlantic as the mail steamer sails safely past."
+    },
+    {
+      "ending_id": "quarantine_of_silence",
+      "title": "Quarantine of Silence",
+      "outcome": "victory",
+      "required_flags": [
+        "beacon_contained_secret"
+      ],
+      "epilogue": "With lead shutters locked tight over the anomalous prism, Devil's Reef drops silently off the maritime charts—its secret buried until armed investigators arrive."
+    },
+    {
+      "ending_id": "shattered_prism",
+      "title": "Shattered Prism",
+      "outcome": "victory",
+      "required_flags": [
         "beacon_restored"
       ],
-      "completion_narrative": "The violet corona dies in a chime of shattered glass!"
+      "epilogue": "Glass chimes once and falls harmlessly across the iron catwalk. The violet beam dies instantly, breaking the hypnotic tide across Devil's Reef."
     }
   ],
   "action_narratives": {
     "investigate_clue": {
       "critical": "Pinpoint clarity! Every hairline detail locks together in your notebook.",
-      "extreme": "You isolate an unmistakable anomaly ignored by local authorities.",
-      "hard": "Sharper scrutiny turns up solid physical corroboration.",
+      "special": "You isolate an unmistakable anomaly ignored by local authorities.",
       "regular": "Patient observation yields a useful clue.",
       "failure": "Dread and sea-mist muddle your notes, fraying your composure.",
       "fumble": "A creeping realization jolts your nerves!"
     },
     "push_investigation": {
       "regular": "Pushing past trepidation pays off cleanly.",
-      "hard": "Sheer stubborn grit cracks the lead wide open!",
-      "extreme": "An astonishing breakthrough reveals the pattern whole!",
+      "special": "Sheer stubborn grit cracks the lead wide open!",
+      "critical": "An astonishing breakthrough reveals the pattern whole!",
       "failure": "Forcing the issue takes a harsh toll on your nerves."
     },
     "witness_horror": {
-      "steady": "You grip your coat lapels and force your breathing steady against the chill.",
-      "shaken": "Vertigo crashes through your thoughts as panic seizes your pulse!"
+      "composed": "You grip your coat lapels and force your breathing steady against the chill.",
+      "shock": "Vertigo crashes through your thoughts as panic seizes your pulse!",
+      "fumble": "An icy terror rattles straight through your spine!"
+    },
+    "library_research": {
+      "success": "Methodical indexing uncovers the crucial cross-reference!",
+      "failure": "Salt-warped pages blur together in the lantern light."
+    },
+    "occult_research": {
+      "success": "Forbidden geometry clicks into terrifying coherence!",
+      "fail": "The spiraled carvings refuse to sit still beneath your gaze."
+    },
+    "listen_roll": {
+      "success": "Beneath the wind, you catch a distinct unnatural rhythm!",
+      "failure": "Crashing surf drowns out everything beyond the shutters."
     }
   }
 }
